@@ -4,10 +4,10 @@ import Link from 'next/link';
 export const metadata: Metadata = {
   title: 'Daily Stack | VITAEGIS VITALITY',
   description:
-    'The Vitaegis Vitality daily stack: seven supplements, what each one is for, and when to take it.',
+    'The Vitaegis Vitality daily stack: twelve supplements ranked by evidence, with benefits, dosage, timing, and food sources.',
   openGraph: {
     title: 'Daily Stack | VITAEGIS VITALITY',
-    description: 'Seven supplements, what each one is for, and when to take it.',
+    description: 'Twelve supplements ranked by evidence, with benefits, dosage, and timing.',
     type: 'article',
   },
 };
@@ -15,10 +15,12 @@ export const metadata: Metadata = {
 type Item = {
   n: string;
   name: string;
+  tier: string;
   product: string;
   dose: string;
   why: string;
   when: string;
+  food: string;
   note?: string;
 };
 
@@ -26,13 +28,41 @@ const schedule: { slot: string; hint: string; items: string[] }[] = [
   {
     slot: 'Morning',
     hint: 'With a breakfast that has fat',
-    items: ['Omega-3', 'Vitamin D3 5000 IU', 'K2 MK-7 90 mcg', 'B-Right', 'Ubiquinol + PQQ'],
+    items: [
+      'Omega-3 1 g EPA+DHA',
+      'Vitamin D3 + K2',
+      'Zinc 15 to 25 mg',
+      'B-Right',
+      'Ubiquinol + PQQ',
+      'Acetyl-L-carnitine',
+      'Alpha lipoic acid',
+      'Alpha-GPC',
+    ],
   },
-  { slot: 'Any time', hint: 'Same time each day helps', items: ['Creatine 5 g'] },
+  { slot: 'Any time', hint: 'Same time each day helps', items: ['Creatine 3 to 5 g'] },
   {
     slot: 'Evening',
     hint: 'One to two hours before bed',
-    items: ['Magnesium Threonate 144 mg'],
+    items: ['Magnesium 200 to 400 mg'],
+  },
+];
+
+const tiers: { name: string; body: string }[] = [
+  {
+    name: 'Proven',
+    body: 'Strong human evidence in healthy adults. You can expect to notice it.',
+  },
+  {
+    name: 'Works if low',
+    body: 'Fixes a shortfall. Does a lot when your level or intake is low and almost nothing when it is not.',
+  },
+  {
+    name: 'Subtle',
+    body: 'Plausible mechanism and some human data. Effects are small and hard to feel.',
+  },
+  {
+    name: 'Speculative',
+    body: 'Mostly animal data or small trials. Optional.',
   },
 ];
 
@@ -47,7 +77,15 @@ const rules: { title: string; body: string }[] = [
   },
   {
     title: 'Test, do not guess',
-    body: 'A 25-OH vitamin D blood test once or twice a year confirms whether 5000 IU is the right dose.',
+    body: 'A 25-OH vitamin D blood test once or twice a year confirms whether your vitamin D dose is right.',
+  },
+  {
+    title: 'One at a time',
+    body: 'Add one item every two to three weeks and track something objective. Start everything at once and you cannot tell what is working.',
+  },
+  {
+    title: 'Stimulating ones early',
+    body: 'Acetyl-L-carnitine, alpha-GPC, and PQQ can disturb sleep. Keep them in the morning.',
   },
   {
     title: 'Keep it lean',
@@ -58,63 +96,133 @@ const rules: { title: string; body: string }[] = [
 const stack: Item[] = [
   {
     n: '01',
-    name: 'Omega-3 fish oil',
-    product: 'Nordic Naturals Ultimate Omega',
-    dose: 'Per label serving',
-    why: 'EPA and DHA for heart health, triglycerides, brain function, and recovery from training.',
-    when: 'With a meal that contains fat. Absorption drops sharply on an empty stomach.',
+    name: 'Creatine monohydrate',
+    tier: 'Proven',
+    product: 'Plain monohydrate powder',
+    dose: '3 to 5 g daily',
+    why: 'Recycles ATP in muscle and brain. The most proven supplement there is: more power and volume on heavy lifts, more lean mass over time, and better mental stamina when short on sleep.',
+    when: 'Any time of day. Consistency matters, timing does not. Expect 1 to 3 lb of water weight in muscle.',
+    food: 'Red meat and fish hold 1 to 2 g per pound raw, so an effective dose is impractical to eat. The one item worth supplementing regardless of diet.',
   },
   {
     n: '02',
     name: 'Vitamin D3',
-    product: '5000 IU (125 mcg)',
-    dose: 'Daily',
-    why: 'Bone strength, immune function, muscle performance, and healthy testosterone signaling.',
-    when: 'With the same fat-containing meal as the omega-3. Pair with K2.',
-    note: '5000 IU sits above the 4000 IU daily upper limit NIH sets for adults, so a 25-OH vitamin D blood test once or twice a year is the way to confirm the dose fits.',
+    tier: 'Works if low',
+    product: '1000 to 2000 IU for most adults',
+    dose: 'Daily, set by blood test',
+    why: 'Bone strength, immune function, and muscle performance. Large trials show no added benefit once blood levels are already adequate.',
+    when: 'With a fat-containing meal. Pair with K2.',
+    food: 'Food is a poor source. Midday sun covers it for many people; darker skin needs longer exposure.',
+    note: 'The NIH upper limit for adults is 4000 IU a day. Doses above that, such as 5000 IU, should be confirmed with a 25-OH vitamin D blood test.',
   },
   {
     n: '03',
-    name: 'Vitamin K2',
-    product: 'Jarrow MK-7, 90 mcg',
-    dose: 'Daily, with D3',
-    why: 'Activates the proteins that move calcium into bone and keep it out of arteries. The natural partner to a higher D3 dose.',
-    when: 'Same meal as D3. Fat soluble.',
-    note: 'K2 interferes with warfarin and similar blood thinners.',
+    name: 'Magnesium',
+    tier: 'Works if low',
+    product: 'Glycinate, or Jarrow MagMind (threonate)',
+    dose: '200 to 400 mg elemental daily',
+    why: 'ATP only works when bound to magnesium. Supports energy metabolism, muscle relaxation, and sleep. Many diets fall short.',
+    when: 'Evening, one to two hours before bed.',
+    food: 'Pumpkin seeds, almonds, spinach, black beans, dark chocolate.',
+    note: 'MagMind gives 144 mg of elemental magnesium per three capsules, below the 200 to 400 mg range. Its brain claims rest on small studies. Glycinate delivers more magnesium for less money.',
   },
   {
     n: '04',
-    name: 'Magnesium Threonate',
-    product: '144 mg elemental magnesium',
-    dose: 'Daily',
-    why: 'The form of magnesium studied for crossing into the brain: sleep quality, focus, and calm.',
-    when: 'Evening, one to two hours before bed.',
-    note: '144 mg of elemental magnesium is a modest dose. It is a brain and sleep supplement more than a way to hit total magnesium intake, which food (greens, nuts, beans) still has to cover.',
+    name: 'Omega-3 fish oil',
+    tier: 'Works if low',
+    product: 'Nordic Naturals Ultimate Omega',
+    dose: 'About 1 g EPA+DHA daily',
+    why: 'EPA and DHA lower triglycerides and are a structural part of mitochondrial and brain cell membranes. Heart protection in healthy people is mixed in the large trials.',
+    when: 'With a meal that contains fat. Absorption drops sharply on an empty stomach.',
+    food: 'Salmon, sardines, mackerel. Two servings a week roughly matches 1 g a day.',
+    note: 'Go by the EPA+DHA figure on the label, not total fish oil. Doses above about 1 g a day slightly raise the chance of atrial fibrillation.',
   },
   {
     n: '05',
-    name: 'Creatine monohydrate',
-    product: '5 g',
-    dose: 'Daily, every day',
-    why: 'The most proven strength supplement there is: more power and volume on heavy lifts, more lean mass over time, with growing evidence for cognition.',
-    when: 'Any time of day. Consistency matters, timing does not. Drink plenty of water.',
+    name: 'Zinc',
+    tier: 'Works if low',
+    product: 'Picolinate or bisglycinate',
+    dose: '15 to 25 mg daily',
+    why: 'Immune function and healthy testosterone when intake is low, which is more likely on a diet light in meat and shellfish.',
+    when: 'With food. Zinc on an empty stomach causes nausea.',
+    food: 'Oysters, beef, crab, pumpkin seeds.',
+    note: 'Long-term intake above 40 mg a day depletes copper.',
   },
   {
     n: '06',
     name: 'B-complex',
+    tier: 'Works if low',
     product: 'Jarrow B-Right',
-    dose: 'Per label serving',
-    why: 'Methylated B vitamins for energy metabolism, nervous system function, and homocysteine control.',
+    dose: '1 capsule daily',
+    why: 'Methylated B vitamins: the cofactors for the enzymes that turn food into ATP, plus nervous system function and homocysteine control. Covers biotin.',
     when: 'Morning, with food. Bright yellow urine afterward is excess riboflavin and is harmless.',
+    food: 'Meat, eggs, fish, legumes, leafy greens. Liver covers nearly all of them.',
+    note: 'Stop it two to three days before blood work, since biotin can skew thyroid and cardiac lab results. One capsule carries 35 mg of B6, so do not stack it with other B6 products.',
   },
   {
     n: '07',
-    name: 'Ubiquinol + PQQ',
-    product: 'Jarrow QH-Absorb 100 mg + PQQ 10 mg',
-    dose: 'Daily',
-    why: 'Ubiquinol is the active form of CoQ10 and feeds mitochondrial energy production. PQQ supports the growth of new mitochondria.',
+    name: 'Ubiquinol (CoQ10)',
+    tier: 'Subtle',
+    product: 'Jarrow QH-Absorb',
+    dose: '100 to 200 mg daily',
+    why: 'The active form of CoQ10. Carries electrons through the mitochondrial transport chain and protects membranes from oxidation.',
     when: 'Morning, with a fat-containing meal.',
-    note: 'Kept as insurance. Evidence is strongest for people on statins and for older adults, so for a healthy adult under 40 this one is optional.',
+    food: 'Beef heart, sardines, beef. A typical diet supplies only 3 to 6 mg a day.',
+    note: 'Evidence is strongest for people on statins and for older adults. CoQ10 can reduce the effect of warfarin.',
+  },
+  {
+    n: '08',
+    name: 'Vitamin K2',
+    tier: 'Subtle',
+    product: 'Jarrow MK-7',
+    dose: '90 mcg daily, with D3',
+    why: 'Activates the proteins that move calcium into bone and keep it out of arteries. The natural partner to vitamin D3.',
+    when: 'Same meal as D3. Fat soluble.',
+    food: 'Natto, aged cheese, egg yolks.',
+    note: 'K2 interferes with warfarin and similar blood thinners.',
+  },
+  {
+    n: '09',
+    name: 'Acetyl-L-carnitine',
+    tier: 'Subtle',
+    product: 'ALCAR',
+    dose: '500 to 1500 mg daily',
+    why: 'Carries fatty acids into mitochondria to burn for energy and donates acetyl groups in the brain. Less mental fatigue, clearer in older adults.',
+    when: 'Morning. It can disturb sleep if taken late.',
+    food: 'Red meat, about 100 mg per 4 oz of beef. The body also makes its own.',
+    note: 'Can cause stomach upset or a fishy body odor.',
+  },
+  {
+    n: '10',
+    name: 'Alpha lipoic acid',
+    tier: 'Subtle',
+    product: 'ALA, or R-ALA at half the dose',
+    dose: '300 to 600 mg daily',
+    why: 'Cofactor for two enzymes that feed the Krebs cycle. Improves glucose handling and recycles glutathione, vitamin C, and vitamin E.',
+    when: 'Morning, away from hard training sessions.',
+    food: 'Trace amounts in organ meats, spinach, and broccoli, far below the studied dose.',
+    note: 'Lowers blood sugar, so it adds to glucose-lowering medication. It competes with biotin for absorption, which the B-complex offsets.',
+  },
+  {
+    n: '11',
+    name: 'Alpha-GPC',
+    tier: 'Subtle',
+    product: 'Alpha-GPC 50%',
+    dose: '300 to 600 mg daily',
+    why: 'Supplies choline for acetylcholine: focus and muscle contraction. Some people feel sharper within an hour; others feel nothing.',
+    when: 'Morning, or before training.',
+    food: 'Egg yolks and liver supply choline. Three eggs give about 450 mg.',
+    note: 'A large observational study linked long-term use to higher stroke risk. Not proof of cause, but a reason to keep doses moderate.',
+  },
+  {
+    n: '12',
+    name: 'PQQ',
+    tier: 'Speculative',
+    product: 'Included in Jarrow QH-Absorb + PQQ',
+    dose: '10 to 20 mg daily',
+    why: 'Claimed to signal the growth of new mitochondria. Human evidence is limited to small trials on sleep and fatigue.',
+    when: 'Morning, with the ubiquinol.',
+    food: 'Natto, parsley, green tea, kiwi, in microgram amounts.',
   },
 ];
 
@@ -144,7 +252,7 @@ export default function VitaminsPage() {
             Stack
           </h1>
           <p className="mx-auto mt-6 max-w-2xl text-lg font-light text-white/70">
-            Seven supplements, what each one is for, and when to take it.
+            Twelve supplements ranked by evidence: what each one does, how much to take, and when.
           </p>
           <a
             href="/vitaegis-daily-stack.pdf"
@@ -181,9 +289,26 @@ export default function VitaminsPage() {
           <h2 className={label}>Food base</h2>
           <p className="mt-3 font-light leading-relaxed text-white/75">
             Steak, chicken, eggs, cheese, and milk, with plenty of fruits and vegetables. That plate
-            already delivers protein, zinc, B12, iron, and calcium, which is why the stack stays
-            short and targets what food covers least: omega-3, vitamin D, K2, and magnesium.
+            already delivers protein, zinc, B12, iron, and calcium. Add fatty fish twice a week and
+            seeds or nuts daily and the zinc, B-complex, fish oil, and alpha-GPC become insurance
+            rather than necessities. Creatine is the exception: the effective dose is impractical
+            to eat.
           </p>
+        </section>
+
+        <section className="mt-10">
+          <h2 className={label}>How the ranking works</h2>
+          <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            {tiers.map((t) => (
+              <div
+                key={t.name}
+                className="rounded-xl border border-vitae-green/30 bg-vitae-green/[0.04] p-5"
+              >
+                <p className={label}>{t.name}</p>
+                <p className="mt-2 font-light leading-relaxed text-white/80">{t.body}</p>
+              </div>
+            ))}
+          </div>
         </section>
 
         <section className="mt-10">
@@ -202,7 +327,7 @@ export default function VitaminsPage() {
         </section>
 
         <section className={`${glass} mt-10 p-6 sm:p-10`}>
-          <h2 className={`${label} text-center`}>The stack, item by item</h2>
+          <h2 className={`${label} text-center`}>The stack, ranked by effectiveness</h2>
           <ol className="mt-6 divide-y divide-vitae-green/20">
             {stack.map((item) => (
               <li key={item.n} className="grid grid-cols-[3rem_1fr] gap-x-3 py-7">
@@ -212,7 +337,10 @@ export default function VitaminsPage() {
                     <h3 className="text-xl font-medium">{item.name}</h3>
                     <span className={label}>{item.dose}</span>
                   </div>
-                  <p className="mt-1 text-white/60">{item.product}</p>
+                  <p className="mt-1 text-white/60">
+                    <span className="mr-2 text-vitae-green">{item.tier}</span>
+                    {item.product}
+                  </p>
                   <dl className="mt-4 space-y-2">
                     <div className="grid grid-cols-[3.5rem_1fr] gap-x-2">
                       <dt className={`${label} pt-1`}>Why</dt>
@@ -221,6 +349,10 @@ export default function VitaminsPage() {
                     <div className="grid grid-cols-[3.5rem_1fr] gap-x-2">
                       <dt className={`${label} pt-1`}>When</dt>
                       <dd className="font-light leading-relaxed text-white/85">{item.when}</dd>
+                    </div>
+                    <div className="grid grid-cols-[3.5rem_1fr] gap-x-2">
+                      <dt className={`${label} pt-1`}>Food</dt>
+                      <dd className="font-light leading-relaxed text-white/85">{item.food}</dd>
                     </div>
                   </dl>
                   {item.note && (
@@ -238,7 +370,7 @@ export default function VitaminsPage() {
         </section>
 
         <p className="mt-10 text-center text-sm font-light leading-relaxed text-white/60">
-          Personal reference, not medical advice. Doses reflect one regimen. Check with a doctor or
+          Personal reference, not medical advice. Doses are the ranges used in trials for healthy adults. Check with a doctor or
           pharmacist before copying it, especially with any prescription medication, a kidney
           condition, or blood thinners.
         </p>

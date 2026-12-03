@@ -378,7 +378,7 @@ export const pillars: Pillar[] = [
       {
         href: '/vitamins',
         label: 'Daily Stack',
-        blurb: 'Seven supplements, what each one is for, and when to take it.',
+        blurb: 'Twelve supplements ranked by evidence, with benefits, dosage, and timing.',
       },
       {
         href: '/mitochondria',

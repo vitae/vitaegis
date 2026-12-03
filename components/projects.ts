@@ -96,7 +96,7 @@ export const projects: Project[] = [
     href: '/vitamins',
     label: 'VITAMINS',
     title: 'Daily Stack',
-    description: 'Seven supplements, what each one is for, and when to take it.',
+    description: 'Twelve supplements ranked by evidence, with benefits, dosage, and timing.',
     icon: HiBeaker,
   },
   {
