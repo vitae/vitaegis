@@ -54,6 +54,11 @@ const SHARP_EDGE: f64 = 0.05;
 /// 79% wins, $0.91 a trade, positive in every third (test third 86% wins), worst day -$11; the 171 against
 /// are 68% wins and -$0.05 a trade. 15, 30 and 120 minute horizons keep the profit too, so 60 is no knife edge.
 const TREND_SECS: i64 = 3600;
+/// No trade once BTC has moved this share of the strike over that hour. On 6,130 windows (Sep 28 to Dec 3)
+/// the trades after a move this big are the whole loss since the rule went live on Nov 5: 45 trades, 47%
+/// wins at 66c, -$78 at $5, losing in both halves, against 131 smaller-move trades at 72% wins and +$34.
+/// Before Nov 5 they were 34 trades and +$23. Caps from 0.25% to 0.5% all keep the later weeks positive.
+const TREND_MAX_MOVE: f64 = 0.004;
 /// A live stake is this share of the Kalshi balance, capped by the mode's max (MAX_ORDER_DOLLARS): $30
 /// funds $4.50 trades and a losing run shrinks the stake instead of emptying the account. STAKE_FRACTION.
 const STAKE_FRACTION_DEFAULT: f64 = 0.15;
@@ -274,6 +279,10 @@ fn trend_agrees(trend: f64, side: Side) -> bool {
         Side::Yes => trend > 0.0,
         Side::No => trend < 0.0,
     }
+}
+
+fn trend_stretched(trend: f64, strike: f64) -> bool {
+    strike > 0.0 && trend.abs() / strike >= TREND_MAX_MOVE
 }
 
 fn trend_label(trend: Option<f64>) -> String {
@@ -708,7 +717,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("[+] Analytics engine: {}", if ctx.analytics_veto { "must agree before any settlement trade" } else { "logging only" });
     let rules = SHARP_RULES.iter().map(|(rise, lo, hi)| format!("{:.0}c+ into {:.0}-{:.0}c", rise * 100.0, lo * 100.0, hi * 100.0)).collect::<Vec<_>>().join(", ");
-    println!("[+] Sharp-rise rules: {} over the prior {} s, checked with {:?} s left, only with BTC's move over the prior {} min", rules, SHARP_LOOKBACK_SECS, SHARP_CHECKS_SECS_LEFT, TREND_SECS / 60);
+    println!("[+] Sharp-rise rules: {} over the prior {} s, checked with {:?} s left, only with BTC's move over the prior {} min and only while that move is under {:.1}% of the strike", rules, SHARP_LOOKBACK_SECS, SHARP_CHECKS_SECS_LEFT, TREND_SECS / 60, TREND_MAX_MOVE * 100.0);
 
     // Coinbase spot: feeds both the watch channel and the tick-vol estimator.
     let (spot_tx, spot_rx) = tokio::sync::watch::channel(0.0_f64);
@@ -1075,6 +1084,9 @@ async fn run_window(
                         Some(t) => println!("[TREND] {} | {:.0}s left | {} @ {:.1}c is against BTC's {:+.0}$ move over the prior hour, no trade", ticker, rem, edge.side.as_str().to_uppercase(), edge.price * 100.0, t),
                         None => println!("[TREND] {} | {:.0}s left | {} @ {:.1}c but no strike from an hour ago, no trade", ticker, rem, edge.side.as_str().to_uppercase(), edge.price * 100.0),
                     },
+                    Some(edge) if trend.map_or(false, |t| trend_stretched(t, strike)) => {
+                        println!("[TREND] {} | {:.0}s left | {} @ {:.1}c but BTC already moved {:+.0}$ over the prior hour, {:.1}% of the strike or more, no trade", ticker, rem, edge.side.as_str().to_uppercase(), edge.price * 100.0, trend.unwrap_or(0.0), TREND_MAX_MOVE * 100.0);
+                    }
                     Some(edge) if side_is_falling(&mid_samples, edge.side, now) => {
                         println!("[FALLING] {} | {} @ {:.1}c has a falling price, no trade", ticker, edge.side.as_str().to_uppercase(), edge.price * 100.0);
                     }
@@ -1553,6 +1565,15 @@ mod tests {
         assert!(!trend_agrees(0.0, Side::No));
         assert_eq!(trend_label(Some(-123.4)), "BTC -123$ over 60 min");
         assert_eq!(trend_label(None), "BTC ? over 60 min");
+    }
+
+    #[test]
+    fn the_sharp_trade_is_skipped_after_a_big_hour_move() {
+        assert!(!trend_stretched(150.0, 52_000.0));
+        assert!(!trend_stretched(-207.0, 52_000.0));
+        assert!(trend_stretched(209.0, 52_000.0));
+        assert!(trend_stretched(-400.0, 52_000.0));
+        assert!(!trend_stretched(400.0, 0.0));
     }
 
     #[test]

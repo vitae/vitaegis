@@ -43,7 +43,7 @@ The HUD's red RISK button writes `kalshirust_config.mode`; the bot polls it ever
 | | NORMAL | RISK |
 |---|---|---|
 | Trades a window | up to 2 | 2 |
-| Entry | checks at 5, 4, 3 and 1 minutes left, one trade a window, with the hour's BTC trend | last 90 s, plus the early engine from 7 min out |
+| Entry | checks at 5, 4, 3 and 1 minutes left, one trade a window, with the hour's BTC trend while that move is under 0.4% | last 90 s, plus the early engine from 7 min out |
 | Last-90 trade | none, settlement math only logs | 60%+ win chance, 5c of edge |
 | Second last-90 trade | none | 70%+, same side, 10 s later |
 | Stake | live: 15% of the Kalshi balance, $5 max (`STAKE_FRACTION`, `MAX_ORDER_DOLLARS`); paper: $5 flat | 0.75 Kelly on the bankroll, $5 to $100 |
@@ -52,7 +52,8 @@ The HUD's red RISK button writes `kalshirust_config.mode`; the bot polls it ever
 NORMAL makes one trade a window. It checks with 5, 4, 3 and 1 minutes left and buys the side whose mid
 rose over the prior 60 s if the rise is 25c or more, the price is 30c to 49c or 66c to 82c, and the side
 agrees with BTC's move over the prior hour (this window's strike against the strike of the window that
-closed an hour earlier; YES needs BTC up, NO needs BTC down); after a trade the later checks are skipped.
+closed an hour earlier; YES needs BTC up, NO needs BTC down) and that move is under 0.4% of the strike
+(`TREND_MAX_MOVE`, added Dec 3, see the Dec 3 read); after a trade the later checks are skipped.
 Live, the stake is 15% of the Kalshi balance up to $5, read again at every window, so $30 funds $4.50
 trades and a losing run shrinks the stake. (From Nov 4 19:00 to Nov 5 it also checked at 2 minutes, took
 50-65c and had no trend condition; before that it checked at 2 and 1 minutes for rises of 10c into 70-82c or
@@ -71,6 +72,26 @@ the $30 limit" to the HUD, records only paper trades from then on, and stays pap
 because the check reads `trades.jsonl` at startup. Archiving `trades.jsonl` and restarting starts a fresh
 live run. The daily stop (`DAILY_LOSS_LIMIT_DOLLARS`) still pauses live trading until 00:00 UTC. One trade
 a window (`BETS_PER_WINDOW` defaults to 1), so the HUD shows one row per window with its P&L and return.
+
+**Dec 3 read: the hour-move cap.** The account sat empty from Nov 5 to Dec 3 (deposits went to manual bets),
+so the rule's only record since it was chosen is a replay on public candles: 6,130 windows, Sep 28 to Dec 3,
+$5 a trade, taker at the quote, after fees.
+
+| | To Nov 5 (rule chosen here) | Nov 5-18 | Nov 19-Dec 3 |
+|---|---|---|---|
+| Rule as deployed Nov 5 | 214 trades, 77% wins, +$169 | 80, 66%, -$2 | 96, 65%, -$42 |
+| Hour move under 0.4% | 180, 77%, +$145 | 67, 70%, +$19 | 64, 73%, +$15 |
+| Hour move 0.4% or more | 34, 79%, +$23 | 13, 46%, -$21 | 32, 47%, -$57 |
+
+BTC fell from $77k to $51k over those weeks and its typical 15-minute move doubled. Higher volatility did
+not help: the market reprices for it, and a sharp rise that follows an hour in which BTC already ran 0.4%
+(about $210 at $52k) won 47% at an average 66c. Both price bands lose there (30-49c: 1 win in 11). The cap
+was picked on the same weeks it is scored on, so the +$34 is not proof of an edge; what it has going for it
+is that every cap from 0.25% to 0.5% keeps both later halves positive and none costs much before Nov 5.
+After the cap the later weeks are 131 trades, 72% wins at 66c, +$0.26 a trade, +$0.14 paying 2c more, about
+4.6 trades a day. Other cuts looked at and not taken: dropping the 30-49c band (it is flat, not negative,
+once the cap is on), a volatility gate on the prior 24 hours (it removes the same losers less cleanly),
+and dropping the trend condition (twice the trades at zero). Judge the capped rule on about 200 live trades.
 
 **Shadow rule (Nov 4-5, removed Nov 5).** For a day the bot also logged the wide Nov 4 rule as paper trades
 under source `shadow`. It doubled every window's row on the HUD and the user wanted one trade a window, so
