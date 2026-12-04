@@ -2,6 +2,8 @@ target/
 trades.jsonl
 backtest.jsonl
 settle_calib.jsonl
+shadow_trades.jsonl
+record/
 btc_history.json
 b.json
 h.txt

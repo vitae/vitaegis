@@ -8,17 +8,17 @@ const THROWAWAY_TEST_KEY: &str = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAo
 const FIXTURE: &str = include_str!("../tests/fixtures/order_request.json");
 
 #[derive(Clone)]
-enum Answer {
+pub(super) enum Answer {
     Json(u16, &'static str),
     Never,
 }
 
 #[derive(Clone, Debug)]
-struct Captured {
-    method: String,
-    path: String,
+pub(super) struct Captured {
+    pub(super) method: String,
+    pub(super) path: String,
     headers: Vec<(String, String)>,
-    body: Vec<u8>,
+    pub(super) body: Vec<u8>,
 }
 
 impl Captured {
@@ -27,10 +27,10 @@ impl Captured {
     }
 }
 
-type Requests = Arc<std::sync::Mutex<Vec<Captured>>>;
+pub(super) type Requests = Arc<std::sync::Mutex<Vec<Captured>>>;
 
 /// A local orders endpoint: records every request and gives each the same answer.
-async fn mock_exchange(answer: Answer) -> (&'static str, Requests) {
+pub(super) async fn mock_exchange(answer: Answer) -> (&'static str, Requests) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base: &'static str = Box::leak(format!("http://{}/trade-api/v2", listener.local_addr().unwrap()).into_boxed_str());
     let requests: Requests = Arc::default();
@@ -95,7 +95,7 @@ fn fixed_clock() -> chrono::DateTime<chrono::Utc> {
     chrono::DateTime::from_timestamp_millis(fixture()["clock_ms"].as_i64().unwrap()).unwrap()
 }
 
-fn scratch_file(name: &str) -> String {
+pub(super) fn scratch_file(name: &str) -> String {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     std::env::temp_dir().join(format!("kalshirust-order-test-{}-{}-{}", std::process::id(), n, name)).to_string_lossy().to_string()
@@ -120,13 +120,19 @@ fn test_ctx(rest_base: &'static str, live: bool) -> Arc<Ctx> {
         brti: settle::shared(),
         settle_noise_dollars: 4.0,
         analytics_veto: true,
-        bankroll_dollars: 100.0,
+        bankroll_dollars: std::sync::Mutex::new(100.0),
         daily_loss_limit: 10.0,
         total_loss_limit: 30.0,
         stake_fraction: 0.15,
         balance: std::sync::Mutex::new(100.0),
         strikes: std::sync::Mutex::new(Strikes::default()),
         clock: fixed_clock,
+        exchange: Box::new(Kalshi),
+        shadow: Shadow::off(),
+        waiting: AtomicBool::new(false),
+        last_deposit_check: AtomicI64::new(0),
+        actors: std::sync::Mutex::new(None),
+        trace: Default::default(),
     })
 }
 

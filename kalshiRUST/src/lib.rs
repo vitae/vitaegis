@@ -5,6 +5,7 @@ pub mod reconcile;
 pub mod rules;
 pub mod scanner;
 pub mod settle;
+pub mod shadow;
 pub mod supa;
 pub mod ufc;
 pub mod vol;

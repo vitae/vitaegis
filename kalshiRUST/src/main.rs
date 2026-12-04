@@ -2,7 +2,7 @@
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::json;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 use std::{env, fs};
@@ -16,6 +16,7 @@ use analytics::{ExecutionSignal, KalshiBookTop, KxBtc15mEngine};
 use models::{best_edge, clamp_binding, clamp_prob, prob_above, taker_fee, tradable_price, v2_fill_cost, v2_order_terms, Side};
 use paper::{Trade, TradeBook};
 use kalshi_btc_bot::rules::{side_is_falling, sharp_decide, SharpCheck, SharpOutcome, SHARP_CHECKS_SECS_LEFT, SHARP_EDGE, SHARP_LOOKBACK_SECS, SHARP_RULES, SHARP_SLACK_SECS, TREND_MAX_MOVE, TREND_SECS};
+use kalshi_btc_bot::shadow::{self, Shadow};
 use kalshi_btc_bot::{reconcile, ufc};
 use scanner::ScanConfig;
 use std::collections::VecDeque;
@@ -43,6 +44,8 @@ const STAKE_FRACTION_DEFAULT: f64 = 0.15;
 const TOTAL_LOSS_LIMIT_DEFAULT: f64 = 30.0;
 /// A live bot with less than this in the account waits for the deposit instead of trading paper.
 const MIN_LIVE_BALANCE: f64 = 5.0;
+/// A live bot waiting for its deposit reads the balance again this often.
+const DEPOSIT_CHECK_SECS: i64 = 60;
 /// A live order's limit sits this far above the ask it was priced on. The signals are rises, so
 /// the ask keeps moving while the order is in flight: 7 of 7 live orders at the exact ask got no
 /// fill. The order still fills at the book's price, and paying 2c more keeps the rule positive.
@@ -165,7 +168,7 @@ struct Ctx {
     /// The analytics engine must agree before a settlement trade. Off, it only logs.
     analytics_veto: bool,
     /// Bankroll for Kelly sizing: the env value, capped by the live balance when live.
-    bankroll_dollars: f64,
+    bankroll_dollars: std::sync::Mutex<f64>,
     /// Stop opening live trades once today's realized loss reaches this many dollars.
     daily_loss_limit: f64,
     /// Once the live run's realized loss reaches this many dollars the bot drops to paper for good
@@ -179,6 +182,45 @@ struct Ctx {
     strikes: std::sync::Mutex<Strikes>,
     /// The wall clock the order path reads; tests fix it.
     clock: fn() -> chrono::DateTime<chrono::Utc>,
+    /// Orders and the balance go through this, so a test can count the calls. Paper rules never see it.
+    exchange: Box<dyn Exchange>,
+    /// Paper rules. They are handed prices and times, never this struct.
+    shadow: Shadow,
+    /// A live bot whose balance is under MIN_LIVE_BALANCE: windows run for the paper rules only.
+    waiting: AtomicBool,
+    last_deposit_check: AtomicI64,
+    /// Starts the tasks that act (HUD mode and heartbeat, exchange check, UFC copy, sniper). Taken once,
+    /// and never while the bot waits for a deposit.
+    actors: std::sync::Mutex<Option<Box<dyn FnOnce(Arc<Ctx>) + Send>>>,
+    #[cfg(test)]
+    trace: std::sync::Mutex<Trace>,
+}
+
+/// What the live rule saw in a window: every price sample and every check, for the tests.
+#[cfg(test)]
+#[derive(Debug, Default, Clone, PartialEq)]
+struct Trace {
+    samples: Vec<(i64, f64)>,
+    checks: Vec<(i64, f64, String)>,
+}
+
+type Reply<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = Result<T, String>> + Send + 'a>>;
+
+/// The two signed calls that touch the account: sending an order and reading the balance.
+trait Exchange: Send + Sync {
+    fn order<'a>(&'a self, ctx: &'a Ctx, ticker: &'a str, side: Side, cost: f64, count: u32, client_order_id: &'a str) -> Reply<'a, Fill>;
+    fn balance<'a>(&'a self, ctx: &'a Ctx) -> Reply<'a, f64>;
+}
+
+struct Kalshi;
+
+impl Exchange for Kalshi {
+    fn order<'a>(&'a self, ctx: &'a Ctx, ticker: &'a str, side: Side, cost: f64, count: u32, client_order_id: &'a str) -> Reply<'a, Fill> {
+        Box::pin(async move { place_order(ctx, ticker, side, cost, count, client_order_id).await.map_err(|e| e.to_string()) })
+    }
+    fn balance<'a>(&'a self, ctx: &'a Ctx) -> Reply<'a, f64> {
+        Box::pin(async move { kalshi_balance(&ctx.client, ctx.rest_base, &ctx.api_key_id, &ctx.pem_path).await.map_err(|e| e.to_string()) })
+    }
 }
 
 /// Dollars for a settlement trade. A flat stake when the mode's Kelly multiple is 0
@@ -335,7 +377,7 @@ async fn ufc_loop(ctx: Arc<Ctx>) {
             let client_order_id = format!("ufc-{}-{}", market.ticker, chrono::Utc::now().timestamp_millis());
             let (mut count, mut price, mut fee, mut order_id) = (bet.count, bet.price, taker_fee(bet.price) * bet.count as f64, None);
             if live {
-                let outcome = place_order(&ctx, &market.ticker, Side::Yes, bet.price, bet.count, &client_order_id).await.map_err(|e| e.to_string());
+                let outcome = ctx.exchange.order(&ctx, &market.ticker, Side::Yes, bet.price, bet.count, &client_order_id).await;
                 match outcome {
                     Ok(fill) if fill.filled > 0.0 => {
                         count = (fill.filled.round() as u32).max(1);
@@ -486,6 +528,18 @@ impl Ctx {
     fn is_live(&self) -> bool {
         self.live.load(Ordering::Relaxed)
     }
+    fn waiting(&self) -> bool {
+        self.waiting.load(Ordering::Relaxed)
+    }
+    fn bankroll(&self) -> f64 {
+        *self.bankroll_dollars.lock().unwrap()
+    }
+    fn start_actors(self: &Arc<Self>) {
+        let start = self.actors.lock().unwrap().take();
+        if let Some(start) = start {
+            start(self.clone());
+        }
+    }
     fn mode_label(&self) -> String {
         format!("{}-{}", if self.is_live() { "LIVE" } else { "PAPER" }, self.mode().name)
     }
@@ -524,6 +578,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     dotenvy::from_filename(".env.local").ok();
     env_logger::init();
     println!("[+] KALSHIRUST starting: Kalshi 15m BTC engine + market sniper");
+    let (paper_rules, ignored) = shadow::paper_rules(env::var("SHADOW_EXTRA_RULES").ok().as_deref());
+    for why in &ignored {
+        eprintln!("[!] SHADOW_EXTRA_RULES: {}", why);
+    }
+    println!("{}", shadow::build_line(shadow::BUILD_COMMIT, &paper_rules));
 
     let env_type = env::var("KALSHI_ENVIRONMENT").unwrap_or_else(|_| "demo".to_string());
     let (rest_base, ws_host): (&'static str, &'static str) = if env_type == "production" {
@@ -536,8 +595,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client = http_client()?;
     let api_key_id = env::var("KALSHI_API_KEY_ID")?;
     let pem_path = env::var("KALSHI_PRIVATE_KEY_PATH")?;
-    let mut live = env::var("LIVE_TRADING").map(|v| v.eq_ignore_ascii_case("true")).unwrap_or(false);
-    let mut bankroll: f64 = env::var("BANKROLL_DOLLARS").ok().and_then(|v| v.parse().ok()).unwrap_or(100.0);
+    let live = env::var("LIVE_TRADING").map(|v| v.eq_ignore_ascii_case("true")).unwrap_or(false);
+    let bankroll: f64 = env::var("BANKROLL_DOLLARS").ok().and_then(|v| v.parse().ok()).unwrap_or(100.0);
     let daily_loss_limit: f64 = env::var("DAILY_LOSS_LIMIT_DOLLARS").ok().and_then(|v| v.parse().ok()).unwrap_or(30.0);
     let stake_fraction: f64 = env::var("STAKE_FRACTION").ok().and_then(|v| v.parse().ok()).unwrap_or(STAKE_FRACTION_DEFAULT);
     let total_loss_limit: f64 = env::var("TOTAL_LOSS_LIMIT_DOLLARS").ok().and_then(|v| v.parse().ok()).unwrap_or(TOTAL_LOSS_LIMIT_DEFAULT);
@@ -549,40 +608,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let bot_limit: usize = if live { usize::MAX } else { env::var("PAPER_TRADE_LIMIT").ok().and_then(|v| v.parse().ok()).unwrap_or(96) };
     let sniper_limit: usize = env::var("SNIPE_TRADE_LIMIT").ok().and_then(|v| v.parse().ok()).unwrap_or(20);
     let book = TradeBook::load("trades.jsonl", bot_limit, sniper_limit);
-    if live && total_loss_limit > 0.0 && book.live_pnl_total() <= -total_loss_limit {
-        let msg = total_stop_message(book.live_pnl_total(), total_loss_limit);
-        println!("[STOP] {}", msg);
-        if let Some(s) = &supa {
-            s.event(json!({ "kind": "status", "source": "bot", "mode": "PAPER-NORMAL", "live": false, "seconds_to_close": 0, "message": msg }));
-        }
-        live = false;
-    }
-    let mut balance = 0.0;
-    if live {
-        // An empty account waits for its deposit; it never falls back to paper, which the HUD would read as live.
-        loop {
-            match kalshi_balance(&client, rest_base, &api_key_id, &pem_path).await {
-                Ok(bal) if bal >= MIN_LIVE_BALANCE => {
-                    println!(
-                        "[LIVE] Kalshi balance ${:.2} | daily loss stop ${:.0} | total loss stop ${:.0} (${:+.2} so far) | stake {:.0}% of the balance, ${:.2} max",
-                        bal, daily_loss_limit, total_loss_limit, book.live_pnl_total(), stake_fraction * 100.0, mode_params(&env::var("MODE").unwrap_or_else(|_| "NORMAL".into()).to_uppercase()).max_order_dollars
-                    );
-                    bankroll = bankroll.min(bal);
-                    balance = bal;
-                    break;
-                }
-                Ok(bal) => {
-                    let msg = format!("LIVE_TRADING=true but the Kalshi balance is ${:.2}: waiting for a deposit of ${:.0} or more, checking every 60 s", bal, MIN_LIVE_BALANCE);
-                    println!("[LIVE] {}", msg);
-                    if let Some(s) = &supa {
-                        s.event(json!({ "kind": "status", "source": "bot", "mode": "NORMAL", "live": true, "seconds_to_close": 0, "message": msg }));
-                    }
-                }
-                Err(e) => eprintln!("[!] Could not read the Kalshi balance ({}): trying again in 60 s", e),
-            }
-            sleep(Duration::from_secs(60)).await;
-        }
-    }
     let initial_mode = env::var("MODE").unwrap_or_else(|_| "NORMAL".into()).to_uppercase();
     let strikes = match recent_strikes(&client, rest_base).await {
         Ok(v) => {
@@ -615,21 +640,35 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         brti: settle::shared(),
         settle_noise_dollars: env::var("SETTLE_NOISE_DOLLARS").ok().and_then(|v| v.parse().ok()).unwrap_or(4.0),
         analytics_veto: env::var("ANALYTICS_VETO").map(|v| !v.eq_ignore_ascii_case("false")).unwrap_or(true),
-        bankroll_dollars: bankroll,
+        bankroll_dollars: std::sync::Mutex::new(bankroll),
         daily_loss_limit,
         total_loss_limit,
         stake_fraction,
-        balance: std::sync::Mutex::new(balance),
+        balance: std::sync::Mutex::new(0.0),
         strikes: std::sync::Mutex::new(strikes),
         clock: chrono::Utc::now,
+        exchange: Box::new(Kalshi),
+        shadow: Shadow::new(paper_rules, shadow::BUILD_COMMIT, shadow::TRADES_FILE),
+        waiting: AtomicBool::new(false),
+        last_deposit_check: AtomicI64::new(0),
+        actors: std::sync::Mutex::new(None),
+        #[cfg(test)]
+        trace: Default::default(),
     });
+
+    let (spot_tx, spot_rx) = tokio::sync::watch::channel(0.0_f64);
+    {
+        let rx = spot_rx.clone();
+        *ctx.actors.lock().unwrap() = Some(Box::new(move |c: Arc<Ctx>| spawn_actors(c, rx)));
+    }
+    start_up(&ctx).await;
 
     {
         let b = ctx.book.lock().await;
         let m = ctx.mode();
         println!(
             "[+] {} | mode {} (${:.0} max, {:.1}c min edge, {} bet/window, early engine {}, settlement engine {}) | 15m trades {}/{} logged, sniper {}/{}, {} pending",
-            if live { "LIVE TRADING" } else { "PAPER" },
+            if ctx.is_live() { "LIVE TRADING" } else { "PAPER" },
             m.name, m.max_order_dollars, m.min_edge_cents, m.bets_per_window,
             if m.early_engine { format!("{}-{}s before close", m.min_secs_left as i64, m.max_secs_left as i64) } else { "off".to_string() },
             if m.settle_trades == 0 { "logging only".to_string() } else { format!("first trade needs P(win) >= {:.0}% on >= {} known prints", m.settle_min_pwin * 100.0, m.settle_min_known) },
@@ -642,7 +681,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("[+] Sharp-rise rules: {} over the prior {} s, checked with {:?} s left, only with BTC's move over the prior {} min and only while that move is under {:.1}% of the strike", rules, SHARP_LOOKBACK_SECS, SHARP_CHECKS_SECS_LEFT, TREND_SECS / 60, TREND_MAX_MOVE * 100.0);
 
     // Coinbase spot: feeds both the watch channel and the tick-vol estimator.
-    let (spot_tx, spot_rx) = tokio::sync::watch::channel(0.0_f64);
     {
         let vol = ctx.vol.clone();
         let brti = ctx.brti.clone();
@@ -723,6 +761,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
+    let mut venue = KalshiVenue { spot_rx };
+    let mut cycle = Cycle::new();
+    loop {
+        run_cycle(&ctx, &mut cycle, &mut venue).await;
+        sleep(Duration::from_secs(3)).await;
+    }
+}
+
+/// The tasks that act on the account, the HUD or the trade book. A live bot waiting for its deposit
+/// has none of them running.
+fn spawn_actors(ctx: Arc<Ctx>, spot_rx: tokio::sync::watch::Receiver<f64>) {
     // Mode: the HUD's RISK button writes kalshirust_config; poll it every 10 s.
     if let Some(s) = ctx.supa.clone() {
         let c = ctx.clone();
@@ -782,78 +831,151 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     }
+}
 
-    let mut spot_rx = spot_rx;
-    let mut windows_seen: Vec<String> = Vec::new();
-    let mut last_settled = usize::MAX;
-    loop {
-        {
-            let mut b = ctx.book.lock().await;
-            b.settle(&ctx.client, ctx.rest_base, ctx.supa.as_ref()).await;
-            if !windows_seen.is_empty() && b.settled_bot_count() != last_settled {
-                last_settled = b.settled_bot_count();
-                let mut traded = 0usize;
-                let mut net = 0.0;
-                let mut pending = 0usize;
-                for w in &windows_seen {
-                    let (n, pnl) = b.window_pnl(w);
-                    if n > 0 {
-                        traded += 1;
-                    }
-                    match pnl {
-                        Some(p) => net += p,
-                        None if n > 0 => pending += 1,
-                        None => {}
-                    }
-                }
-                let per = net / windows_seen.len() as f64;
-                println!(
-                    "[WINDOWS] {} observed | {} traded | {} with trades pending | net ${:+.2} | ${:+.2} per window | ${:+.2} per day at 96 windows | target ${:.0}/window ({})",
-                    windows_seen.len(), traded, pending, net, per, per * 96.0,
-                    if ctx.mode().name == "RISK" { 3.0 } else { 1.0 }, ctx.mode().name
-                );
+/// A live bot's balance check: the first one, and every later one while it waits for a deposit.
+async fn check_deposit(ctx: Arc<Ctx>) {
+    match ctx.exchange.balance(&ctx).await {
+        Ok(bal) if bal >= MIN_LIVE_BALANCE => {
+            let lost = ctx.book.lock().await.live_pnl_total();
+            println!(
+                "[LIVE] Kalshi balance ${:.2} | daily loss stop ${:.0} | total loss stop ${:.0} (${:+.2} so far) | stake {:.0}% of the balance, ${:.2} max",
+                bal, ctx.daily_loss_limit, ctx.total_loss_limit, lost, ctx.stake_fraction * 100.0, ctx.mode().max_order_dollars
+            );
+            {
+                let mut bankroll = ctx.bankroll_dollars.lock().unwrap();
+                *bankroll = bankroll.min(bal);
             }
-            if b.is_done() {
-                b.print_summary();
-                println!("[+] {} settled 15m trades and nothing pending. Exiting.", b.bot_limit());
-                return Ok(());
-            }
-            if !b.can_record("bot") {
-                println!("[*] 15m trade limit reached; waiting for {} trade(s) to settle...", b.pending());
-                drop(b);
-                sleep(Duration::from_secs(30)).await;
-                continue;
+            *ctx.balance.lock().unwrap() = bal;
+            ctx.waiting.store(false, Ordering::Relaxed);
+            ctx.start_actors();
+        }
+        Ok(bal) => {
+            let msg = format!("LIVE_TRADING=true but the Kalshi balance is ${:.2}: waiting for a deposit of ${:.0} or more, checking every 60 s", bal, MIN_LIVE_BALANCE);
+            println!("[LIVE] {}", msg);
+            if let Some(s) = &ctx.supa {
+                s.event(json!({ "kind": "status", "source": "bot", "mode": "NORMAL", "live": true, "seconds_to_close": 0, "message": msg }));
             }
         }
+        Err(e) => eprintln!("[!] Could not read the Kalshi balance ({}): trying again in 60 s", e),
+    }
+}
 
-        match discover_active_kxbtc15m(&ctx.client, ctx.rest_base).await {
-            Ok(Some((ticker, strike, close_ts))) => {
-                println!("[+] Active 15m contract: {} | strike ${:.2} | closes in {}s", ticker, strike, close_ts - chrono::Utc::now().timestamp());
-                if !windows_seen.contains(&ticker) && close_ts > chrono::Utc::now().timestamp() {
-                    windows_seen.push(ticker.clone());
+/// While a live bot waits for its deposit the balance is read again every 60 s, off the window loop.
+fn deposit_check_if_due(ctx: &Arc<Ctx>) {
+    let now = (ctx.clock)().timestamp();
+    if ctx.waiting() && now - ctx.last_deposit_check.load(Ordering::Relaxed) >= DEPOSIT_CHECK_SECS {
+        ctx.last_deposit_check.store(now, Ordering::Relaxed);
+        tokio::spawn(check_deposit(ctx.clone()));
+    }
+}
+
+/// What the bot is before its first window. Paper, or live past the total loss stop (then paper for
+/// good): the acting tasks start. Live: they start once the balance covers a trade; until then the bot
+/// waits for its deposit, and windows run for the paper rules alone.
+async fn start_up(ctx: &Arc<Ctx>) {
+    if ctx.is_live() {
+        let lost = ctx.book.lock().await.live_pnl_total();
+        if ctx.total_loss_limit > 0.0 && lost <= -ctx.total_loss_limit {
+            let msg = total_stop_message(lost, ctx.total_loss_limit);
+            println!("[STOP] {}", msg);
+            if let Some(s) = &ctx.supa {
+                s.event(json!({ "kind": "status", "source": "bot", "mode": "PAPER-NORMAL", "live": false, "seconds_to_close": 0, "message": msg }));
+            }
+            ctx.live.store(false, Ordering::Relaxed);
+        }
+    }
+    if !ctx.is_live() {
+        ctx.start_actors();
+        return;
+    }
+    ctx.waiting.store(true, Ordering::Relaxed);
+    ctx.last_deposit_check.store((ctx.clock)().timestamp(), Ordering::Relaxed);
+    check_deposit(ctx.clone()).await;
+}
+
+/// What the main loop keeps between windows.
+struct Cycle {
+    windows_seen: Vec<String>,
+    last_settled: usize,
+    /// 1 once the trade limit was announced with trades pending, 2 once announced with all settled.
+    limit_logged: u8,
+}
+
+impl Cycle {
+    fn new() -> Self {
+        Self { windows_seen: Vec::new(), last_settled: usize::MAX, limit_logged: 0 }
+    }
+}
+
+/// One turn of the main loop: settle, find the open window and run it. Every state enters the window, so
+/// the paper rules always run; what the live rule may do there is decided inside it.
+async fn run_cycle<V: Venue>(ctx: &Arc<Ctx>, st: &mut Cycle, venue: &mut V) {
+    deposit_check_if_due(ctx);
+    if !ctx.waiting() {
+        let mut b = ctx.book.lock().await;
+        b.settle(&ctx.client, ctx.rest_base, ctx.supa.as_ref()).await;
+        if !st.windows_seen.is_empty() && b.settled_bot_count() != st.last_settled {
+            st.last_settled = b.settled_bot_count();
+            let mut traded = 0usize;
+            let mut net = 0.0;
+            let mut pending = 0usize;
+            for w in &st.windows_seen {
+                let (n, pnl) = b.window_pnl(w);
+                if n > 0 {
+                    traded += 1;
                 }
-                ctx.strikes.lock().unwrap().push(close_ts, strike);
-                if ctx.is_live() {
-                    match kalshi_balance(&ctx.client, ctx.rest_base, &ctx.api_key_id, &ctx.pem_path).await {
-                        Ok(bal) => *ctx.balance.lock().unwrap() = bal,
-                        Err(e) => println!("[LIVE] Could not refresh the balance ({}); sizing on ${:.2}", e, *ctx.balance.lock().unwrap()),
-                    }
-                    let b = ctx.book.lock().await;
-                    if !ctx.total_stop(&b) && b.daily_stopped(ctx.daily_loss_limit) {
-                        println!("[STOP] Daily loss limit ${:.0} reached (${:+.2} realized today). No new live trades until 00:00 UTC.", ctx.daily_loss_limit, b.live_pnl_today());
-                    }
-                }
-                if let Err(e) = run_window(&ctx, ticker, strike, close_ts, &mut spot_rx).await {
-                    eprintln!("[!] WebSocket stream error: {}. Reconnecting in 3s...", e);
-                    if let Some(s) = &ctx.supa {
-                        s.event(json!({ "kind": "error", "mode": ctx.mode_label(), "live": ctx.is_live(), "message": format!("ws: {}", e) }));
-                    }
+                match pnl {
+                    Some(p) => net += p,
+                    None if n > 0 => pending += 1,
+                    None => {}
                 }
             }
-            Ok(None) => println!("[*] No active KXBTC15M contract found. Retrying..."),
-            Err(e) => eprintln!("[!] REST discovery error: {}", e),
+            let per = net / st.windows_seen.len() as f64;
+            println!(
+                "[WINDOWS] {} observed | {} traded | {} with trades pending | net ${:+.2} | ${:+.2} per window | ${:+.2} per day at 96 windows | target ${:.0}/window ({})",
+                st.windows_seen.len(), traded, pending, net, per, per * 96.0,
+                if ctx.mode().name == "RISK" { 3.0 } else { 1.0 }, ctx.mode().name
+            );
         }
-        sleep(Duration::from_secs(3)).await;
+        // At the trade limit the live rule records nothing more (every entry asks can_record); the
+        // windows still run for the paper rules.
+        if b.is_done() && st.limit_logged < 2 {
+            st.limit_logged = 2;
+            b.print_summary();
+            println!("[+] {} settled 15m trades and nothing pending. No more 15m trades; paper rules keep running.", b.bot_limit());
+        } else if !b.can_record("bot") && st.limit_logged < 1 {
+            st.limit_logged = 1;
+            println!("[*] 15m trade limit reached; waiting for {} trade(s) to settle. No more 15m trades; paper rules keep running.", b.pending());
+        }
+    }
+
+    match venue.discover(ctx).await {
+        Ok(Some((ticker, strike, close_ts))) => {
+            println!("[+] Active 15m contract: {} | strike ${:.2} | closes in {}s", ticker, strike, close_ts - (ctx.clock)().timestamp());
+            if !st.windows_seen.contains(&ticker) && close_ts > (ctx.clock)().timestamp() {
+                st.windows_seen.push(ticker.clone());
+            }
+            ctx.strikes.lock().unwrap().push(close_ts, strike);
+            if ctx.is_live() && !ctx.waiting() {
+                match ctx.exchange.balance(ctx).await {
+                    Ok(bal) => *ctx.balance.lock().unwrap() = bal,
+                    Err(e) => println!("[LIVE] Could not refresh the balance ({}); sizing on ${:.2}", e, *ctx.balance.lock().unwrap()),
+                }
+                let b = ctx.book.lock().await;
+                if !ctx.total_stop(&b) && b.daily_stopped(ctx.daily_loss_limit) {
+                    println!("[STOP] Daily loss limit ${:.0} reached (${:+.2} realized today). No new live trades until 00:00 UTC.", ctx.daily_loss_limit, b.live_pnl_today());
+                }
+            }
+            if let Err(e) = run_window(ctx, venue, ticker, strike, close_ts).await {
+                eprintln!("[!] WebSocket stream error: {}. Reconnecting in 3s...", e);
+                if let Some(s) = ctx.supa.as_ref().filter(|_| !ctx.waiting()) {
+                    s.event(json!({ "kind": "error", "mode": ctx.mode_label(), "live": ctx.is_live(), "message": format!("ws: {}", e) }));
+                }
+            }
+        }
+        Ok(None) => println!("[*] No active KXBTC15M contract found. Retrying..."),
+        Err(e) => eprintln!("[!] REST discovery error: {}", e),
     }
 }
 
@@ -879,39 +1001,109 @@ fn price_field(msg: &serde_json::Value, dollars: &str, cents: &str) -> Option<f6
         .filter(|p| *p > 0.0 && *p < 1.0)
 }
 
+/// What the window loop reacts to.
+enum Event {
+    /// A text frame from the Kalshi stream.
+    Quote(String),
+    /// The one-second tick.
+    Tick,
+    /// BTC spot changed.
+    Spot,
+}
+
+/// Where a window's events come from: the Kalshi stream, the tick and the spot feed, or a test's script.
+trait Events {
+    /// The next event; None when the stream has ended.
+    async fn next(&mut self) -> Result<Option<Event>, Box<dyn std::error::Error>>;
+    fn spot(&self) -> f64;
+}
+
+/// Where windows come from.
+trait Venue {
+    type Events: Events;
+    async fn discover(&mut self, ctx: &Ctx) -> Result<Option<(String, f64, i64)>, Box<dyn std::error::Error>>;
+    async fn connect(&mut self, ctx: &Ctx, ticker: &str) -> Result<Self::Events, Box<dyn std::error::Error>>;
+}
+
+type KalshiSocket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+struct KalshiVenue {
+    spot_rx: tokio::sync::watch::Receiver<f64>,
+}
+
+struct KalshiEvents {
+    read: futures_util::stream::SplitStream<KalshiSocket>,
+    _write: futures_util::stream::SplitSink<KalshiSocket, Message>,
+    tick: tokio::time::Interval,
+    spot_rx: tokio::sync::watch::Receiver<f64>,
+}
+
+impl Venue for KalshiVenue {
+    type Events = KalshiEvents;
+
+    async fn discover(&mut self, ctx: &Ctx) -> Result<Option<(String, f64, i64)>, Box<dyn std::error::Error>> {
+        discover_active_kxbtc15m(&ctx.client, ctx.rest_base).await
+    }
+
+    async fn connect(&mut self, ctx: &Ctx, ticker: &str) -> Result<KalshiEvents, Box<dyn std::error::Error>> {
+        let ws_url = format!("wss://{}/trade-api/ws/v2", ctx.ws_host);
+        let timestamp = chrono::Utc::now().timestamp_millis().to_string();
+        let signature = sign_message(&ctx.pem_path, &format!("{}GET/trade-api/ws/v2", timestamp))?;
+        let request = Request::builder()
+            .method("GET")
+            .uri(&ws_url)
+            .header("Host", ctx.ws_host)
+            .header("KALSHI-ACCESS-KEY", &ctx.api_key_id)
+            .header("KALSHI-ACCESS-SIGNATURE", &signature)
+            .header("KALSHI-ACCESS-TIMESTAMP", &timestamp)
+            .header("Connection", "Upgrade")
+            .header("Upgrade", "websocket")
+            .header("Sec-WebSocket-Version", "13")
+            .header("Sec-WebSocket-Key", tokio_tungstenite::tungstenite::handshake::client::generate_key())
+            .body(())?;
+
+        let (ws_stream, _) = connect_async(request).await?;
+        let (mut write, read) = ws_stream.split();
+        write
+            .send(Message::Text(json!({ "id": 1, "cmd": "subscribe", "params": { "channels": ["ticker"], "market_tickers": [ticker] } }).to_string()))
+            .await?;
+        Ok(KalshiEvents { read, _write: write, tick: tokio::time::interval(Duration::from_secs(1)), spot_rx: self.spot_rx.clone() })
+    }
+}
+
+impl Events for KalshiEvents {
+    async fn next(&mut self) -> Result<Option<Event>, Box<dyn std::error::Error>> {
+        loop {
+            return Ok(Some(tokio::select! {
+                msg = self.read.next() => {
+                    match msg {
+                        None => return Ok(None),
+                        Some(Err(e)) => return Err(e.into()),
+                        Some(Ok(Message::Text(txt))) => Event::Quote(txt),
+                        Some(Ok(_)) => continue,
+                    }
+                }
+                _ = self.tick.tick() => Event::Tick,
+                // Coinbase ticks drive the settlement engine: the book lags them by a second or more.
+                changed = self.spot_rx.changed() => { if changed.is_err() { return Ok(None); } Event::Spot },
+            }));
+        }
+    }
+
+    fn spot(&self) -> f64 {
+        *self.spot_rx.borrow()
+    }
+}
+
 /// One 15-minute window. Two engines share the stream:
 /// - early engine (entry window set by the mode): GBM + momentum forecast blended toward
 ///   the market, trades only on a fee-adjusted edge;
 /// - settlement engine (final 90 s): the published 1-second BRTI prints make part of the
 ///   settlement average known, so the forecast is a calculation rather than a model.
-async fn run_window(
-    ctx: &Arc<Ctx>,
-    ticker: String,
-    strike: f64,
-    close_ts: i64,
-    spot_rx: &mut tokio::sync::watch::Receiver<f64>,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let ws_url = format!("wss://{}/trade-api/ws/v2", ctx.ws_host);
-    let timestamp = chrono::Utc::now().timestamp_millis().to_string();
-    let signature = sign_message(&ctx.pem_path, &format!("{}GET/trade-api/ws/v2", timestamp))?;
-    let request = Request::builder()
-        .method("GET")
-        .uri(&ws_url)
-        .header("Host", ctx.ws_host)
-        .header("KALSHI-ACCESS-KEY", &ctx.api_key_id)
-        .header("KALSHI-ACCESS-SIGNATURE", &signature)
-        .header("KALSHI-ACCESS-TIMESTAMP", &timestamp)
-        .header("Connection", "Upgrade")
-        .header("Upgrade", "websocket")
-        .header("Sec-WebSocket-Version", "13")
-        .header("Sec-WebSocket-Key", tokio_tungstenite::tungstenite::handshake::client::generate_key())
-        .body(())?;
-
-    let (ws_stream, _) = connect_async(request).await?;
-    let (mut write, mut read) = ws_stream.split();
-    write
-        .send(Message::Text(json!({ "id": 1, "cmd": "subscribe", "params": { "channels": ["ticker"], "market_tickers": [ticker] } }).to_string()))
-        .await?;
+/// The paper rules see every ticker message and every tick before either engine does.
+async fn run_window<V: Venue>(ctx: &Arc<Ctx>, venue: &mut V, ticker: String, strike: f64, close_ts: i64) -> Result<(), Box<dyn std::error::Error>> {
+    let mut events = venue.connect(ctx, &ticker).await?;
+    let window = shadow::Window { ticker: &ticker, strike, close_ts };
 
     let mut yes_ask: Option<f64> = None;
     let mut yes_bid: Option<f64> = None;
@@ -932,44 +1124,53 @@ async fn run_window(
     let mut falling_logged = false;
     let mut maker_logged = false;
     let mut calib_marks: Vec<i64> = vec![60, 45, 30, 15, 5];
-    let mut tick = tokio::time::interval(Duration::from_secs(1));
 
     loop {
-        let from_feed = tokio::select! {
-            msg = read.next() => {
-                match msg {
-                    None => break,
-                    Some(Err(e)) => return Err(e.into()),
-                    Some(Ok(Message::Text(txt))) => {
-                        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
-                            if v["type"].as_str() == Some("ticker") {
-                                let m = &v["msg"];
-                                book_updated = Instant::now();
-                                if let Some(a) = price_field(m, "yes_ask_dollars", "yes_ask") { yes_ask = Some(a); }
-                                if let Some(b) = price_field(m, "yes_bid_dollars", "yes_bid") { yes_bid = Some(b); }
-                            }
-                        }
-                        true
+        // The message's own market, bid and ask, for the paper rules: never the merged values below.
+        let mut message: Option<(String, Option<f64>, Option<f64>)> = None;
+        let from_feed = match events.next().await? {
+            None => break,
+            Some(Event::Quote(txt)) => {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
+                    if v["type"].as_str() == Some("ticker") {
+                        let m = &v["msg"];
+                        book_updated = Instant::now();
+                        let (a, b) = (price_field(m, "yes_ask_dollars", "yes_ask"), price_field(m, "yes_bid_dollars", "yes_bid"));
+                        if let Some(a) = a { yes_ask = Some(a); }
+                        if let Some(b) = b { yes_bid = Some(b); }
+                        message = Some((m["market_ticker"].as_str().unwrap_or("").to_string(), b, a));
                     }
-                    Some(Ok(_)) => continue,
                 }
+                true
             }
-            _ = tick.tick() => false,
-            // Coinbase ticks drive the settlement engine: the book lags them by a second or more.
-            changed = spot_rx.changed() => { if changed.is_err() { break; } true },
+            Some(Event::Tick) => false,
+            Some(Event::Spot) => true,
         };
 
-        let now = chrono::Utc::now().timestamp();
+        let now = (ctx.clock)().timestamp();
         let rem = (close_ts - now) as f64;
         if rem <= 0.0 {
             break;
+        }
+        let update = match (&message, from_feed) {
+            (Some((market, bid, ask)), _) => Some(shadow::Update::Quote { ticker: market, yes_bid: *bid, yes_ask: *ask }),
+            (None, false) => Some(shadow::Update::Tick),
+            (None, true) => None,
+        };
+        if let Some(update) = update {
+            ctx.shadow.pass(&window, update, (ctx.clock)().timestamp_millis(), events.spot());
+        }
+        // A live bot waiting for its deposit does nothing else in a window.
+        if ctx.waiting() {
+            deposit_check_if_due(ctx);
+            continue;
         }
         let last_minute = rem <= SETTLE_WINDOW_SECS;
         if from_feed && !last_minute {
             continue;
         }
         let no_ask = yes_bid.map(|b| 1.0 - b);
-        let spot = *spot_rx.borrow();
+        let spot = events.spot();
         let mode = ctx.mode();
 
         // New BRTI prints go to the analytics engine as they arrive.
@@ -987,6 +1188,8 @@ async fn run_window(
 
         if let (Some(bid), Some(ask)) = (yes_bid, yes_ask) {
             mid_samples.push_back((now, (bid + ask) / 2.0));
+            #[cfg(test)]
+            ctx.trace.lock().unwrap().samples.push((now, (bid + ask) / 2.0));
             while mid_samples.front().map_or(false, |(t, _)| *t < now - SHARP_LOOKBACK_SECS - SHARP_SLACK_SECS) {
                 mid_samples.pop_front();
             }
@@ -998,7 +1201,10 @@ async fn run_window(
             sharp_next += 1;
             let trend = ctx.strikes.lock().unwrap().hour_trend(close_ts, strike);
             let traded_side = window_side.map(|w| if w == Side::Yes.as_str() { Side::Yes } else { Side::No });
-            match sharp_decide(&SharpCheck { secs_left: rem, check_secs_left, now, yes_bid, yes_ask, mid_samples: &mid_samples, hour_trend: trend, strike, window_side: traded_side }) {
+            let outcome = sharp_decide(&SharpCheck { secs_left: rem, check_secs_left, now, yes_bid, yes_ask, mid_samples: &mid_samples, hour_trend: trend, strike, window_side: traded_side });
+            #[cfg(test)]
+            ctx.trace.lock().unwrap().checks.push((now, rem, format!("{:?}", outcome)));
+            match outcome {
                 SharpOutcome::AgainstWindowSide { edge } => {
                     println!("[SHARP] {} | {:.0}s left | {} @ {:.1}c is against the trade already made, skipped", ticker, rem, edge.side.as_str().to_uppercase(), edge.price * 100.0);
                 }
@@ -1013,7 +1219,7 @@ async fn run_window(
                 SharpOutcome::Trade { edge, moved } => {
                     let p_win = match edge.side { Side::Yes => edge.p_yes, Side::No => 1.0 - edge.p_yes };
                     let balance = *ctx.balance.lock().unwrap();
-                    let dollars = live_stake(settle_size(&mode, p_win, edge.price, ctx.bankroll_dollars, false), ctx.is_live(), ctx.stake_fraction, balance);
+                    let dollars = live_stake(settle_size(&mode, p_win, edge.price, ctx.bankroll(), false), ctx.is_live(), ctx.stake_fraction, balance);
                     let count = (dollars / edge.price).floor();
                     let allowed = { let b = ctx.book.lock().await; b.can_record("bot") && b.open_on(&ticker) < mode.bets_per_window && !(ctx.is_live() && b.daily_stopped(ctx.daily_loss_limit)) };
                     if count >= 1.0 && allowed {
@@ -1036,7 +1242,7 @@ async fn run_window(
         if last_minute {
             // Millisecond time left and the feed's measured lag keep the known/unknown
             // split aligned to the actual print timestamps.
-            let now_ms = chrono::Utc::now().timestamp_millis();
+            let now_ms = (ctx.clock)().timestamp_millis();
             let rem_s = (close_ts * 1000 - now_ms) as f64 / 1000.0;
             let (est, feed_fresh, sigma_1s, anchor) = {
                 let b = ctx.brti.lock().unwrap();
@@ -1137,7 +1343,7 @@ async fn run_window(
                     // A sure bet: a near-certain call resting on published settlement prints. In the
                     // live record every call at this level from 45 s down has been right.
                     let sure = p_win >= mode.settle_second_min_pwin && est.known_prints >= mode.settle_second_min_known;
-                    let dollars = settle_size(&mode, p_win, edge.price, ctx.bankroll_dollars, sure);
+                    let dollars = settle_size(&mode, p_win, edge.price, ctx.bankroll(), sure);
                     // Expected profit on the whole stake: what ranks trades, since a 5c edge on a
                     // 30c contract is worth five times a 5c edge on a 93c one.
                     let ev_dollars = (dollars / edge.price).floor() * edge.cents / 100.0;
@@ -1241,7 +1447,7 @@ async fn run_window(
         let allowed = { let b = ctx.book.lock().await; b.can_record("bot") && b.open_on(&ticker) < mode.bets_per_window && !(ctx.is_live() && b.daily_stopped(ctx.daily_loss_limit)) };
         // Sized by the odds it just computed, never the mode's whole cap.
         let early_p_win = match edge.side { Side::Yes => p_yes, Side::No => 1.0 - p_yes };
-        let early_dollars = settle_size(&mode, early_p_win, edge.price, ctx.bankroll_dollars, false);
+        let early_dollars = settle_size(&mode, early_p_win, edge.price, ctx.bankroll(), false);
         if !allowed || (early_dollars / edge.price).floor() < 1.0 || !in_price_band(mode.price_bands, edge.price) {
             continue;
         }
@@ -1252,6 +1458,9 @@ async fn run_window(
         }
     }
 
+    if (ctx.clock)().timestamp() >= close_ts {
+        ctx.shadow.end_window(&ticker);
+    }
     // The window closed: read the settlement value off the feed and score the estimates.
     if !calib.is_empty() {
         sleep(Duration::from_secs(5)).await;
@@ -1315,7 +1524,7 @@ async fn enter(
         match edge.side { Side::Yes => p_yes, Side::No => 1.0 - p_yes } * 100.0, edge.cents, note, ctx.mode_label()
     );
     let order_id = if ctx.is_live() {
-        match place_order(ctx, ticker, edge.side, limit, count, &client_order_id).await {
+        match ctx.exchange.order(ctx, ticker, edge.side, limit, count, &client_order_id).await {
             Ok(fill) if fill.filled <= 0.0 => {
                 println!("[LIVE] order {} got no fill up to {:.1}c (ask was {:.1}c): the book moved, nothing bought", fill.order_id, limit * 100.0, edge.price * 100.0);
                 if let Some(s) = &ctx.supa {
@@ -1444,6 +1653,9 @@ fn sign_message(pem_path: &str, msg: &str) -> Result<String, Box<dyn std::error:
 
 #[cfg(test)]
 mod order_tests;
+
+#[cfg(test)]
+mod window_tests;
 
 #[cfg(test)]
 mod tests {

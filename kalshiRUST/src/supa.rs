@@ -20,6 +20,11 @@ impl Supa {
         Some(Self { client: client.clone(), url: url.trim_end_matches('/').to_string(), key })
     }
 
+    /// A sink at a given address: the tests point it at a local listener.
+    pub fn at(client: &reqwest::Client, url: &str, key: &str) -> Self {
+        Self { client: client.clone(), url: url.trim_end_matches('/').to_string(), key: key.to_string() }
+    }
+
     fn req(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
         self.client
             .request(method, format!("{}/rest/v1/{}", self.url, path))
