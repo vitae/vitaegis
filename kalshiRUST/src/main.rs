@@ -205,6 +205,8 @@ struct Ctx {
     balance: std::sync::Mutex<f64>,
     /// Strikes of recent windows for the hour trend.
     strikes: std::sync::Mutex<Strikes>,
+    /// The wall clock the order path reads; tests fix it.
+    clock: fn() -> chrono::DateTime<chrono::Utc>,
 }
 
 /// Dollars for a settlement trade. A flat stake when the mode's Kelly multiple is 0
@@ -597,6 +599,11 @@ fn total_stop_message(lost: f64, limit: f64) -> String {
     )
 }
 
+/// The one HTTP client: every request, an order included, gives up after 20 s.
+fn http_client() -> reqwest::Result<reqwest::Client> {
+    reqwest::Client::builder().timeout(Duration::from_secs(20)).build()
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     dotenvy::dotenv().ok();
@@ -612,7 +619,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     println!("[+] Kalshi environment: {}", env_type);
 
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(20)).build()?;
+    let client = http_client()?;
     let api_key_id = env::var("KALSHI_API_KEY_ID")?;
     let pem_path = env::var("KALSHI_PRIVATE_KEY_PATH")?;
     let mut live = env::var("LIVE_TRADING").map(|v| v.eq_ignore_ascii_case("true")).unwrap_or(false);
@@ -700,6 +707,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         stake_fraction,
         balance: std::sync::Mutex::new(balance),
         strikes: std::sync::Mutex::new(strikes),
+        clock: chrono::Utc::now,
     });
 
     {
@@ -1384,12 +1392,12 @@ async fn enter(
     tag: &str,
     note: &str,
 ) -> bool {
-    let now = chrono::Utc::now().timestamp();
+    let now = (ctx.clock)().timestamp();
     let limit = if ctx.is_live() { ioc_limit(edge.price) } else { edge.price };
     let mut count = (dollars / limit).floor() as u32;
     let mut price = edge.price;
     let mut fee = taker_fee(edge.price) * count as f64;
-    let client_order_id = format!("{}-{}-{}", tag, ticker, chrono::Utc::now().timestamp_millis());
+    let client_order_id = format!("{}-{}-{}", tag, ticker, (ctx.clock)().timestamp_millis());
     println!(
         "[SIGNAL] {} | buy {} x{} @ {:.1}c (${:.2}, fee ${:.2}) | P(win) {:.1}% | edge {:+.2}c | {} | {}",
         ticker, edge.side.as_str().to_uppercase(), count, price * 100.0, count as f64 * price, fee,
@@ -1472,7 +1480,7 @@ struct Fill {
 /// `cost` or better and the rest is cancelled, so nothing can rest and fill unrecorded.
 async fn place_order(ctx: &Ctx, ticker: &str, side: Side, cost: f64, count: u32, client_order_id: &str) -> Result<Fill, Box<dyn std::error::Error>> {
     let path = "/trade-api/v2/portfolio/events/orders";
-    let ts = chrono::Utc::now().timestamp_millis().to_string();
+    let ts = (ctx.clock)().timestamp_millis().to_string();
     let signature = sign_message(&ctx.pem_path, &format!("{}POST{}", ts, path))?;
     let (book_side, price) = v2_order_terms(side, cost);
     let body = json!({
@@ -1522,6 +1530,9 @@ fn sign_message(pem_path: &str, msg: &str) -> Result<String, Box<dyn std::error:
         .map_err(|e| format!("{:?}", e))?;
     Ok(base64::engine::general_purpose::STANDARD.encode(&sig))
 }
+
+#[cfg(test)]
+mod order_tests;
 
 #[cfg(test)]
 mod tests {

@@ -1,0 +1,45 @@
+{
+  "about": "The order request the bot sent at commit 0cf69983, written by hand from src/main.rs: place_order (lines 1473-1508), enter (lines 1372-1461), ioc_limit (249-251), the client timeout (615), and src/models.rs v2_order_terms (135-140). Never regenerate this file from the code it tests.",
+  "clock_ms": 1796400000123,
+  "api_key_id": "test-key-id",
+  "method": "POST",
+  "path": "/trade-api/v2/portfolio/events/orders",
+  "signed_string": "1796400000123POST/trade-api/v2/portfolio/events/orders",
+  "timeout_secs": 20,
+  "header_names": [
+    "accept",
+    "content-length",
+    "content-type",
+    "host",
+    "kalshi-access-key",
+    "kalshi-access-signature",
+    "kalshi-access-timestamp"
+  ],
+  "headers": {
+    "content-type": "application/json",
+    "kalshi-access-key": "test-key-id",
+    "kalshi-access-timestamp": "1796400000123"
+  },
+  "ticker": "KXBTC15M-26DEC041215-15",
+  "tag": "sharp",
+  "ask": 0.50,
+  "stake_dollars": 5.0,
+  "yes": {
+    "ticker": "KXBTC15M-26DEC041215-15",
+    "client_order_id": "sharp-KXBTC15M-26DEC041215-15-1796400000123",
+    "side": "bid",
+    "count": "9.00",
+    "price": "0.5200",
+    "time_in_force": "immediate_or_cancel",
+    "self_trade_prevention_type": "taker_at_cross"
+  },
+  "no": {
+    "ticker": "KXBTC15M-26DEC041215-15",
+    "client_order_id": "sharp-KXBTC15M-26DEC041215-15-1796400000123",
+    "side": "ask",
+    "count": "9.00",
+    "price": "0.4800",
+    "time_in_force": "immediate_or_cancel",
+    "self_trade_prevention_type": "taker_at_cross"
+  }
+}
