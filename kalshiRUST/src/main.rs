@@ -59,6 +59,18 @@ const TREND_SECS: i64 = 3600;
 /// wins at 66c, -$78 at $5, losing in both halves, against 131 smaller-move trades at 72% wins and +$34.
 /// Before Nov 5 they were 34 trades and +$23. Caps from 0.25% to 0.5% all keep the later weeks positive.
 const TREND_MAX_MOVE: f64 = 0.004;
+/// The early favourite: buy the side asking 95c to 98c with 8 minutes or more left, in windows that open
+/// outside 12:00 to 18:00 UTC. See the Dec 4 read in STRATEGY.md.
+const FAV_MIN_PRICE: f64 = 0.95;
+const FAV_MAX_PRICE: f64 = 0.98;
+const FAV_MIN_SECS_LEFT: f64 = 480.0;
+const FAV_SKIP_UTC_HOURS: std::ops::Range<u32> = 12..18;
+/// Win rate assumed for the favourite, from the replays (98.9% to 99.4%).
+const FAV_P_WIN: f64 = 0.99;
+/// The favourite's edge is 1.5c to 3c, so its live order pays at most 1c over the ask and never past the band.
+const FAV_CUSHION: f64 = 0.01;
+const FAV_RETRY_SECS: i64 = 10;
+const FAV_MAX_ATTEMPTS: u32 = 3;
 /// A live stake is this share of the Kalshi balance, capped by the mode's max (MAX_ORDER_DOLLARS): $30
 /// funds $4.50 trades and a losing run shrinks the stake instead of emptying the account. STAKE_FRACTION.
 const STAKE_FRACTION_DEFAULT: f64 = 0.15;
@@ -319,6 +331,35 @@ fn sharp_entry(moved: f64, yes_bid: f64, yes_ask: f64) -> Option<models::Edge> {
     rule_entry(SHARP_RULES, moved, yes_bid, yes_ask)
 }
 
+
+/// What the early favourite slot would buy at this quote: the side asking 95c to 98c, or None.
+fn fav_entry(yes_bid: f64, yes_ask: f64) -> Option<models::Edge> {
+    let in_band = |p: f64| p >= FAV_MIN_PRICE - 1e-9 && p <= FAV_MAX_PRICE + 1e-9;
+    let (side, price) = if in_band(yes_ask) {
+        (Side::Yes, yes_ask)
+    } else if in_band(1.0 - yes_bid) {
+        (Side::No, 1.0 - yes_bid)
+    } else {
+        return None;
+    };
+    let p_yes = match side {
+        Side::Yes => FAV_P_WIN,
+        Side::No => 1.0 - FAV_P_WIN,
+    };
+    let cents = models::ev_cents(p_yes, side, price);
+    (cents > 0.0).then_some(models::Edge { side, price, cents, p_yes })
+}
+
+/// Whether the window closing at `close_ts` opens outside the hours the early favourite skips.
+fn fav_hour_ok(close_ts: i64) -> bool {
+    use chrono::Timelike;
+    chrono::DateTime::from_timestamp(close_ts - 900, 0).map_or(false, |d| !FAV_SKIP_UTC_HOURS.contains(&d.hour()))
+}
+
+/// The most a live early favourite order pays: 1c over the ask, never past the top of the band.
+fn fav_limit(price: f64) -> f64 {
+    ((price + FAV_CUSHION).min(FAV_MAX_PRICE) * 100.0).round() / 100.0
+}
 
 fn rule_entry(rules: &[(f64, f64, f64)], moved: f64, yes_bid: f64, yes_ask: f64) -> Option<models::Edge> {
     let side = if moved > 0.0 { Side::Yes } else { Side::No };
@@ -1006,6 +1047,8 @@ async fn run_window(
     let mut book_updated = Instant::now();
     let mut veto_logged = false;
     let mut sharp_next = 0usize;
+    let mut fav_attempts = 0u32;
+    let mut last_fav_attempt = 0i64;
     let mut mid_samples: VecDeque<(i64, f64)> = VecDeque::new();
     let mut falling_logged = false;
     let mut maker_logged = false;
@@ -1067,6 +1110,24 @@ async fn run_window(
             mid_samples.push_back((now, (bid + ask) / 2.0));
             while mid_samples.front().map_or(false, |(t, _)| *t < now - SHARP_LOOKBACK_SECS - SHARP_SLACK_SECS) {
                 mid_samples.pop_front();
+            }
+        }
+
+        // ---- early favourite slot -----------------------------------------------------
+        if mode.sharp_slot && fav_attempts < FAV_MAX_ATTEMPTS && rem >= FAV_MIN_SECS_LEFT && fav_hour_ok(close_ts) && now - last_fav_attempt >= FAV_RETRY_SECS {
+            if let Some(edge) = yes_bid.zip(yes_ask).and_then(|(bid, ask)| fav_entry(bid, ask)) {
+                let balance = *ctx.balance.lock().unwrap();
+                let dollars = live_stake(mode.max_order_dollars, ctx.is_live(), ctx.stake_fraction, balance);
+                let allowed = { let b = ctx.book.lock().await; b.can_record("bot") && b.open_on(&ticker) < mode.bets_per_window && !(ctx.is_live() && b.daily_stopped(ctx.daily_loss_limit)) };
+                if (dollars / edge.price).floor() >= 1.0 && allowed {
+                    last_fav_attempt = now;
+                    fav_attempts += 1;
+                    let note = format!("early favourite | {:.0}s left | {:.0}c to {:.0}c with {:.0} min or more left | assumed win rate {:.0}%", rem, FAV_MIN_PRICE * 100.0, FAV_MAX_PRICE * 100.0, FAV_MIN_SECS_LEFT / 60.0, FAV_P_WIN * 100.0);
+                    if enter(ctx, &ticker, strike, close_ts, spot, edge.p_yes, edge.p_yes, 0.0, edge, dollars, "BTC 15 min (early favourite)", "fav", &note).await {
+                        window_side = Some(edge.side.as_str());
+                        fav_attempts = FAV_MAX_ATTEMPTS;
+                    }
+                }
             }
         }
 
@@ -1385,7 +1446,7 @@ async fn enter(
     note: &str,
 ) -> bool {
     let now = chrono::Utc::now().timestamp();
-    let limit = if ctx.is_live() { ioc_limit(edge.price) } else { edge.price };
+    let limit = if !ctx.is_live() { edge.price } else if tag == "fav" { fav_limit(edge.price) } else { ioc_limit(edge.price) };
     let mut count = (dollars / limit).floor() as u32;
     let mut price = edge.price;
     let mut fee = taker_fee(edge.price) * count as f64;
@@ -1534,6 +1595,37 @@ mod tests {
         m.sure_mult = 2.0;
         assert_eq!(settle_size(&m, 0.85, 0.80, 100.0, false), m.max_order_dollars);
         assert_eq!(settle_size(&m, 0.97, 0.90, 100.0, true), m.max_order_dollars * 2.0);
+    }
+
+    #[test]
+    fn the_early_favourite_buys_the_side_asking_95_to_98c() {
+        let yes = fav_entry(0.95, 0.96).unwrap();
+        assert!(matches!(yes.side, Side::Yes) && (yes.price - 0.96).abs() < 1e-9 && yes.cents > 0.0);
+        let no = fav_entry(0.03, 0.04).unwrap();
+        assert!(matches!(no.side, Side::No) && (no.price - 0.97).abs() < 1e-9);
+        assert!(fav_entry(0.93, 0.94).is_none());
+        assert!(fav_entry(0.98, 0.99).is_none());
+        assert!(fav_entry(0.00, 0.01).is_none());
+        assert!(fav_entry(0.50, 0.51).is_none());
+        assert!(fav_entry(0.97, 0.98).is_some());
+        assert!(fav_entry(0.05, 0.06).is_some());
+    }
+
+    #[test]
+    fn the_early_favourite_skips_windows_that_open_from_12_to_18_utc() {
+        let open = |h: i64, m: i64| 1_796_256_000 + h * 3600 + m * 60 + 900;
+        assert!(fav_hour_ok(open(11, 45)));
+        assert!(!fav_hour_ok(open(12, 0)));
+        assert!(!fav_hour_ok(open(17, 45)));
+        assert!(fav_hour_ok(open(18, 0)));
+        assert!(fav_hour_ok(open(0, 0)));
+    }
+
+    #[test]
+    fn the_early_favourite_order_pays_at_most_1c_over_the_ask_and_never_past_98c() {
+        assert!((fav_limit(0.95) - 0.96).abs() < 1e-9);
+        assert!((fav_limit(0.97) - 0.98).abs() < 1e-9);
+        assert!((fav_limit(0.98) - 0.98).abs() < 1e-9);
     }
 
     #[test]

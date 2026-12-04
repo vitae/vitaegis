@@ -66,6 +66,24 @@ of windows are fetched at startup so the trend is known from the first check.
 A check skips a side whose mid fell 1c or more over the last 30 s. Settlement math still runs and logs in
 NORMAL, but places no trades.
 
+**Early favourite (live from Dec 4).** With 8 minutes or more left, NORMAL also buys whichever side asks
+95c to 98c, in windows that open outside 12:00 to 18:00 UTC (`FAV_*` in `main.rs`, order tag `fav`). It shares
+the one trade a window with the sharp-rise rule, so a window that takes the favourite takes no sharp rise.
+The live order pays at most 1c over the ask and never more than 98c, with up to three tries a window.
+Evidence: 359 trades at 99.4% wins on the 6,130-window candle study, and 95 trades at 98.9% on the bot's own
+15-second quotes from Nov 5 to Dec 4 (+$0.15 a $5 trade at the ask, +$0.10 paying 1c more; Dec 3-4 alone
+16 of 16). From 12:00 to 18:00 UTC the same trade won 91% and lost money, which is why those hours are out.
+Break-even is about 96% wins and one loss costs about 25 wins, so the $10 daily stop is two losses. The band
+and the hours were chosen on the data they are scored on. The user chose to go live on Dec 4 before the
+200-trade paper record; judge it on 200 live trades.
+
+**Dec 4 read: what the market pays for.** On the same 1,193 windows of quotes, buying any side from 20c to 94c
+at the ask loses $0.02 to $0.37 per $5 after fees in every time bucket. Sides at 5c or less won 3.7% (34 of
+921) and at 6-10c 7.7%, both below their price. Speed of the fall, the earlier high, the hour, volatility,
+a bounce in the price and a 30-second BTC move toward the strike do not pick the reversals. One untested
+lead: a side at 10c or less while BTC is within 1.5 typical moves of the strike won 10.1% at 8.7c (345 cases),
+flat paying 1c more.
+
 **Total loss stop.** `TOTAL_LOSS_LIMIT_DOLLARS` (default 30) is the live run's realized loss, over all
 days, at which the bot turns itself to paper: it posts "Live trading stopped: the live run lost $X, past
 the $30 limit" to the HUD, records only paper trades from then on, and stays paper across restarts
