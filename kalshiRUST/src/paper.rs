@@ -270,3 +270,6 @@ fn signal_row(t: &Trade) -> serde_json::Value {
         "message": t.note,
     })
 }
+
+#[cfg(test)]
+mod tests;

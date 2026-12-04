@@ -1,0 +1,18 @@
+{
+ "cases": {
+  "n": 24520,
+  "sha256_uncompressed": "8429ea23f3139fa6d7a8e17437443c278fd427fb3caffb298008d14b935a5eff"
+ },
+ "window_trades": {
+  "n": 315,
+  "sha256_uncompressed": "b1b825336560df3253379b575d65c4db4c1040fabd4f4b09689468cb66db0916"
+ },
+ "counts": {
+  "no_rule": 21210,
+  "no_history": 2512,
+  "trend_against": 376,
+  "trade": 325,
+  "trend_stretched": 83,
+  "trend_missing": 14
+ }
+}

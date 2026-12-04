@@ -1,0 +1,74 @@
+{
+ "minute/early_fav": {
+  "avg_entry": 0.9606,
+  "bar_met": true,
+  "pnl_ask": 54.05,
+  "pnl_plus1": 37.26,
+  "pnl_plus1_first_half": 18.97,
+  "pnl_plus1_second_half": 18.29,
+  "settled": 359,
+  "trades": 359,
+  "win_pct": 99.44,
+  "wins": 357
+ },
+ "minute/early_fav_93": {
+  "avg_entry": 0.9459,
+  "bar_met": true,
+  "pnl_ask": 61.41,
+  "pnl_plus1": 33.58,
+  "pnl_plus1_first_half": 12.72,
+  "pnl_plus1_second_half": 20.86,
+  "settled": 612,
+  "trades": 612,
+  "win_pct": 97.06,
+  "wins": 594
+ },
+ "minute/early_fav_allhours": {
+  "avg_entry": 0.9606,
+  "bar_met": true,
+  "pnl_ask": 57.52,
+  "pnl_plus1": 33.2,
+  "pnl_plus1_first_half": 15.02,
+  "pnl_plus1_second_half": 18.19,
+  "settled": 519,
+  "trades": 519,
+  "win_pct": 98.65,
+  "wins": 512
+ },
+ "tick/early_fav": {
+  "avg_entry": 0.9542,
+  "bar_met": false,
+  "pnl_ask": 14.21,
+  "pnl_plus1": 9.66,
+  "pnl_plus1_first_half": 2.49,
+  "pnl_plus1_second_half": 7.17,
+  "settled": 92,
+  "trades": 92,
+  "win_pct": 98.91,
+  "wins": 91
+ },
+ "tick/early_fav_93": {
+  "avg_entry": 0.9355,
+  "bar_met": false,
+  "pnl_ask": 6.78,
+  "pnl_plus1": 0.58,
+  "pnl_plus1_first_half": 8.05,
+  "pnl_plus1_second_half": -7.47,
+  "settled": 141,
+  "trades": 141,
+  "win_pct": 95.04,
+  "wins": 134
+ },
+ "tick/early_fav_allhours": {
+  "avg_entry": 0.9548,
+  "bar_met": false,
+  "pnl_ask": 6.4,
+  "pnl_plus1": 0.09,
+  "pnl_plus1_first_half": 0.31,
+  "pnl_plus1_second_half": -0.22,
+  "settled": 128,
+  "trades": 128,
+  "win_pct": 96.88,
+  "wins": 124
+ }
+}

@@ -15,6 +15,7 @@ use base64::Engine as _;
 use analytics::{ExecutionSignal, KalshiBookTop, KxBtc15mEngine};
 use models::{best_edge, clamp_binding, clamp_prob, prob_above, taker_fee, tradable_price, v2_fill_cost, v2_order_terms, Side};
 use paper::{Trade, TradeBook};
+use kalshi_btc_bot::rules::{side_is_falling, sharp_decide, SharpCheck, SharpOutcome, SHARP_CHECKS_SECS_LEFT, SHARP_EDGE, SHARP_LOOKBACK_SECS, SHARP_RULES, SHARP_SLACK_SECS, TREND_MAX_MOVE, TREND_SECS};
 use kalshi_btc_bot::{reconcile, ufc};
 use scanner::ScanConfig;
 use std::collections::VecDeque;
@@ -35,30 +36,6 @@ const SETTLE_REENTRY_SECS: i64 = 10;
 /// A window's second trade must rest on this many published settlement prints: a
 /// calculation, not a projection.
 const SETTLE_SECOND_MIN_KNOWN: usize = 15;
-/// Sharp-rise rule, the only trade NORMAL makes: at each check it buys the side whose mid rose over the
-/// prior 60 s, if the rise and price fit (smallest rise, lowest price, highest price), once a window.
-/// The wide 25c rule (30-82c at 5, 4, 3, 2 and 1 min) with its two losing parts cut: the 2-minute check
-/// (65% wins, -$0.08 a trade) and the 50-65c band (61% wins, +$0.07 a trade). On 3,396 windows (Sep 28
-/// to Nov 3): 374 trades, 10.1 a day, 74% wins, $0.48 a trade after fees, $0.17 paying 2c more, test
-/// third 80% wins, 24 of 37 days up, worst day -$20. The band cut was chosen on the same month, so
-/// expect less.
-const SHARP_RULES: &[(f64, f64, f64)] = &[(0.25, 0.30, 0.49), (0.25, 0.66, 0.82)];
-const SHARP_CHECKS_SECS_LEFT: &[f64] = &[300.0, 240.0, 180.0, 60.0];
-const SHARP_LOOKBACK_SECS: i64 = 60;
-/// A check this late, or a lookback this far short of 60 s, is skipped.
-const SHARP_SLACK_SECS: i64 = 5;
-/// Win rate above price used for expected profit, below the 7.4c measured.
-const SHARP_EDGE: f64 = 0.05;
-/// The sharp-rise trade must agree with BTC's move over the prior hour: this window's strike against the
-/// strike of the window that closed an hour earlier. On the month the trades that agree are 198 of 374,
-/// 79% wins, $0.91 a trade, positive in every third (test third 86% wins), worst day -$11; the 171 against
-/// are 68% wins and -$0.05 a trade. 15, 30 and 120 minute horizons keep the profit too, so 60 is no knife edge.
-const TREND_SECS: i64 = 3600;
-/// No trade once BTC has moved this share of the strike over that hour. On 6,130 windows (Sep 28 to Dec 3)
-/// the trades after a move this big are the whole loss since the rule went live on Nov 5: 45 trades, 47%
-/// wins at 66c, -$78 at $5, losing in both halves, against 131 smaller-move trades at 72% wins and +$34.
-/// Before Nov 5 they were 34 trades and +$23. Caps from 0.25% to 0.5% all keep the later weeks positive.
-const TREND_MAX_MOVE: f64 = 0.004;
 /// A live stake is this share of the Kalshi balance, capped by the mode's max (MAX_ORDER_DOLLARS): $30
 /// funds $4.50 trades and a losing run shrinks the stake instead of emptying the account. STAKE_FRACTION.
 const STAKE_FRACTION_DEFAULT: f64 = 0.15;
@@ -72,11 +49,6 @@ const MIN_LIVE_BALANCE: f64 = 5.0;
 const IOC_CUSHION: f64 = 0.02;
 const RECONCILE_SECS: u64 = 120;
 const RECONCILE_PUBLISH_SECS: i64 = 3600;
-/// The last-90 slot never buys a side whose mid fell by this much over the lookback.
-const FALLING_LOOKBACK_SECS: i64 = 30;
-const FALLING_MOVE: f64 = 0.01;
-/// Too little history to rule out a fall counts as falling.
-const FALLING_MIN_HISTORY_SECS: i64 = 15;
 /// NORMAL places no settlement or early trades, so these bands only mark its range.
 const NORMAL_PRICE_BANDS: &[(f64, f64)] = &[(0.50, 0.82)];
 const ALL_PRICES: &[(f64, f64)] = &[(0.0, 1.0)];
@@ -225,28 +197,6 @@ fn in_price_band(bands: &[(f64, f64)], price: f64) -> bool {
     bands.iter().any(|(lo, hi)| price >= lo - 1e-9 && price <= hi + 1e-9)
 }
 
-/// Whether `side`'s mid is falling, from (time, YES mid) samples, oldest first.
-fn side_is_falling(samples: &VecDeque<(i64, f64)>, side: Side, now: i64) -> bool {
-    let Some(&(_, latest)) = samples.back() else { return true };
-    let Some(&(then_ts, then)) = samples.iter().find(|(t, _)| *t >= now - FALLING_LOOKBACK_SECS) else { return true };
-    if now - then_ts < FALLING_MIN_HISTORY_SECS {
-        return true;
-    }
-    let change = match side {
-        Side::Yes => latest - then,
-        Side::No => then - latest,
-    };
-    change <= -FALLING_MOVE
-}
-
-/// How far the YES mid moved over the sharp-rise lookback, from (time, YES mid) samples, oldest first.
-/// None when the samples do not reach back far enough.
-fn sharp_move(samples: &VecDeque<(i64, f64)>, now: i64) -> Option<f64> {
-    let &(_, latest) = samples.back()?;
-    let &(then_ts, then) = samples.iter().find(|(t, _)| *t >= now - SHARP_LOOKBACK_SECS)?;
-    (now - then_ts >= SHARP_LOOKBACK_SECS - SHARP_SLACK_SECS).then_some(latest - then)
-}
-
 /// The limit a live immediate-or-cancel order is sent at, for a signal priced at `price`.
 fn ioc_limit(price: f64) -> f64 {
     ((price + IOC_CUSHION).min(0.99) * 100.0).round() / 100.0
@@ -276,17 +226,6 @@ impl Strikes {
     }
 }
 
-fn trend_agrees(trend: f64, side: Side) -> bool {
-    match side {
-        Side::Yes => trend > 0.0,
-        Side::No => trend < 0.0,
-    }
-}
-
-fn trend_stretched(trend: f64, strike: f64) -> bool {
-    strike > 0.0 && trend.abs() / strike >= TREND_MAX_MOVE
-}
-
 fn trend_label(trend: Option<f64>) -> String {
     trend.map_or("BTC ? over 60 min".to_string(), |t| format!("BTC {:+.0}$ over 60 min", t))
 }
@@ -313,31 +252,6 @@ async fn recent_strikes(client: &reqwest::Client, rest_base: &str) -> Result<Vec
         }
     }
     Ok(out)
-}
-
-/// What the sharp-rise slot would buy after a 60 s move in the YES mid, or None when the rise and price
-/// fit no rule, or expected profit after fees is not positive.
-fn sharp_entry(moved: f64, yes_bid: f64, yes_ask: f64) -> Option<models::Edge> {
-    rule_entry(SHARP_RULES, moved, yes_bid, yes_ask)
-}
-
-
-fn rule_entry(rules: &[(f64, f64, f64)], moved: f64, yes_bid: f64, yes_ask: f64) -> Option<models::Edge> {
-    let side = if moved > 0.0 { Side::Yes } else { Side::No };
-    let price = match side {
-        Side::Yes => yes_ask,
-        Side::No => 1.0 - yes_bid,
-    };
-    if !rules.iter().any(|(rise, lo, hi)| moved.abs() >= rise - 1e-9 && price >= lo - 1e-9 && price <= hi + 1e-9) {
-        return None;
-    }
-    let p_win = (price + SHARP_EDGE).min(1.0);
-    let p_yes = match side {
-        Side::Yes => p_win,
-        Side::No => 1.0 - p_win,
-    };
-    let cents = models::ev_cents(p_yes, side, price);
-    (cents > 0.0).then_some(models::Edge { side, price, cents, p_yes })
 }
 
 /// This machine's name for the HUD. systemd services have no HOSTNAME variable.
@@ -1080,44 +994,41 @@ async fn run_window(
 
         // ---- sharp-rise slot ----------------------------------------------------------
         if mode.sharp_slot && sharp_next < SHARP_CHECKS_SECS_LEFT.len() && rem <= SHARP_CHECKS_SECS_LEFT[sharp_next] {
-            let on_time = rem >= SHARP_CHECKS_SECS_LEFT[sharp_next] - SHARP_SLACK_SECS as f64;
+            let check_secs_left = SHARP_CHECKS_SECS_LEFT[sharp_next];
             sharp_next += 1;
             let trend = ctx.strikes.lock().unwrap().hour_trend(close_ts, strike);
-            match (yes_bid, yes_ask, sharp_move(&mid_samples, now)) {
-                (Some(bid), Some(ask), Some(moved)) if on_time => match sharp_entry(moved, bid, ask) {
-                    Some(edge) if window_side.map_or(false, |w| w != edge.side.as_str()) => {
-                        println!("[SHARP] {} | {:.0}s left | {} @ {:.1}c is against the trade already made, skipped", ticker, rem, edge.side.as_str().to_uppercase(), edge.price * 100.0);
-                    }
-                    Some(edge) if !trend.map_or(false, |t| trend_agrees(t, edge.side)) => match trend {
-                        Some(t) => println!("[TREND] {} | {:.0}s left | {} @ {:.1}c is against BTC's {:+.0}$ move over the prior hour, no trade", ticker, rem, edge.side.as_str().to_uppercase(), edge.price * 100.0, t),
-                        None => println!("[TREND] {} | {:.0}s left | {} @ {:.1}c but no strike from an hour ago, no trade", ticker, rem, edge.side.as_str().to_uppercase(), edge.price * 100.0),
-                    },
-                    Some(edge) if trend.map_or(false, |t| trend_stretched(t, strike)) => {
-                        println!("[TREND] {} | {:.0}s left | {} @ {:.1}c but BTC already moved {:+.0}$ over the prior hour, {:.1}% of the strike or more, no trade", ticker, rem, edge.side.as_str().to_uppercase(), edge.price * 100.0, trend.unwrap_or(0.0), TREND_MAX_MOVE * 100.0);
-                    }
-                    Some(edge) if side_is_falling(&mid_samples, edge.side, now) => {
-                        println!("[FALLING] {} | {} @ {:.1}c has a falling price, no trade", ticker, edge.side.as_str().to_uppercase(), edge.price * 100.0);
-                    }
-                    Some(edge) => {
-                        let p_win = match edge.side { Side::Yes => edge.p_yes, Side::No => 1.0 - edge.p_yes };
-                        let balance = *ctx.balance.lock().unwrap();
-                        let dollars = live_stake(settle_size(&mode, p_win, edge.price, ctx.bankroll_dollars, false), ctx.is_live(), ctx.stake_fraction, balance);
-                        let count = (dollars / edge.price).floor();
-                        let allowed = { let b = ctx.book.lock().await; b.can_record("bot") && b.open_on(&ticker) < mode.bets_per_window && !(ctx.is_live() && b.daily_stopped(ctx.daily_loss_limit)) };
-                        if count >= 1.0 && allowed {
-                            let note = format!("sharp-rise slot | {:.0}s left | YES mid {:+.1}c in {} s | {} | assumed edge {:.2}c", rem, moved * 100.0, SHARP_LOOKBACK_SECS, trend_label(trend), SHARP_EDGE * 100.0);
-                            if enter(ctx, &ticker, strike, close_ts, spot, edge.p_yes, edge.p_yes, moved, edge, dollars, "BTC 15 min (sharp rise)", "sharp", &note).await {
-                                window_side = Some(edge.side.as_str());
-                                // One sharp-rise trade a window: the later checks are skipped.
-                                sharp_next = SHARP_CHECKS_SECS_LEFT.len();
-                            }
-                        } else if count < 1.0 {
-                            println!("[STAKE] {} | {:.0}s left | ${:.2} buys no contract at {:.1}c (balance ${:.2}), no trade", ticker, rem, dollars, edge.price * 100.0, balance);
+            let traded_side = window_side.map(|w| if w == Side::Yes.as_str() { Side::Yes } else { Side::No });
+            match sharp_decide(&SharpCheck { secs_left: rem, check_secs_left, now, yes_bid, yes_ask, mid_samples: &mid_samples, hour_trend: trend, strike, window_side: traded_side }) {
+                SharpOutcome::AgainstWindowSide { edge } => {
+                    println!("[SHARP] {} | {:.0}s left | {} @ {:.1}c is against the trade already made, skipped", ticker, rem, edge.side.as_str().to_uppercase(), edge.price * 100.0);
+                }
+                SharpOutcome::TrendAgainst { edge, trend: t } => println!("[TREND] {} | {:.0}s left | {} @ {:.1}c is against BTC's {:+.0}$ move over the prior hour, no trade", ticker, rem, edge.side.as_str().to_uppercase(), edge.price * 100.0, t),
+                SharpOutcome::TrendMissing { edge } => println!("[TREND] {} | {:.0}s left | {} @ {:.1}c but no strike from an hour ago, no trade", ticker, rem, edge.side.as_str().to_uppercase(), edge.price * 100.0),
+                SharpOutcome::TrendStretched { edge, trend: t } => {
+                    println!("[TREND] {} | {:.0}s left | {} @ {:.1}c but BTC already moved {:+.0}$ over the prior hour, {:.1}% of the strike or more, no trade", ticker, rem, edge.side.as_str().to_uppercase(), edge.price * 100.0, t, TREND_MAX_MOVE * 100.0);
+                }
+                SharpOutcome::Falling { edge } => {
+                    println!("[FALLING] {} | {} @ {:.1}c has a falling price, no trade", ticker, edge.side.as_str().to_uppercase(), edge.price * 100.0);
+                }
+                SharpOutcome::Trade { edge, moved } => {
+                    let p_win = match edge.side { Side::Yes => edge.p_yes, Side::No => 1.0 - edge.p_yes };
+                    let balance = *ctx.balance.lock().unwrap();
+                    let dollars = live_stake(settle_size(&mode, p_win, edge.price, ctx.bankroll_dollars, false), ctx.is_live(), ctx.stake_fraction, balance);
+                    let count = (dollars / edge.price).floor();
+                    let allowed = { let b = ctx.book.lock().await; b.can_record("bot") && b.open_on(&ticker) < mode.bets_per_window && !(ctx.is_live() && b.daily_stopped(ctx.daily_loss_limit)) };
+                    if count >= 1.0 && allowed {
+                        let note = format!("sharp-rise slot | {:.0}s left | YES mid {:+.1}c in {} s | {} | assumed edge {:.2}c", rem, moved * 100.0, SHARP_LOOKBACK_SECS, trend_label(trend), SHARP_EDGE * 100.0);
+                        if enter(ctx, &ticker, strike, close_ts, spot, edge.p_yes, edge.p_yes, moved, edge, dollars, "BTC 15 min (sharp rise)", "sharp", &note).await {
+                            window_side = Some(edge.side.as_str());
+                            // One sharp-rise trade a window: the later checks are skipped.
+                            sharp_next = SHARP_CHECKS_SECS_LEFT.len();
                         }
+                    } else if count < 1.0 {
+                        println!("[STAKE] {} | {:.0}s left | ${:.2} buys no contract at {:.1}c (balance ${:.2}), no trade", ticker, rem, dollars, edge.price * 100.0, balance);
                     }
-                    None => println!("[SHARP] {} | {:.0}s left | YES mid {:+.1}c in {} s, YES {:.0}c/{:.0}c | fits no rule, no trade", ticker, rem, moved * 100.0, SHARP_LOOKBACK_SECS, bid * 100.0, ask * 100.0),
-                },
-                _ => println!("[SHARP] {} | {:.0}s left | no price history for the check, no trade", ticker, rem),
+                }
+                SharpOutcome::NoRule { moved } => println!("[SHARP] {} | {:.0}s left | YES mid {:+.1}c in {} s, YES {:.0}c/{:.0}c | fits no rule, no trade", ticker, rem, moved * 100.0, SHARP_LOOKBACK_SECS, yes_bid.unwrap_or(0.0) * 100.0, yes_ask.unwrap_or(0.0) * 100.0),
+                SharpOutcome::LateCheck | SharpOutcome::NoHistory => println!("[SHARP] {} | {:.0}s left | no price history for the check, no trade", ticker, rem),
             }
         }
 
@@ -1537,6 +1448,7 @@ mod order_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kalshi_btc_bot::rules::{sharp_entry, sharp_move, trend_agrees, trend_stretched};
 
     #[test]
     fn normal_stakes_are_flat_unless_a_sure_bet_multiplier_is_set() {

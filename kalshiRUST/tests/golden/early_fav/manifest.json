@@ -1,0 +1,74 @@
+{
+ "cases": 146706,
+ "cases_by_src": {
+  "edge": 66,
+  "minute": 82825,
+  "tick": 63815
+ },
+ "cases_sha256_uncompressed": "c13f5f36cc53a935a81b39ea3feb178d265d8f73d7278ba47bb14e03768980aa",
+ "notes": "quote valid: 0 < yes_bid <= yes_ask < 1; price tolerance 1e-9; hour block uses the window close time (UTC hour 12..17); stake $5: n=floor(5/p+1e-9), fee=ceil(0.07*n*p*(1-p)*100-1e-9)/100; +1c price capped at 0.99; halves = first floor(n/2) by signal time (close_ts - s_left), ties by ticker",
+ "outcomes": {
+  "early_fav": {
+   "already_fired": 3,
+   "blocked_hour": 376,
+   "invalid_quote": 6,
+   "no_favourite": 4,
+   "not_active": 72029,
+   "out_of_band": 73305,
+   "stale_quote": 4,
+   "trade": 979
+  },
+  "early_fav_93": {
+   "already_fired": 3,
+   "blocked_hour": 700,
+   "invalid_quote": 6,
+   "no_favourite": 4,
+   "not_active": 72029,
+   "out_of_band": 72050,
+   "stale_quote": 4,
+   "trade": 1910
+  },
+  "early_fav_allhours": {
+   "already_fired": 3,
+   "invalid_quote": 6,
+   "no_favourite": 4,
+   "not_active": 72029,
+   "out_of_band": 73305,
+   "stale_quote": 4,
+   "trade": 1355
+  }
+ },
+ "rules": {
+  "early_fav": {
+   "hi": 0.98,
+   "hourblock": true,
+   "lo": 0.95,
+   "max_s_left": 900,
+   "min_s_left": 480
+  },
+  "early_fav_93": {
+   "hi": 0.98,
+   "hourblock": true,
+   "lo": 0.93,
+   "max_s_left": 900,
+   "min_s_left": 480
+  },
+  "early_fav_allhours": {
+   "hi": 0.98,
+   "hourblock": false,
+   "lo": 0.95,
+   "max_s_left": 900,
+   "min_s_left": 480
+  }
+ },
+ "trades_by": {
+  "minute/early_fav": 359,
+  "minute/early_fav_93": 612,
+  "minute/early_fav_allhours": 519,
+  "tick/early_fav": 92,
+  "tick/early_fav_93": 141,
+  "tick/early_fav_allhours": 128
+ },
+ "window_trades": 1851,
+ "window_trades_sha256_uncompressed": "41c598a0b1c941475eb336d8d74c48042c739b19a414b797335094b3dfe939a1"
+}
