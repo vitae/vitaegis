@@ -142,7 +142,7 @@ These are the things that actually bite:
 - **TikTok** only pulls media from a domain verified in your TikTok app, which is why
   media is served from `/api/content/media/[id]` on vitaegis.com rather than a Supabase
   signed URL. Until your app passes audit, posts land as `SELF_ONLY`.
-- **X** requires a paid API tier to post at all.
+- **X** is pay-per-use: the app needs credits in the X Developer Console before it can post at all.
 - **AI disclosure** is on by default. Captions get a "Made with AI." line, TikTok gets
   `is_aigc`, X gets `made_with_ai`. Meta and YouTube expect the same disclosure, so
   leave it on unless a post has no generated media in it.

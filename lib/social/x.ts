@@ -1,7 +1,7 @@
 // X (Twitter) posting on API v2.
 // Docs: docs.x.com/x-api/posts/creation-of-a-post
-// Posting requires a paid API tier. Media goes up through the chunked upload
-// endpoints first, then the returned id is attached to the post.
+// Posting is pay-per-use: the X app needs credits. Media goes up through the chunked
+// upload endpoints first, then the returned id is attached to the post.
 import { accessToken } from './tokens';
 import type { PostResult } from './types';
 
@@ -9,11 +9,11 @@ const API = 'https://api.x.com/2';
 const CHUNK = 4 * 1024 * 1024;
 
 async function uploadMedia(token: string, bytes: Buffer, mimeType: string, category: string) {
-  const init = await fetch(`${API}/media/upload`, {
+  const auth = { Authorization: `Bearer ${token}` };
+  const init = await fetch(`${API}/media/upload/initialize`, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    headers: { ...auth, 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      command: 'INIT',
       total_bytes: bytes.length,
       media_type: mimeType,
       media_category: category,
@@ -25,28 +25,28 @@ async function uploadMedia(token: string, bytes: Buffer, mimeType: string, categ
     throw new Error(
       `X media INIT failed: ${init.status} ${JSON.stringify(initJson).slice(0, 300)}`,
     );
-  const mediaId = initJson?.data?.id ?? initJson?.media_id_string ?? initJson?.id;
+  const mediaId = initJson?.data?.id;
   if (!mediaId) throw new Error('X media upload returned no id');
 
   for (let i = 0, seg = 0; i < bytes.length; i += CHUNK, seg++) {
     const form = new FormData();
-    form.set('command', 'APPEND');
-    form.set('media_id', String(mediaId));
     form.set('segment_index', String(seg));
     form.set('media', new Blob([new Uint8Array(bytes.subarray(i, i + CHUNK))]));
-    const res = await fetch(`${API}/media/upload`, {
+    const res = await fetch(`${API}/media/upload/${mediaId}/append`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${token}` },
+      headers: auth,
       body: form,
       cache: 'no-store',
     });
-    if (!res.ok) throw new Error(`X media APPEND ${seg} failed: ${res.status}`);
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(`X media APPEND ${seg} failed: ${res.status} ${text.slice(0, 200)}`);
+    }
   }
 
-  const fin = await fetch(`${API}/media/upload`, {
+  const fin = await fetch(`${API}/media/upload/${mediaId}/finalize`, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ command: 'FINALIZE', media_id: String(mediaId) }),
+    headers: auth,
     cache: 'no-store',
   });
   const finJson = await fin.json().catch(() => ({}));
@@ -56,17 +56,27 @@ async function uploadMedia(token: string, bytes: Buffer, mimeType: string, categ
     );
 
   // Video needs transcoding before it can be attached.
-  let state = finJson?.data?.processing_info?.state ?? finJson?.processing_info?.state;
-  for (let i = 0; state && state !== 'succeeded' && i < 20; i++) {
-    if (state === 'failed') throw new Error('X media processing failed');
-    await new Promise((r) => setTimeout(r, 5000));
+  let info = finJson?.data?.processing_info;
+  for (let i = 0; info?.state && info.state !== 'succeeded' && i < 30; i++) {
+    if (info.state === 'failed') {
+      throw new Error(
+        `X media processing failed: ${JSON.stringify(info.error ?? {}).slice(0, 200)}`,
+      );
+    }
+    const wait = Math.min(Math.max(Number(info.check_after_secs) || 5, 1), 15);
+    await new Promise((r) => setTimeout(r, wait * 1000));
     const st = await fetch(`${API}/media/upload?command=STATUS&media_id=${mediaId}`, {
-      headers: { Authorization: `Bearer ${token}` },
+      headers: auth,
       cache: 'no-store',
     });
     const stJson = await st.json().catch(() => ({}));
-    state = stJson?.data?.processing_info?.state ?? stJson?.processing_info?.state ?? 'succeeded';
+    if (!st.ok)
+      throw new Error(
+        `X media STATUS failed: ${st.status} ${JSON.stringify(stJson).slice(0, 200)}`,
+      );
+    info = stJson?.data?.processing_info;
   }
+  if (info?.state && info.state !== 'succeeded') throw new Error('X media is still processing');
   return String(mediaId);
 }
 
