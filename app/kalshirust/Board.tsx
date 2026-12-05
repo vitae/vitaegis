@@ -4,7 +4,7 @@
 // localStorage, RUN / STOP writes kalshirust_config.desired_state through /api/kalshirust/control
 // (the host's supervisor does the rest) and RISK flips kalshirust_config.mode through /api/kalshirust/mode.
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import { KEY_STORAGE } from '@/components/admin/AdminShell';
 import {
   dollars,
@@ -31,6 +31,10 @@ import {
   tradesSince,
   uptimeLabel,
   shortTicker,
+  equityCurve,
+  sideCents,
+  sideLabel,
+  type WindowPoint,
 } from '@/lib/kalshirust';
 import LineChart from '../kalshi/LineChart';
 import kalshiStyles from '../kalshi/kalshi.module.css';
@@ -118,7 +122,7 @@ const tone = (n: number | null | undefined) =>
 const RESEARCH = [
   'Kalshi settles KXBTC15M on the 60-second average of CF Benchmarks’ BRTI before close vs before open; ties resolve YES. Coinbase spot is a proxy.',
   'Taker fee = 0.07 × count × P × (1−P) per contract, max 1.75¢ at 50¢. No maker fee on this series. The fee is the dominant cost and flips most small-edge strategies negative.',
-  'Two independent ~6,000-window studies found buying the favorite at the ask is about +0.7¢ gross and negative after fees at every entry time.',
+  'Two independent ~6,000-window studies found buying the favorite at the ask is about +0.7¢ gross and negative after fees on average. The bot’s own replay found one exception it now trades: a side at 93–98¢ with 8 or more minutes left, outside 12–18 UTC.',
   'The market is slightly over-confident 2–3 minutes before close (calibration slope ~0.91); that is the only documented pocket of mispricing, and it is small.',
   'Driftless GBM with live realized vol, clamped to 10–90%, is the standard model; clamping improved Brier score in 9 of 9 walk-forward folds in one study.',
   'No public bot has verifiable live profits. This bot gates every entry on fee-adjusted edge and reports P&L after fees so the edge is measured, not assumed.',
@@ -990,6 +994,8 @@ function Trades({
   const ufc = totals.bySource.ufc;
   const live = totals.live;
   const rows = trades.slice(0, TRADE_ROWS);
+  const [open, setOpen] = useState<string | null>(null);
+  const curve = useMemo(() => equityCurve(trades), [trades]);
   return (
     <section className="mt-10" aria-labelledby="trades-heading">
       <h2 id="trades-heading" className="text-sm uppercase tracking-[0.2em] text-white/60">
@@ -1040,22 +1046,50 @@ function Trades({
           net, {pct(ufc.hitRate)} hit rate
         </p>
       )}
-      {(totals.bySlot.anytime.trades > 0 ||
+      {(totals.bySlot.fav.trades > 0 ||
+        totals.bySlot.anytime.trades > 0 ||
         totals.bySlot.sharp.trades > 0 ||
         totals.bySlot.last90.trades > 0) && (
         <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-sm text-white/60">
           {totals.bySlot.anytime.trades > 0 && (
             <SlotSummary label="After 9 min" totals={totals.bySlot.anytime} />
           )}
+          <SlotSummary label="Early favourite" totals={totals.bySlot.fav} />
           <SlotSummary label="Sharp rise" totals={totals.bySlot.sharp} />
           <SlotSummary label="Last 90 s" totals={totals.bySlot.last90} />
         </div>
       )}
-      <div className="glass-panel mt-4 overflow-x-auto rounded-2xl">
+      {curve.length > 1 && (
+        <div className="glass-panel mt-4 rounded-2xl p-4">
+          <p className="text-xs uppercase tracking-[0.2em] text-white/60">
+            Running P&amp;L after each settled trade
+          </p>
+          <div className="mt-3">
+            <LineChart
+              points={curve.map((p) => ({ x: p.t, y: p.totalCents / 100 }))}
+              baseline={0}
+              markers
+              height={180}
+              ariaLabel="Running profit and loss after each settled trade"
+              formatX={clock}
+              formatY={(y) => `$${y.toFixed(2)}`}
+              tooltip={(i) => ({
+                title: hst(curve[i].t, true),
+                rows: [
+                  { label: 'total', value: signedDollars(curve[i].totalCents) },
+                  { label: 'this trade', value: signedDollars(curve[i].pnlCents) },
+                ],
+              })}
+            />
+          </div>
+        </div>
+      )}
+      <p className="mt-4 text-xs text-white/60">Select a trade to see its details and charts.</p>
+      <div className="glass-panel mt-2 overflow-x-auto rounded-2xl">
         <table className="w-full text-left text-xs sm:text-sm">
           <thead className="text-[10px] uppercase tracking-[0.15em] text-white/60">
             <tr>
-              <Th>Time</Th>
+              <Th>Bought</Th>
               <Th right>P&amp;L</Th>
               <Th>Result</Th>
               <Th>Window</Th>
@@ -1072,57 +1106,341 @@ function Trades({
               </tr>
             )}
             {rows.map((t) => (
-              <tr key={t.id} className="border-t border-white/10 text-white/80">
-                <Td title={hst(t.at, true)}>
-                  <span className="text-white/60">{clock(Date.parse(t.at))}</span>
-                  {!allPaper && (
-                    <span
-                      className={`ml-1.5 text-[9px] uppercase tracking-[0.15em] ${t.live ? 'text-vitae-green' : 'text-white/60'}`}
+              <Fragment key={t.id}>
+                <tr
+                  className="cursor-pointer border-t border-white/10 text-white/80 hover:bg-white/5"
+                  onClick={() => setOpen(open === t.id ? null : t.id)}
+                >
+                  <Td title={hst(t.at, true)}>
+                    <button
+                      type="button"
+                      aria-expanded={open === t.id}
+                      aria-label={`${open === t.id ? 'Hide' : 'Show'} details for the trade bought at ${clockSeconds(Date.parse(t.at))}`}
+                      className="mr-1.5 text-white/60"
                     >
-                      {t.live ? 'live' : 'paper'}
+                      {open === t.id ? '▾' : '▸'}
+                    </button>
+                    <span className="text-white/60">{clockSeconds(Date.parse(t.at))}</span>
+                    {!allPaper && (
+                      <span
+                        className={`ml-1.5 text-[9px] uppercase tracking-[0.15em] ${t.live ? 'text-vitae-green' : 'text-white/60'}`}
+                      >
+                        {t.live ? 'live' : 'paper'}
+                      </span>
+                    )}
+                  </Td>
+                  <Td right className={tone(t.pnlCents)}>
+                    {t.pnlCents == null ? '—' : signedDollars(t.pnlCents)}
+                    {t.pnlCents != null && t.costCents != null && t.costCents > 0 && (
+                      <span className="ml-1 text-[10px] text-white/60">
+                        {t.pnlCents >= 0 ? '+' : '−'}
+                        {pct(Math.abs(t.pnlCents) / (t.costCents + (t.feeCents ?? 0)), 0)}
+                      </span>
+                    )}
+                  </Td>
+                  <Td>
+                    {t.result ? (
+                      <ResultPill result={t.result} side={t.side} />
+                    ) : (
+                      <span className="text-white/60">{pendingText(t.closeTime, now)}</span>
+                    )}
+                  </Td>
+                  <Td>
+                    <TickerLink ticker={t.ticker} />
+                    <span
+                      className={`ml-1.5 text-[10px] ${t.source === 'sniper' ? 'text-vitae-cyan' : 'text-white/60'}`}
+                    >
+                      {t.source === 'shadow'
+                        ? 'shadow'
+                        : t.slot === 'fav'
+                          ? 'early favourite'
+                          : t.slot === 'sharp'
+                            ? `${t.secondsToClose ?? '—'}s left`
+                            : t.slot === 'anytime'
+                              ? '9 min+'
+                              : t.slot === 'last90'
+                                ? 'last 90 s'
+                                : t.source}
                     </span>
-                  )}
-                </Td>
-                <Td right className={tone(t.pnlCents)}>
-                  {t.pnlCents == null ? '—' : signedDollars(t.pnlCents)}
-                  {t.pnlCents != null && t.costCents != null && t.costCents > 0 && (
-                    <span className="ml-1 text-[10px] text-white/60">
-                      {t.pnlCents >= 0 ? '+' : '−'}
-                      {pct(Math.abs(t.pnlCents) / (t.costCents + (t.feeCents ?? 0)), 0)}
-                    </span>
-                  )}
-                </Td>
-                <Td>
-                  {t.result ? (
-                    <ResultPill result={t.result} side={t.side} />
-                  ) : (
-                    <span className="text-white/60">{pendingText(t.closeTime, now)}</span>
-                  )}
-                </Td>
-                <Td>
-                  <TickerLink ticker={t.ticker} />
-                  <span
-                    className={`ml-1.5 text-[10px] ${t.source === 'sniper' ? 'text-vitae-cyan' : 'text-white/60'}`}
-                  >
-                    {t.source === 'shadow'
-                      ? 'shadow'
-                      : t.slot === 'sharp'
-                        ? `${t.secondsToClose ?? '—'}s left`
-                        : t.slot === 'anytime'
-                          ? '9 min+'
-                          : t.slot === 'last90'
-                            ? 'last 90 s'
-                            : t.source}
-                  </span>
-                </Td>
-                <EntryCell t={t} />
-                <PredictionCells t={t} />
-              </tr>
+                  </Td>
+                  <EntryCell t={t} ticker={t.ticker} />
+                  <PredictionCells t={t} />
+                </tr>
+                {open === t.id && (
+                  <tr className="border-t border-white/5 bg-white/[0.03]">
+                    <td colSpan={8} className="px-3 py-4 sm:px-4">
+                      <TradeDetail t={t} now={now} />
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
             ))}
           </tbody>
         </table>
       </div>
     </section>
+  );
+}
+
+const SLOT_NAMES: Record<Trade['slot'], string> = {
+  fav: 'Early favourite',
+  sharp: 'Sharp rise',
+  anytime: 'After 9 minutes',
+  last90: 'Last 90 seconds',
+  other: 'Other',
+};
+
+const Fact = ({
+  label,
+  value,
+  sub,
+  toneClass = 'text-white',
+}: {
+  label: string;
+  value: string;
+  sub?: string;
+  toneClass?: string;
+}) => (
+  <div>
+    <dt className="text-[10px] uppercase tracking-[0.15em] text-white/60">{label}</dt>
+    <dd className={`mt-0.5 text-sm ${toneClass}`}>
+      {value}
+      {sub && <span className="block text-[11px] text-white/60">{sub}</span>}
+    </dd>
+  </div>
+);
+
+const signedPct = (x: number | null, digits = 1) =>
+  x == null ? '—' : `${x >= 0 ? '+' : '−'}${pct(Math.abs(x), digits)}`;
+
+/** Everything about one trade: what was bought and why, what it can win or lose, and the window's price path. */
+function TradeDetail({ t, now }: { t: Trade; now: number }) {
+  const [points, setPoints] = useState<WindowPoint[]>([]);
+  const [failed, setFailed] = useState(false);
+  const settled = t.result != null;
+  useEffect(() => {
+    if (!t.ticker) return;
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const res = await fetch(
+          `/api/kalshirust/window?ticker=${encodeURIComponent(t.ticker ?? '')}`,
+          {
+            cache: 'no-store',
+          },
+        );
+        if (!res.ok) throw new Error(String(res.status));
+        const body = (await res.json()) as { points: WindowPoint[] };
+        if (!cancelled) {
+          setPoints(body.points);
+          setFailed(false);
+        }
+      } catch {
+        if (!cancelled) setFailed(true);
+      }
+    };
+    void load();
+    const timer = settled ? null : window.setInterval(() => void load(), POLL_MS);
+    return () => {
+      cancelled = true;
+      if (timer != null) window.clearInterval(timer);
+    };
+  }, [t.ticker, settled]);
+
+  const side = sideLabel(t.side, t.ticker);
+  const riskCents = t.costCents == null ? null : t.costCents + (t.feeCents ?? 0);
+  const won = settled && t.result === t.side;
+  const boughtAt = Date.parse(t.at);
+  const gap = t.spot != null && t.strike ? (t.spot - t.strike) / t.strike : null;
+  const priceRows = points.filter((p) => sideCents(p, t.side) != null);
+  const btcRows = points.filter((p) => p.spot != null);
+  const last = priceRows[priceRows.length - 1];
+  const lastCents = last ? sideCents(last, t.side) : null;
+  const lastBtc = btcRows[btcRows.length - 1];
+  const strike = t.strike ?? lastBtc?.strike ?? null;
+  const lastGap = lastBtc?.spot != null && strike ? (lastBtc.spot - strike) / strike : null;
+  const closesIn = t.closeTime ? Math.round((Date.parse(t.closeTime) - now) / 1000) : null;
+  const winning = lastGap == null || !t.side ? null : t.side === 'yes' ? lastGap >= 0 : lastGap < 0;
+
+  return (
+    <div className="whitespace-normal">
+      <dl className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-4 lg:grid-cols-6">
+        <Fact
+          label="Bet"
+          value={`${side} at ${cents(t.priceCents)}`}
+          sub={`${t.count ?? '—'} contracts · ${SLOT_NAMES[t.slot]}`}
+          toneClass={t.side === 'yes' ? 'text-vitae-green' : 'text-vitae-red'}
+        />
+        <Fact
+          label="Bought"
+          value={clockSeconds(boughtAt)}
+          sub={
+            t.secondsToClose == null
+              ? hst(t.at)
+              : `${mmss(intoWindow(t.secondsToClose))} into the window · ${mmss(t.secondsToClose)} left`
+          }
+        />
+        <Fact
+          label="At risk"
+          value={dollars(riskCents)}
+          sub={`${dollars(t.costCents)} cost + ${dollars(t.feeCents)} fee`}
+        />
+        <Fact
+          label="If it wins"
+          value={t.maxWinCents == null ? '—' : signedDollars(t.maxWinCents)}
+          sub={
+            t.maxWinCents != null && riskCents
+              ? `${signedPct(t.maxWinCents / riskCents)} on the money at risk`
+              : undefined
+          }
+          toneClass="text-vitae-green"
+        />
+        <Fact
+          label="If it loses"
+          value={riskCents == null ? '—' : signedDollars(-riskCents)}
+          sub="−100% of the money at risk"
+          toneClass="text-vitae-red"
+        />
+        <Fact
+          label={settled ? 'Result' : 'Status'}
+          value={
+            settled
+              ? `${won ? 'Won' : 'Lost'} ${t.pnlCents == null ? '' : signedDollars(t.pnlCents)}`
+              : closesIn != null && closesIn > 0
+                ? `Open · ${countdown(closesIn)} left`
+                : 'Settling'
+          }
+          sub={
+            settled
+              ? `${sideLabel(t.result, t.ticker)} won the window${t.pnlCents != null && riskCents ? ` · ${signedPct(t.pnlCents / riskCents)}` : ''}`
+              : winning == null
+                ? undefined
+                : winning
+                  ? 'winning right now'
+                  : 'losing right now'
+          }
+          toneClass={
+            settled
+              ? tone(t.pnlCents)
+              : winning == null
+                ? 'text-white'
+                : winning
+                  ? 'text-vitae-green'
+                  : 'text-vitae-red'
+          }
+        />
+        <Fact
+          label="BTC when bought"
+          value={usd(t.spot)}
+          sub={`strike ${usd(t.strike)} · ${signedPct(gap, 3)} ${gap != null && gap >= 0 ? 'above' : 'below'}`}
+        />
+        <Fact
+          label={settled ? 'BTC at the last reading' : 'BTC now'}
+          value={usd(lastBtc?.spot)}
+          sub={lastGap == null ? undefined : `${signedPct(lastGap, 3)} against the strike`}
+        />
+        <Fact
+          label="Quote when bought"
+          value={`UP ${cents(t.yesAskCents)} · DOWN ${cents(t.yesBidCents == null ? null : 100 - t.yesBidCents)}`}
+          sub={`market gave ${side} ${pct(t.marketPWin)}`}
+        />
+        <Fact
+          label={settled ? `${side} at the last reading` : `${side} now`}
+          value={cents(lastCents)}
+          sub={
+            lastCents != null && t.priceCents != null
+              ? `${lastCents - t.priceCents >= 0 ? '+' : '−'}${Math.abs(lastCents - t.priceCents).toFixed(0)}¢ since bought`
+              : undefined
+          }
+          toneClass={
+            lastCents != null && t.priceCents != null
+              ? tone(lastCents - t.priceCents)
+              : 'text-white'
+          }
+        />
+        <Fact
+          label="Model"
+          value={`${pct(t.pWin, 1)} to win`}
+          sub={`edge ${cents(t.edgeCents, 1)} a contract · EV ${signedDollars(t.evCents)}`}
+        />
+        <Fact
+          label="Money"
+          value={t.live ? 'Live' : 'Paper'}
+          sub={t.orderId ? `order ${t.orderId.slice(0, 8)}` : (t.mode ?? undefined)}
+          toneClass={t.live ? 'text-vitae-green' : 'text-white'}
+        />
+      </dl>
+      {t.note && <p className="mt-3 text-xs text-white/60">{t.note}</p>}
+      {failed && points.length === 0 && (
+        <p className="mt-3 text-xs text-vitae-red">
+          The charts for this window could not be loaded.
+        </p>
+      )}
+      {priceRows.length > 1 && (
+        <div className="mt-4 grid gap-4 lg:grid-cols-2">
+          <div>
+            <p className="text-[10px] uppercase tracking-[0.15em] text-white/60">
+              Price of {side} through the window · line at the {cents(t.priceCents)} paid
+            </p>
+            <LineChart
+              points={priceRows.map((p) => ({ x: p.t, y: sideCents(p, t.side) as number }))}
+              yDomain={[0, 100]}
+              baseline={t.priceCents ?? undefined}
+              height={180}
+              color={t.side === 'yes' ? '#00ff00' : '#ff5c5c'}
+              ariaLabel={`Price of ${side} through the window`}
+              formatX={clockSeconds}
+              formatY={(y) => `${y}¢`}
+              tooltip={(i) => ({
+                title: clockSeconds(priceRows[i].t),
+                rows: [
+                  { label: side, value: cents(sideCents(priceRows[i], t.side)) },
+                  {
+                    label: 'left',
+                    value:
+                      priceRows[i].secondsToClose == null
+                        ? '—'
+                        : mmss(priceRows[i].secondsToClose as number),
+                  },
+                  {
+                    label: priceRows[i].t >= boughtAt ? 'after buying' : 'before buying',
+                    value: '',
+                  },
+                ],
+              })}
+            />
+          </div>
+          {btcRows.length > 1 && (
+            <div>
+              <p className="text-[10px] uppercase tracking-[0.15em] text-white/60">
+                Bitcoin through the window · line at the {usd(strike)} strike
+              </p>
+              <LineChart
+                points={btcRows.map((p) => ({ x: p.t, y: p.spot as number }))}
+                baseline={strike ?? undefined}
+                height={180}
+                color="#ffffff"
+                ariaLabel="Bitcoin price against the strike through the window"
+                formatX={clockSeconds}
+                formatY={(y) => `$${Math.round(y).toLocaleString('en-US')}`}
+                tooltip={(i) => ({
+                  title: clockSeconds(btcRows[i].t),
+                  rows: [
+                    { label: 'BTC', value: usd(btcRows[i].spot) },
+                    {
+                      label: 'vs strike',
+                      value: strike
+                        ? signedPct(((btcRows[i].spot as number) - strike) / strike, 3)
+                        : '—',
+                    },
+                  ],
+                })}
+              />
+            </div>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -1139,10 +1457,10 @@ const PredictionHeads = () => (
 );
 
 /** Side, price and count in one cell: "YES 49¢ ×10". */
-const EntryCell = ({ t }: { t: Prediction }) => (
+const EntryCell = ({ t, ticker = null }: { t: Prediction; ticker?: string | null }) => (
   <Td>
     <span className={t.side === 'yes' ? 'text-vitae-green' : 'text-vitae-red'}>
-      {t.side?.toUpperCase() ?? '—'}
+      {sideLabel(t.side, ticker)}
     </span>{' '}
     {cents(t.priceCents)}
     <span className="ml-1 text-white/60">×{t.count ?? '—'}</span>

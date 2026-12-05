@@ -83,7 +83,7 @@ export interface Prediction {
 }
 
 /** Which of the bot's entry slots took a trade, from its order id prefix. */
-export type TradeSlot = 'anytime' | 'sharp' | 'last90' | 'other';
+export type TradeSlot = 'fav' | 'anytime' | 'sharp' | 'last90' | 'other';
 
 /** KXBTC15M-26NOV041430-30 reads as "BTC 14:30 ET"; other tickers are returned as they are. */
 export function shortTicker(ticker: string): string {
@@ -92,6 +92,7 @@ export function shortTicker(ticker: string): string {
 }
 
 export function tradeSlot(clientOrderId: string | null | undefined): TradeSlot {
+  if (clientOrderId?.startsWith('fav-')) return 'fav';
   if (clientOrderId?.startsWith('anytime-')) return 'anytime';
   if (clientOrderId?.startsWith('sharp-')) return 'sharp';
   if (clientOrderId?.startsWith('settle-')) return 'last90';
@@ -114,6 +115,69 @@ export interface Trade extends Prediction {
   result: RustSide | null;
   pnlCents: number | null;
   settledAt: string | null;
+  /** BTC and the strike when the order went in, and the quote it was placed against. */
+  spot: number | null;
+  strike: number | null;
+  yesBidCents: number | null;
+  yesAskCents: number | null;
+  /** The bot's own line on why it entered. */
+  note: string | null;
+  orderId: string | null;
+}
+
+/** One heartbeat of a market: the quote and BTC against the strike. */
+export interface WindowPoint {
+  t: number;
+  secondsToClose: number | null;
+  yesBidCents: number | null;
+  yesAskCents: number | null;
+  spot: number | null;
+  strike: number | null;
+}
+
+export const WINDOW_TICKER = /^KX[A-Z0-9]+-[A-Z0-9.-]{1,60}$/;
+
+export function windowPoints(rows: Partial<KalshirustEvent>[]): WindowPoint[] {
+  return rows
+    .filter((r) => r.created_at != null)
+    .map((r) => ({
+      t: Date.parse(r.created_at as string),
+      secondsToClose: num(r.seconds_to_close),
+      yesBidCents: num(r.yes_bid_cents),
+      yesAskCents: num(r.yes_ask_cents),
+      spot: num(r.spot),
+      strike: num(r.strike),
+    }))
+    .sort((a, b) => a.t - b.t);
+}
+
+/** What one contract of a side costs to buy at a quote: the YES ask, or 100 less the YES bid for NO. */
+export function sideCents(
+  quote: { yesBidCents: number | null; yesAskCents: number | null },
+  side: RustSide | null,
+): number | null {
+  if (side === 'yes') return quote.yesAskCents;
+  if (side === 'no') return quote.yesBidCents == null ? null : 100 - quote.yesBidCents;
+  return null;
+}
+
+/** UP or DOWN for the 15-minute BTC market, YES or NO elsewhere. */
+export function sideLabel(side: RustSide | null, ticker: string | null): string {
+  if (!side) return '—';
+  if (ticker?.startsWith('KXBTC15M')) return side === 'yes' ? 'UP' : 'DOWN';
+  return side.toUpperCase();
+}
+
+/** Running P&L after each settled trade, oldest first. */
+export function equityCurve(
+  trades: Pick<Trade, 'settledAt' | 'pnlCents'>[],
+): { t: number; pnlCents: number; totalCents: number }[] {
+  let total = 0;
+  return trades
+    .filter((t) => t.settledAt != null && t.pnlCents != null)
+    .map((t) => ({ t: Date.parse(t.settledAt as string), pnlCents: t.pnlCents as number }))
+    .sort((a, b) => a.t - b.t)
+    .map((p) => ({ ...p, totalCents: (total += p.pnlCents) }));
 }
 
 export interface Totals {
@@ -244,7 +308,7 @@ export interface Summary {
   trades: Trade[];
   totals: Totals & {
     bySource: Record<RustSource, Totals>;
-    bySlot: Record<'anytime' | 'sharp' | 'last90', Totals>;
+    bySlot: Record<'fav' | 'anytime' | 'sharp' | 'last90', Totals>;
     /** Real-money trades only: what the total loss stop watches. */
     live: Totals;
   };
@@ -468,6 +532,12 @@ export function summarize(events: KalshirustEvent[], now = Date.now()): Summary 
         result: s?.result ?? null,
         pnlCents: s ? num(s.pnl_cents) : null,
         settledAt: s?.created_at ?? null,
+        spot: num(e.spot),
+        strike: num(e.strike),
+        yesBidCents: num(e.yes_bid_cents),
+        yesAskCents: num(e.yes_ask_cents),
+        note: e.message,
+        orderId: e.order_id,
       };
     })
     .reverse();
@@ -481,6 +551,7 @@ export function summarize(events: KalshirustEvent[], now = Date.now()): Summary 
       shadow: tally(trades.filter((t) => t.source === 'shadow')),
     },
     bySlot: {
+      fav: tally(trades.filter((t) => t.slot === 'fav')),
       anytime: tally(trades.filter((t) => t.slot === 'anytime')),
       sharp: tally(trades.filter((t) => t.slot === 'sharp')),
       last90: tally(trades.filter((t) => t.slot === 'last90')),
@@ -545,7 +616,18 @@ export function summarize(events: KalshirustEvent[], now = Date.now()): Summary 
   const windows = windowStats(byTime, trades);
 
   const exchange = exchangeCheck(byTime.filter((e) => e.kind === 'reconcile').at(-1));
-  return { status, online, trades, totals, liveStop, windows, watchlist, history, errors, exchange };
+  return {
+    status,
+    online,
+    trades,
+    totals,
+    liveStop,
+    windows,
+    watchlist,
+    history,
+    errors,
+    exchange,
+  };
 }
 
 function tally(trades: Trade[]): Totals {

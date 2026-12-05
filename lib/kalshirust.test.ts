@@ -15,6 +15,11 @@ import {
   maxBuyCents,
   tradeSlot,
   shortTicker,
+  equityCurve,
+  sideCents,
+  sideLabel,
+  windowPoints,
+  WINDOW_TICKER,
 } from './kalshirust';
 
 const base: KalshirustEvent = {
@@ -624,9 +629,51 @@ describe('tradeSlot', () => {
   it('reads the slot from the order id prefix', () => {
     expect(tradeSlot('anytime-KXBTC15M-1')).toBe('anytime');
     expect(tradeSlot('sharp-KXBTC15M-1')).toBe('sharp');
+    expect(tradeSlot('fav-KXBTC15M-1')).toBe('fav');
     expect(tradeSlot('settle-KXBTC15M-1')).toBe('last90');
     expect(tradeSlot('sniper-KXBTC-1')).toBe('other');
     expect(tradeSlot(null)).toBe('other');
+  });
+});
+
+describe('trade detail helpers', () => {
+  it('prices a side from the YES quote', () => {
+    const quote = { yesBidCents: 4, yesAskCents: 6 };
+    expect(sideCents(quote, 'yes')).toBe(6);
+    expect(sideCents(quote, 'no')).toBe(96);
+    expect(sideCents({ yesBidCents: null, yesAskCents: 6 }, 'no')).toBeNull();
+    expect(sideCents(quote, null)).toBeNull();
+  });
+
+  it('calls the BTC 15 minute sides UP and DOWN', () => {
+    expect(sideLabel('yes', 'KXBTC15M-26DEC042000-00')).toBe('UP');
+    expect(sideLabel('no', 'KXBTC15M-26DEC042000-00')).toBe('DOWN');
+    expect(sideLabel('no', 'KXBTCD-26DEC05')).toBe('NO');
+    expect(sideLabel(null, null)).toBe('—');
+  });
+
+  it('adds up settled trades oldest first', () => {
+    const curve = equityCurve([
+      { settledAt: '2026-12-05T02:00:00Z', pnlCents: -465 },
+      { settledAt: null, pnlCents: null },
+      { settledAt: '2026-12-05T01:00:00Z', pnlCents: 15 },
+    ]);
+    expect(curve.map((p) => p.totalCents)).toEqual([15, -450]);
+  });
+
+  it('orders a market’s heartbeats and reads numeric strings', () => {
+    const points = windowPoints([
+      { created_at: '2026-12-05T01:00:10Z', yes_ask_cents: 96, spot: 44500 },
+      { created_at: '2026-12-05T01:00:00Z', yes_bid_cents: '94' as unknown as number },
+    ]);
+    expect(points.map((p) => p.yesBidCents)).toEqual([94, null]);
+    expect(points[1].spot).toBe(44500);
+  });
+
+  it('accepts Kalshi tickers only', () => {
+    expect(WINDOW_TICKER.test('KXBTC15M-26DEC042000-00')).toBe(true);
+    expect(WINDOW_TICKER.test('KXBTC15M-26DEC042000-00,kind.eq.error')).toBe(false);
+    expect(WINDOW_TICKER.test('')).toBe(false);
   });
 });
 
