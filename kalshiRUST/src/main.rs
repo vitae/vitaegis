@@ -44,6 +44,9 @@ const SETTLE_SECOND_MIN_KNOWN: usize = 15;
 /// expect less.
 const SHARP_RULES: &[(f64, f64, f64)] = &[(0.25, 0.30, 0.49), (0.25, 0.66, 0.82)];
 const SHARP_CHECKS_SECS_LEFT: &[f64] = &[300.0, 240.0, 180.0, 60.0];
+/// The sharp-rise rule was taken out of live trading by the owner on Dec 5 as the least profitable of three:
+/// 48 replay trades, 70.8% wins, about $0.55 a day, all of it from the second half of the test.
+const SHARP_RISE_LIVE: bool = false;
 const SHARP_LOOKBACK_SECS: i64 = 60;
 /// A check this late, or a lookback this far short of 60 s, is skipped.
 const SHARP_SLACK_SECS: i64 = 5;
@@ -1278,7 +1281,7 @@ async fn run_window(
         }
 
         // ---- sharp-rise slot ----------------------------------------------------------
-        if mode.sharp_slot && adaptive.sharp_enabled && sharp_next < SHARP_CHECKS_SECS_LEFT.len() && rem <= SHARP_CHECKS_SECS_LEFT[sharp_next] {
+        if SHARP_RISE_LIVE && mode.sharp_slot && adaptive.sharp_enabled && sharp_next < SHARP_CHECKS_SECS_LEFT.len() && rem <= SHARP_CHECKS_SECS_LEFT[sharp_next] {
             let on_time = rem >= SHARP_CHECKS_SECS_LEFT[sharp_next] - SHARP_SLACK_SECS as f64;
             sharp_next += 1;
             let trend = ctx.strikes.lock().unwrap().hour_trend(close_ts, strike);

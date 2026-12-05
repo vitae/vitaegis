@@ -178,3 +178,7 @@ The owner asked whether 70c to 75c can be traded. Replay of 1,289 windows, $5 st
 One cut was ahead: the first time in a window a side is at 70c to 75c with 3 or more minutes left, buy it if the same side cost more 45 to 90 seconds earlier. 65 trades, 83.1% wins against 75.2% needed, +$2.28 a day, ahead in all four quarters. It is one of 14 cuts tried, so luck is a real possibility.
 
 The advice was to paper it for 100 trades. The owner put it live on Dec 5 instead (`DIP_*` in `src/main.rs`, order tag `dip`, limit 1c over the ask, single stake). The tuner replays it hourly and switches it off when 30 or more replay trades lose at +1c, or when 15 or more live trades in 14 days are net negative.
+
+## Dec 5: sharp rise removed
+
+The owner removed the sharp rise rule as the least profitable of the three live rules: 48 replay trades, 70.8% wins, about $0.55 a day, all of it from the second half of the test. `SHARP_RISE_LIVE` is false in `src/main.rs` and the tuner reports it as removed while still scoring it. Live rules are now the early favourite and the dip rule.

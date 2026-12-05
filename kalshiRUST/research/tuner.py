@@ -18,6 +18,7 @@ LIVE_DAYS = 14          # live trades counted
 LIVE_MIN_FAV = 30
 LIVE_MIN_SHARP = 20
 LIVE_MIN_DIP = 15
+SHARP_REMOVED = True    # the owner removed the sharp rise rule on Dec 5 2026; it is still scored for the record
 FAV_DEFAULT_OFF = {12}  # 12:00-18:00 UTC
 
 RX = re.compile(r'^(\d+\.\d+) \S+ \S+ \[TICK\] (\S+) \| (\d+)s left \| spot ([\d.]+) vs strike ([\d.]+) .*? \| yes (\S+)c/(\S+)c')
@@ -158,7 +159,8 @@ def decide(L, byclose, live_fav, live_sharp, live_dip=()):
         sharp_on = False
     if len(live_sharp) >= LIVE_MIN_SHARP and sum(live_sharp) < 0:
         sharp_on = False; reasons.append(f"sharp rise off: {len(live_sharp)} live trades in {LIVE_DAYS} days lost ${-sum(live_sharp):.2f}")
-    reasons.append(f"sharp rise {'on' if sharp_on else 'off'}: {sharp['n']} replay trades, {sharp['wins']} wins, ${sharp['pnl1']:+.2f} paying 1c more")
+    if SHARP_REMOVED: sharp_on = False
+    reasons.append(f"sharp rise {'removed by the owner' if SHARP_REMOVED else 'on' if sharp_on else 'off'}: {sharp['n']} replay trades, {sharp['wins']} wins, ${sharp['pnl1']:+.2f} paying 1c more")
     dip = stat(dip_trades(L))
     dip_on = True
     if dip['n'] >= RULE_MIN_TRADES and dip['pnl1'] < 0:
