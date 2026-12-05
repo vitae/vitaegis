@@ -86,6 +86,35 @@ const PROBE_DOLLARS_DEFAULT: f64 = 1.0;
 const SHADOW_DOLLARS: f64 = 5.0;
 /// The settlement idea on paper: 40 to 50 seconds left, the engine's side at least this far above its ask after the fee.
 const SHADOW_SETTLE_MIN_EDGE_CENTS: f64 = 10.0;
+/// The early ideas on paper: with 5 minutes or more left and the leading side asking 55c to 80c, buy it when
+/// Coinbase BTC moved its way by EARLY_MOVE of the price over the last minute ("with"), or against it ("dip").
+const EARLY_MIN_SECS_LEFT: f64 = 300.0;
+const EARLY_MIN_PRICE: f64 = 0.55;
+const EARLY_MAX_PRICE: f64 = 0.80;
+const EARLY_MOVE: f64 = 0.0005;
+
+/// Which early paper idea fires, if any: the leading side, its ask, and whether BTC moved with it over the last minute.
+fn early_signal(yes_bid: f64, yes_ask: f64, spot: f64, spot_then: f64) -> Option<(Side, f64, bool)> {
+    let in_band = |p: f64| p >= EARLY_MIN_PRICE - 1e-9 && p <= EARLY_MAX_PRICE + 1e-9;
+    let (side, ask, dir) = if in_band(yes_ask) {
+        (Side::Yes, yes_ask, 1.0)
+    } else if in_band(1.0 - yes_bid) {
+        (Side::No, 1.0 - yes_bid, -1.0)
+    } else {
+        return None;
+    };
+    if spot_then <= 0.0 {
+        return None;
+    }
+    let moved = (spot - spot_then) / spot_then * dir;
+    if moved >= EARLY_MOVE {
+        Some((side, ask, true))
+    } else if moved <= -EARLY_MOVE {
+        Some((side, ask, false))
+    } else {
+        None
+    }
+}
 const FAV_RETRY_SECS: i64 = 10;
 const FAV_MAX_ATTEMPTS: u32 = 3;
 const FAV_EARLY_SECS_LEFT: f64 = 600.0;
@@ -1280,6 +1309,7 @@ async fn run_window(
     let probe_dollars: f64 = env::var("PROBE_DOLLARS").ok().and_then(|v| v.parse().ok()).unwrap_or(PROBE_DOLLARS_DEFAULT);
     let mut shadow_done: std::collections::HashSet<&'static str> = std::collections::HashSet::new();
     let mut shadow_bid: Option<(Side, f64, i64)> = None;
+    let mut spot_hist: VecDeque<(i64, f64)> = VecDeque::new();
     let mut fav_paper: Option<(models::Edge, f64, i64, String)> = None;
     let mut mid_samples: VecDeque<(i64, f64)> = VecDeque::new();
     let mut falling_logged = false;
@@ -1438,6 +1468,24 @@ async fn run_window(
                 shadow(ctx, &ticker, strike, close_ts, spot, side, price, adaptive.fav_p_win, "fav-bid", &format!("paper favourite resting bid | {:.0}s left | filled at {:.0}c when the ask came down to it", rem, price * 100.0)).await;
             } else if now >= deadline {
                 shadow_bid = None;
+            }
+        }
+
+        // ---- paper trades for the early ideas ----
+        if spot > 0.0 && spot_hist.back().map_or(true, |(t, _)| *t != now) {
+            spot_hist.push_back((now, spot));
+            while spot_hist.front().map_or(false, |(t, _)| now - *t > 75) {
+                spot_hist.pop_front();
+            }
+        }
+        if rem >= EARLY_MIN_SECS_LEFT {
+            let then = spot_hist.iter().find(|(t, _)| now - *t >= 55).map(|(_, s)| *s);
+            if let Some((side, ask, with)) = yes_bid.zip(yes_ask).zip(then).and_then(|((bid, ask), then)| early_signal(bid, ask, spot, then)) {
+                let rule = if with { "early-with" } else { "early-dip" };
+                if shadow_done.insert(rule) {
+                    let what = if with { "paper early leader with BTC momentum" } else { "paper early leader after a pullback" };
+                    shadow(ctx, &ticker, strike, close_ts, spot, side, ask, None, rule, &format!("{} | {:.0}s left | bought at {:.0}c | BTC {:+.0}$ over the last minute", what, rem, ask * 100.0, spot - then.unwrap_or(spot))).await;
+                }
             }
         }
 
@@ -2162,6 +2210,19 @@ mod tests {
         assert!(fav_bid_is_stale(resting, fav_quote(0.93, 0.95, 480.0)));
         assert!(fav_bid_is_stale(resting, fav_quote(0.80, 0.85, 480.0)));
         assert!(fav_bid_is_stale(resting, fav_quote(0.03, 0.05, 480.0)));
+    }
+
+    #[test]
+    fn the_early_ideas_buy_the_leader_when_btc_moved_with_it_or_against_it() {
+        let (side, ask, with) = early_signal(0.62, 0.63, 43_730.0, 43_700.0).unwrap();
+        assert!(matches!(side, Side::Yes) && (ask - 0.63).abs() < 1e-9 && with);
+        let (_, _, with) = early_signal(0.62, 0.63, 43_670.0, 43_700.0).unwrap();
+        assert!(!with);
+        let (side, ask, with) = early_signal(0.30, 0.31, 43_670.0, 43_700.0).unwrap();
+        assert!(matches!(side, Side::No) && (ask - 0.70).abs() < 1e-9 && with);
+        assert!(early_signal(0.62, 0.63, 43_705.0, 43_700.0).is_none());
+        assert!(early_signal(0.50, 0.51, 43_800.0, 43_700.0).is_none());
+        assert!(early_signal(0.90, 0.91, 43_800.0, 43_700.0).is_none());
     }
 
     #[test]
