@@ -5,6 +5,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { KEY_STORAGE } from '@/components/admin/AdminShell';
+import { kalshiFeeCents } from '@/lib/kalshi';
+import { signedDollars } from '@/lib/kalshirust';
 import { cents } from './ui';
 
 type Side = 'yes' | 'no';
@@ -18,6 +20,15 @@ const STAKES = [5, 10, 20];
 const ARM_MS = 4000;
 const POLL_MS = 700;
 const GIVE_UP_MS = 25_000;
+const CUSHION_CENTS = 2;
+
+/** What a stake makes if its side wins, after the fee: the bot sizes the order at the ask plus its cushion. */
+export function winCents(stake: number, priceCents: number | null): number | null {
+  if (priceCents == null || priceCents < 1 || priceCents > 99) return null;
+  const count = Math.floor((stake * 100) / Math.min(99, priceCents + CUSHION_CENTS));
+  if (count < 1) return null;
+  return count * (100 - priceCents) - kalshiFeeCents(count, priceCents);
+}
 
 export default function BuyPanel({
   ticker,
@@ -104,6 +115,7 @@ export default function BuyPanel({
     const up = side === 'yes';
     const price = up ? upCents : downCents;
     const on = armed === side;
+    const win = winCents(stake, price);
     return (
       <button
         type="button"
@@ -121,6 +133,9 @@ export default function BuyPanel({
           ? `Tap again: ${up ? 'UP' : 'DOWN'} $${stake}`
           : `${up ? '▲ Buy UP' : '▼ Buy DOWN'} $${stake}`}
         <span className="ml-2 text-xs font-semibold opacity-80">{cents(price)}</span>
+        <span className="mt-0.5 block text-xs font-semibold normal-case tracking-normal opacity-90">
+          {win == null ? 'no price yet' : `${signedDollars(win)} if it wins`}
+        </span>
       </button>
     );
   };
