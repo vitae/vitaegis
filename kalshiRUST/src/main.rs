@@ -68,18 +68,28 @@ const FAV_MIN_PRICE: f64 = 0.95;
 const FAV_MAX_PRICE: f64 = 0.98;
 const FAV_MIN_SECS_LEFT: f64 = 480.0;
 const FAV_SKIP_UTC_HOURS: std::ops::Range<u32> = 12..18;
-/// Win rate assumed for the favourite, from the replays (98.9% to 99.4%).
-const FAV_P_WIN: f64 = 0.99;
-/// The favourite's edge is 1.5c to 3c, so its live order pays at most 1c over the ask and never past the band.
-const FAV_CUSHION: f64 = 0.01;
+/// The favourite trades only on a win rate the tuner measured over at least this many replay trades. Its
+/// lower confidence bound has to beat the resting price plus a taker fee, so with no measurement it does not trade.
+const FAV_MIN_SAMPLE: u64 = 100;
+/// The share of the Kelly stake bet on the measured edge.
+const FAV_KELLY_FRACTION: f64 = 0.25;
+/// How long the favourite's resting bid stays on the book. Kalshi pushes its fills over the websocket and a
+/// quote that no longer supports the bid cancels it at once; the order is also read every
+/// FAV_REST_POLL_SECS in case a push is missed.
+const FAV_REST_SECS: i64 = 60;
+const FAV_REST_POLL_SECS: u64 = 2;
+/// With no measured edge the favourite still bids this many dollars live (PROBE_DOLLARS, 0 turns it off), so
+/// the owner can watch real fills. It is a cost, not a strategy: the measured expectation is about -1c a contract.
+const PROBE_DOLLARS_DEFAULT: f64 = 1.0;
+/// Paper trades (source "shadow") record what each idea would have made after the taker fee, at this stake.
+/// They take no room in a window and never reach Kalshi.
+const SHADOW_DOLLARS: f64 = 5.0;
+/// The settlement idea on paper: 40 to 50 seconds left, the engine's side at least this far above its ask after the fee.
+const SHADOW_SETTLE_MIN_EDGE_CENTS: f64 = 10.0;
 const FAV_RETRY_SECS: i64 = 10;
 const FAV_MAX_ATTEMPTS: u32 = 3;
-/// An early favourite bought with more than this many seconds left gets FAV_DOUBLE_MULT times the stake: those
-/// entries won 34 of 34 in the Nov 5 to Dec 4 replay. 34 wins is not proof, the owner asked for it on Dec 5.
-const FAV_DOUBLE_SECS_LEFT: f64 = 600.0;
-const FAV_DOUBLE_MULT: f64 = 2.0;
-/// With more than FAV_DOUBLE_SECS_LEFT left the favourite is taken from this price up, at the single stake below
-/// FAV_MIN_PRICE: floor 93c took 102 replay trades, 101 wins, $15.79 at +1c against $9.88, both halves ahead.
+const FAV_EARLY_SECS_LEFT: f64 = 600.0;
+/// With more than FAV_EARLY_SECS_LEFT left the favourite is taken from this price up: floor 93c took 102 replay trades, 101 wins, $15.79 at +1c against $9.88, both halves ahead.
 /// 92c added four losses, so this floor has no room under it.
 const FAV_EARLY_MIN_PRICE: f64 = 0.93;
 /// The dip rule: the first time in a window a side is offered at 70c to 75c with 3 or more minutes left, it is
@@ -283,6 +293,77 @@ fn sharp_move(samples: &VecDeque<(i64, f64)>, now: i64) -> Option<f64> {
     (now - then_ts >= SHARP_LOOKBACK_SECS - SHARP_SLACK_SECS).then_some(latest - then)
 }
 
+/// The lag log (`lag_log.jsonl`, read by `research/lag_study.py`): when Coinbase BTC moves LAG_MOVE_DOLLARS or
+/// more inside LAG_MOVE_MS while neither side is near certain, the Kalshi quote is recorded then and again at
+/// each of LAG_MARKS_MS. It places nothing; it shows whether the book trails the move long enough to trade.
+const LAG_MOVE_DOLLARS: f64 = 15.0;
+const LAG_MOVE_MS: u128 = 1000;
+const LAG_MARKS_MS: [u128; 5] = [250, 500, 1000, 2000, 5000];
+const LAG_COOLDOWN_MS: u128 = 2000;
+const LAG_FILE: &str = "lag_log.jsonl";
+
+struct LagEvent {
+    at: Instant,
+    head: serde_json::Value,
+    samples: Vec<serde_json::Value>,
+}
+
+#[derive(Default)]
+struct LagLog {
+    spots: VecDeque<(Instant, f64)>,
+    pending: Vec<LagEvent>,
+    last_trigger: Option<Instant>,
+    /// The size of a jump just logged, until the caller takes it.
+    jump: Option<f64>,
+}
+
+impl LagLog {
+    /// Take one reading of BTC and the YES quote. Returns the events whose last mark has now passed.
+    #[allow(clippy::too_many_arguments)]
+    fn observe(&mut self, now: Instant, ts_ms: i64, ticker: &str, strike: f64, secs_left: f64, spot: f64, bid: f64, ask: f64, book_age_ms: u128) -> Vec<serde_json::Value> {
+        let mut done = Vec::new();
+        if spot <= 0.0 {
+            return done;
+        }
+        let sample = |ms: u128| json!({ "ms": ms as u64, "bid": bid, "ask": ask, "spot": spot, "book_age_ms": book_age_ms as u64 });
+        for e in &mut self.pending {
+            let elapsed = now.duration_since(e.at).as_millis();
+            while e.samples.len() < LAG_MARKS_MS.len() && elapsed >= LAG_MARKS_MS[e.samples.len()] {
+                e.samples.push(sample(elapsed));
+            }
+        }
+        let mut i = 0;
+        while i < self.pending.len() {
+            if self.pending[i].samples.len() == LAG_MARKS_MS.len() {
+                let e = self.pending.remove(i);
+                let mut v = e.head;
+                v["samples"] = json!(e.samples);
+                done.push(v);
+            } else {
+                i += 1;
+            }
+        }
+        self.spots.push_back((now, spot));
+        while self.spots.front().map_or(false, |(t, _)| now.duration_since(*t).as_millis() > LAG_MOVE_MS) {
+            self.spots.pop_front();
+        }
+        let moved = spot - self.spots.front().map_or(spot, |(_, s)| *s);
+        let cooled = self.last_trigger.map_or(true, |t| now.duration_since(t).as_millis() >= LAG_COOLDOWN_MS);
+        if moved.abs() >= LAG_MOVE_DOLLARS && cooled && ask >= 0.05 && bid <= 0.95 {
+            self.pending.push(LagEvent {
+                at: now,
+                head: json!({ "ts_ms": ts_ms, "ticker": ticker, "strike": strike, "secs_left": secs_left, "move": moved, "spot": spot, "bid": bid, "ask": ask, "book_age_ms": book_age_ms as u64 }),
+                samples: Vec::new(),
+            });
+            self.last_trigger = Some(now);
+            self.jump = Some(moved);
+            self.spots.clear();
+            self.spots.push_back((now, spot));
+        }
+        done
+    }
+}
+
 /// The limit a live immediate-or-cancel order is sent at, for a signal priced at `price`.
 fn ioc_limit(price: f64) -> f64 {
     ((price + IOC_CUSHION).min(0.99) * 100.0).round() / 100.0
@@ -358,23 +439,50 @@ fn sharp_entry(moved: f64, yes_bid: f64, yes_ask: f64) -> Option<models::Edge> {
 }
 
 
-/// What the early favourite slot would buy at this quote: the side asking 95c to 98c, or None.
-fn fav_entry(yes_bid: f64, yes_ask: f64, secs_left: f64) -> Option<models::Edge> {
-    let floor = if secs_left > FAV_DOUBLE_SECS_LEFT { FAV_EARLY_MIN_PRICE } else { FAV_MIN_PRICE };
+/// The favourite at this quote, if a side asks 95c to 98c: (side, the price a bid would rest at, its ask).
+fn fav_quote(yes_bid: f64, yes_ask: f64, secs_left: f64) -> Option<(Side, f64, f64)> {
+    let floor = if secs_left > FAV_EARLY_SECS_LEFT { FAV_EARLY_MIN_PRICE } else { FAV_MIN_PRICE };
     let in_band = |p: f64| p >= floor - 1e-9 && p <= FAV_MAX_PRICE + 1e-9;
-    let (side, price) = if in_band(yes_ask) {
-        (Side::Yes, yes_ask)
+    let (side, bid, ask) = if in_band(yes_ask) {
+        (Side::Yes, yes_bid, yes_ask)
     } else if in_band(1.0 - yes_bid) {
-        (Side::No, 1.0 - yes_bid)
+        (Side::No, 1.0 - yes_ask, 1.0 - yes_bid)
     } else {
         return None;
     };
+    let price = ((bid + 0.01).min(ask - 0.01).max(bid) * 100.0).round() / 100.0;
+    (price >= 0.01).then_some((side, price, ask))
+}
+
+/// What the early favourite slot would bid for at this quote: the side asking 95c to 98c, at a resting price
+/// 1c over its bid when the spread has room and at its bid otherwise. `p_win` is the measured win rate; None
+/// when it does not beat that price plus a taker fee.
+fn fav_entry(yes_bid: f64, yes_ask: f64, secs_left: f64, p_win: f64) -> Option<models::Edge> {
+    let (side, price, _) = fav_quote(yes_bid, yes_ask, secs_left)?;
     let p_yes = match side {
-        Side::Yes => FAV_P_WIN,
-        Side::No => 1.0 - FAV_P_WIN,
+        Side::Yes => p_win,
+        Side::No => 1.0 - p_win,
     };
     let cents = models::ev_cents(p_yes, side, price);
     (cents > 0.0).then_some(models::Edge { side, price, cents, p_yes })
+}
+
+/// Whether a resting favourite bid should be pulled: the quote now has no favourite, the other side, or only a lower price.
+fn fav_bid_is_stale(resting: models::Edge, now: Option<(Side, f64, f64)>) -> bool {
+    now.map_or(true, |(side, price, _)| side.as_str() != resting.side.as_str() || price < resting.price - 1e-9)
+}
+
+/// The dollars the favourite bids with: a share of the Kelly stake on the measured edge, capped by `cap`.
+/// No edge, no stake.
+fn fav_stake(cap: f64, live: bool, p_win: f64, price: f64, balance: f64) -> f64 {
+    let kelly = (p_win - price) / (1.0 - price);
+    if !(kelly > 0.0) {
+        0.0
+    } else if live {
+        cap.min(FAV_KELLY_FRACTION * kelly * balance)
+    } else {
+        cap
+    }
 }
 
 /// Whether the window closing at `close_ts` opens outside the hours the early favourite skips.
@@ -384,10 +492,12 @@ fn fav_hour_ok(close_ts: i64, skip_hours: &[u32]) -> bool {
 }
 
 /// What the hourly tuner (`research/tuner.py`) decided from the recent quotes and live trades: which
-/// rules trade and which UTC hours the early favourite skips. It never touches a stake.
+/// rules trade, which UTC hours the early favourite skips and the win rate it measured for the favourite.
 #[derive(Debug, Clone, PartialEq)]
 struct Adaptive {
     fav_enabled: bool,
+    /// Lower confidence bound of the favourite's measured win rate; None until enough trades are measured.
+    fav_p_win: Option<f64>,
     fav_skip_hours: Vec<u32>,
     sharp_enabled: bool,
     dip_enabled: bool,
@@ -395,7 +505,7 @@ struct Adaptive {
 
 impl Default for Adaptive {
     fn default() -> Self {
-        Self { fav_enabled: true, fav_skip_hours: FAV_SKIP_UTC_HOURS.collect(), sharp_enabled: true, dip_enabled: true }
+        Self { fav_enabled: true, fav_p_win: None, fav_skip_hours: FAV_SKIP_UTC_HOURS.collect(), sharp_enabled: true, dip_enabled: true }
     }
 }
 
@@ -404,8 +514,9 @@ fn adaptive_from_json(txt: &str, now: i64) -> Adaptive {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(txt) else { return Adaptive::default() };
     let fresh = v["generated_ts"].as_i64().map_or(false, |t| now - t <= ADAPTIVE_MAX_AGE_SECS && t <= now + 60);
     let hours = v["fav_skip_hours"].as_array().map(|a| a.iter().filter_map(|h| h.as_u64()).filter(|h| *h < 24).map(|h| h as u32).collect::<Vec<_>>());
+    let fav_p_win = v["fav_p_win_lower"].as_f64().filter(|p| *p > 0.0 && *p < 1.0 && v["fav_n"].as_u64().map_or(false, |n| n >= FAV_MIN_SAMPLE));
     match (fresh, v["fav_enabled"].as_bool(), hours, v["sharp_enabled"].as_bool()) {
-        (true, Some(fav_enabled), Some(fav_skip_hours), Some(sharp_enabled)) => Adaptive { fav_enabled, fav_skip_hours, sharp_enabled, dip_enabled: v["dip_enabled"].as_bool().unwrap_or(true) },
+        (true, Some(fav_enabled), Some(fav_skip_hours), Some(sharp_enabled)) => Adaptive { fav_enabled, fav_p_win, fav_skip_hours, sharp_enabled, dip_enabled: v["dip_enabled"].as_bool().unwrap_or(true) },
         _ => Adaptive::default(),
     }
 }
@@ -451,15 +562,6 @@ fn dip_entry(yes_bid: f64, yes_ask: f64, then_bid: f64, then_ask: f64) -> Option
 
 fn dip_limit(price: f64) -> f64 {
     ((price + DIP_CUSHION) * 100.0).round() / 100.0
-}
-
-fn fav_stake_mult(secs_left: f64, price: f64) -> f64 {
-    if secs_left > FAV_DOUBLE_SECS_LEFT && price >= FAV_MIN_PRICE - 1e-9 { FAV_DOUBLE_MULT } else { 1.0 }
-}
-
-/// The most a live early favourite order pays: 1c over the ask, never past the top of the band.
-fn fav_limit(price: f64) -> f64 {
-    ((price + FAV_CUSHION).min(FAV_MAX_PRICE) * 100.0).round() / 100.0
 }
 
 fn rule_entry(rules: &[(f64, f64, f64)], moved: f64, yes_bid: f64, yes_ask: f64) -> Option<models::Edge> {
@@ -561,7 +663,7 @@ async fn ufc_loop(ctx: Arc<Ctx>) {
             let client_order_id = format!("ufc-{}-{}", market.ticker, chrono::Utc::now().timestamp_millis());
             let (mut count, mut price, mut fee, mut order_id) = (bet.count, bet.price, taker_fee(bet.price) * bet.count as f64, None);
             if live {
-                let outcome = place_order(&ctx, &market.ticker, Side::Yes, bet.price, bet.count, &client_order_id).await.map_err(|e| e.to_string());
+                let outcome = place_order(&ctx, &market.ticker, Side::Yes, bet.price, bet.count, &client_order_id, None).await.map_err(|e| e.to_string());
                 match outcome {
                     Ok(fill) if fill.filled > 0.0 => {
                         count = (fill.filled.round() as u32).max(1);
@@ -1144,6 +1246,9 @@ async fn run_window(
     write
         .send(Message::Text(json!({ "id": 1, "cmd": "subscribe", "params": { "channels": ["ticker"], "market_tickers": [ticker] } }).to_string()))
         .await?;
+    write
+        .send(Message::Text(json!({ "id": 2, "cmd": "subscribe", "params": { "channels": ["fill"] } }).to_string()))
+        .await?;
 
     let mut yes_ask: Option<f64> = None;
     let mut yes_bid: Option<f64> = None;
@@ -1165,9 +1270,17 @@ async fn run_window(
     let mut quote_samples: VecDeque<(i64, f64, f64)> = VecDeque::new();
     let adaptive = load_adaptive(chrono::Utc::now().timestamp());
     if adaptive != Adaptive::default() {
-        println!("[ADAPT] {} | tuner settings: early favourite {}, skipping UTC hours {:?} | sharp rise {} | dip {}", ticker, if adaptive.fav_enabled { "on" } else { "off" }, adaptive.fav_skip_hours, if adaptive.sharp_enabled { "on" } else { "off" }, if adaptive.dip_enabled { "on" } else { "off" });
+        println!("[ADAPT] {} | tuner settings: early favourite {}, {}, skipping UTC hours {:?} | sharp rise {} | dip {}", ticker, if adaptive.fav_enabled { "on" } else { "off" }, adaptive.fav_p_win.map_or("no measured win rate so it does not trade".to_string(), |p| format!("measured win rate at least {:.1}%", p * 100.0)), adaptive.fav_skip_hours, if adaptive.sharp_enabled { "on" } else { "off" }, if adaptive.dip_enabled { "on" } else { "off" });
     }
     let mut last_fav_attempt = 0i64;
+    let fav_filled = Arc::new(AtomicBool::new(false));
+    let fav_wake = Arc::new(tokio::sync::Notify::new());
+    let mut fav_resting: Option<(models::Edge, i64)> = None;
+    let mut lag = LagLog::default();
+    let probe_dollars: f64 = env::var("PROBE_DOLLARS").ok().and_then(|v| v.parse().ok()).unwrap_or(PROBE_DOLLARS_DEFAULT);
+    let mut shadow_done: std::collections::HashSet<&'static str> = std::collections::HashSet::new();
+    let mut shadow_bid: Option<(Side, f64, i64)> = None;
+    let mut fav_paper: Option<(models::Edge, f64, i64, String)> = None;
     let mut mid_samples: VecDeque<(i64, f64)> = VecDeque::new();
     let mut falling_logged = false;
     let mut maker_logged = false;
@@ -1187,6 +1300,19 @@ async fn run_window(
                                 book_updated = Instant::now();
                                 if let Some(a) = price_field(m, "yes_ask_dollars", "yes_ask") { yes_ask = Some(a); }
                                 if let Some(b) = price_field(m, "yes_bid_dollars", "yes_bid") { yes_bid = Some(b); }
+                                if let (Some((resting, until)), Some(bid), Some(ask)) = (fav_resting, yes_bid, yes_ask) {
+                                    let now = chrono::Utc::now().timestamp();
+                                    if now >= until || fav_filled.load(Ordering::Relaxed) {
+                                        fav_resting = None;
+                                    } else if fav_bid_is_stale(resting, fav_quote(bid, ask, (close_ts - now) as f64)) {
+                                        println!("[LIVE] {} | quote moved to {:.0}c/{:.0}c, cancelling the resting bid at {:.0}c", ticker, bid * 100.0, ask * 100.0, resting.price * 100.0);
+                                        fav_wake.notify_one();
+                                        fav_resting = None;
+                                        last_fav_attempt = now;
+                                    }
+                                }
+                            } else if v["type"].as_str() == Some("fill") && v["msg"]["market_ticker"].as_str().map_or(true, |t| t == ticker) {
+                                fav_wake.notify_one();
                             }
                         }
                         true
@@ -1203,6 +1329,21 @@ async fn run_window(
         let rem = (close_ts - now) as f64;
         if rem <= 0.0 {
             break;
+        }
+        if let (Some(bid), Some(ask)) = (yes_bid, yes_ask) {
+            let spot_now = *spot_rx.borrow();
+            for event in lag.observe(Instant::now(), chrono::Utc::now().timestamp_millis(), &ticker, strike, rem, spot_now, bid, ask, book_updated.elapsed().as_millis()) {
+                let _ = std::fs::OpenOptions::new().create(true).append(true).open(LAG_FILE).and_then(|mut f| {
+                    use std::io::Write;
+                    writeln!(f, "{}", event)
+                });
+            }
+            if let Some(moved) = lag.jump.take() {
+                if shadow_done.insert("jump") {
+                    let (side, price) = if moved > 0.0 { (Side::Yes, ask) } else { (Side::No, 1.0 - bid) };
+                    shadow(ctx, &ticker, strike, close_ts, spot_now, side, price, None, "jump", &format!("paper jump | {:.0}s left | BTC moved {:+.0}$ in a second, bought at the ask before the quote moved", rem, moved)).await;
+                }
+            }
         }
         let last_minute = rem <= SETTLE_WINDOW_SECS;
         if from_feed && !last_minute {
@@ -1237,20 +1378,66 @@ async fn run_window(
         }
 
         // ---- early favourite slot -----------------------------------------------------
-        if mode.sharp_slot && adaptive.fav_enabled && fav_attempts < FAV_MAX_ATTEMPTS && rem >= FAV_MIN_SECS_LEFT && fav_hour_ok(close_ts, &adaptive.fav_skip_hours) && now - last_fav_attempt >= FAV_RETRY_SECS {
-            if let Some(edge) = yes_bid.zip(yes_ask).and_then(|(bid, ask)| fav_entry(bid, ask, rem)) {
+        // Paper: the resting bid fills once the side is offered at its price.
+        if let Some((edge, dollars, deadline, note)) = fav_paper.take() {
+            let ask = match edge.side { Side::Yes => yes_ask, Side::No => no_ask };
+            if ask.map_or(false, |a| a <= edge.price + 1e-9) {
+                if enter(ctx, &ticker, strike, close_ts, spot, edge.p_yes, edge.p_yes, 0.0, edge, dollars, "BTC 15 min (early favourite)", "fav", &note).await {
+                    window_side = Some(edge.side.as_str());
+                    fav_filled.store(true, Ordering::Relaxed);
+                }
+            } else if now < deadline {
+                fav_paper = Some((edge, dollars, deadline, note));
+            }
+        }
+        if mode.sharp_slot && adaptive.fav_enabled && fav_paper.is_none() && !fav_filled.load(Ordering::Relaxed) && fav_attempts < FAV_MAX_ATTEMPTS && rem >= FAV_MIN_SECS_LEFT && fav_hour_ok(close_ts, &adaptive.fav_skip_hours) && now - last_fav_attempt >= FAV_RETRY_SECS {
+            let quote = yes_bid.zip(yes_ask).and_then(|(bid, ask)| fav_quote(bid, ask, rem));
+            let measured = adaptive.fav_p_win.zip(yes_bid.zip(yes_ask)).and_then(|(p, (bid, ask))| fav_entry(bid, ask, rem, p).map(|e| (p, e, false)));
+            let probe = quote.filter(|_| probe_dollars > 0.0 && ctx.is_live()).map(|(side, price, _)| {
+                let p_win = adaptive.fav_p_win.unwrap_or(price);
+                let p_yes = match side { Side::Yes => p_win, Side::No => 1.0 - p_win };
+                (p_win, models::Edge { side, price, cents: models::ev_cents(p_yes, side, price), p_yes }, true)
+            });
+            if let Some((p_win, edge, is_probe)) = measured.or(probe) {
                 let balance = *ctx.balance.lock().unwrap();
-                let dollars = fav_stake_mult(rem, edge.price) * live_stake(mode.max_order_dollars, ctx.is_live(), ctx.stake_fraction, balance);
+                let cap = live_stake(mode.max_order_dollars, ctx.is_live(), ctx.stake_fraction, balance);
+                let dollars = if is_probe { probe_dollars.min(cap) } else { fav_stake(cap, ctx.is_live(), p_win, edge.price, balance) };
                 let allowed = { let b = ctx.book.lock().await; b.can_record("bot") && b.open_on(&ticker) < mode.bets_per_window && !(ctx.is_live() && b.daily_stopped(ctx.daily_loss_limit)) };
                 if (dollars / edge.price).floor() >= 1.0 && allowed {
-                    last_fav_attempt = now;
                     fav_attempts += 1;
-                    let note = format!("early favourite | {:.0}s left | {:.0}c to {:.0}c with {:.0} min or more left | assumed win rate {:.0}%", rem, FAV_MIN_PRICE * 100.0, FAV_MAX_PRICE * 100.0, FAV_MIN_SECS_LEFT / 60.0, FAV_P_WIN * 100.0);
-                    if enter(ctx, &ticker, strike, close_ts, spot, edge.p_yes, edge.p_yes, 0.0, edge, dollars, "BTC 15 min (early favourite)", "fav", &note).await {
+                    last_fav_attempt = now + FAV_REST_SECS;
+                    let note = if is_probe {
+                        format!("early favourite | {:.0}s left | resting bid at {:.0}c for {}s | probe stake ${:.2}, no measured edge", rem, edge.price * 100.0, FAV_REST_SECS, dollars)
+                    } else {
+                        format!("early favourite | {:.0}s left | resting bid at {:.0}c for {}s | measured win rate at least {:.1}% | {:.0}% of the Kelly stake", rem, edge.price * 100.0, FAV_REST_SECS, p_win * 100.0, FAV_KELLY_FRACTION * 100.0)
+                    };
+                    if !ctx.is_live() {
+                        println!("[PAPER] {} | would rest a bid for {} @ {:.0}c, ${:.2} | {}", ticker, edge.side.as_str().to_uppercase(), edge.price * 100.0, dollars, note);
+                        fav_paper = Some((edge, dollars, now + FAV_REST_SECS, note));
+                    } else if rest_fav(ctx, &ticker, strike, close_ts, spot, edge, dollars, &note, fav_filled.clone(), fav_wake.clone()).await {
                         window_side = Some(edge.side.as_str());
-                        fav_attempts = FAV_MAX_ATTEMPTS;
+                        fav_resting = Some((edge, now + FAV_REST_SECS));
                     }
                 }
+            }
+        }
+
+        // ---- paper trades for the favourite: bought at the ask, and bid for at the resting price ----
+        if rem >= FAV_MIN_SECS_LEFT {
+            if let Some((side, price, ask)) = yes_bid.zip(yes_ask).and_then(|(bid, ask)| fav_quote(bid, ask, rem)) {
+                if shadow_done.insert("fav-ask") {
+                    shadow(ctx, &ticker, strike, close_ts, spot, side, ask, adaptive.fav_p_win, "fav-ask", &format!("paper favourite at the ask | {:.0}s left | bought at {:.0}c", rem, ask * 100.0)).await;
+                    shadow_bid = Some((side, price, now + FAV_REST_SECS));
+                }
+            }
+        }
+        if let Some((side, price, deadline)) = shadow_bid {
+            let ask = match side { Side::Yes => yes_ask, Side::No => no_ask };
+            if ask.map_or(false, |a| a <= price + 1e-9) {
+                shadow_bid = None;
+                shadow(ctx, &ticker, strike, close_ts, spot, side, price, adaptive.fav_p_win, "fav-bid", &format!("paper favourite resting bid | {:.0}s left | filled at {:.0}c when the ask came down to it", rem, price * 100.0)).await;
+            } else if now >= deadline {
+                shadow_bid = None;
             }
         }
 
@@ -1372,6 +1559,12 @@ async fn run_window(
             }
             let anchor_label = anchor.map_or("-".to_string(), |a| if a.from_coinbase { format!("coinbase+basis {:.2} ({:.1}s old)", a.price, a.age) } else { format!("brti print {:.2} ({:.1}s old)", a.price, a.age) });
             if let Some(est) = est {
+                if rem <= 50.0 && rem > 40.0 && !shadow_done.contains("settle-45") {
+                    if let Some(e) = best_edge(est.p_yes, yes_ask, no_ask).filter(|e| e.cents >= SHADOW_SETTLE_MIN_EDGE_CENTS) {
+                        shadow_done.insert("settle-45");
+                        shadow(ctx, &ticker, strike, close_ts, spot, e.side, e.price, Some(match e.side { Side::Yes => est.p_yes, Side::No => 1.0 - est.p_yes }), "settle-45", &format!("paper settlement idea | {:.0}s left | engine {:.0}% against an ask of {:.0}c", rem, match e.side { Side::Yes => est.p_yes, Side::No => 1.0 - est.p_yes } * 100.0, e.price * 100.0)).await;
+                    }
+                }
                 if let Some(mark) = calib_marks.first().copied() {
                     if rem <= mark as f64 {
                         calib.push((rem as i64, est.mean, est.sd, est.p_yes, a_p));
@@ -1595,10 +1788,10 @@ async fn enter(
     note: &str,
 ) -> bool {
     let now = chrono::Utc::now().timestamp();
-    let limit = if !ctx.is_live() { edge.price } else if tag == "fav" { fav_limit(edge.price) } else if tag == "dip" { dip_limit(edge.price) } else { ioc_limit(edge.price) };
+    let limit = if !ctx.is_live() { edge.price } else if tag == "dip" { dip_limit(edge.price) } else { ioc_limit(edge.price) };
     let mut count = (dollars / limit).floor() as u32;
     let mut price = edge.price;
-    let mut fee = taker_fee(edge.price) * count as f64;
+    let mut fee = if tag == "fav" { 0.0 } else { taker_fee(edge.price) * count as f64 };
     let client_order_id = format!("{}-{}-{}", tag, ticker, chrono::Utc::now().timestamp_millis());
     println!(
         "[SIGNAL] {} | buy {} x{} @ {:.1}c (${:.2}, fee ${:.2}) | P(win) {:.1}% | edge {:+.2}c | {} | {}",
@@ -1606,7 +1799,7 @@ async fn enter(
         match edge.side { Side::Yes => p_yes, Side::No => 1.0 - p_yes } * 100.0, edge.cents, note, ctx.mode_label()
     );
     let order_id = if ctx.is_live() {
-        match place_order(ctx, ticker, edge.side, limit, count, &client_order_id).await {
+        match place_order(ctx, ticker, edge.side, limit, count, &client_order_id, None).await {
             Ok(fill) if fill.filled <= 0.0 => {
                 println!("[LIVE] order {} got no fill up to {:.1}c (ask was {:.1}c): the book moved, nothing bought", fill.order_id, limit * 100.0, edge.price * 100.0);
                 if let Some(s) = &ctx.supa {
@@ -1670,7 +1863,180 @@ async fn enter(
     true
 }
 
-/// What an immediate-or-cancel order did, final as soon as the call returns.
+/// Kalshi's taker fee on `count` contracts at `price`, rounded up to the cent as Kalshi charges it.
+fn order_fee(price: f64, count: u32) -> f64 {
+    (taker_fee(price) * count as f64 * 100.0 - 1e-9).ceil() / 100.0
+}
+
+/// Record a paper trade for an idea the bot is only measuring. `p_win` is the idea's own win estimate, if it has one.
+#[allow(clippy::too_many_arguments)]
+async fn shadow(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, spot: f64, side: Side, price: f64, p_win: Option<f64>, rule: &str, note: &str) {
+    if !(0.01..=0.99).contains(&price) {
+        return;
+    }
+    let now = chrono::Utc::now().timestamp();
+    let count = ((SHADOW_DOLLARS / price).floor() as u32).max(1);
+    let p_yes = match side { Side::Yes => p_win.unwrap_or(price), Side::No => 1.0 - p_win.unwrap_or(price) };
+    ctx.book.lock().await.record(
+        Trade {
+            mode: format!("PAPER-{}", ctx.mode().name),
+            source: "shadow".into(),
+            ticker: ticker.to_string(),
+            title: format!("BTC 15 min (paper: {})", rule),
+            side: side.as_str().into(),
+            price,
+            count,
+            cost: count as f64 * price,
+            fee: order_fee(price, count),
+            model_prob: p_yes,
+            gbm_prob: p_yes,
+            momentum: 0.0,
+            edge_cents: models::ev_cents(p_yes, side, price),
+            spot,
+            strike,
+            placed_ts: now,
+            close_ts,
+            client_order_id: format!("shadow-{}-{}-{}", rule, ticker, now),
+            order_id: None,
+            result: None,
+            pnl: None,
+            note: String::new(),
+        },
+        ctx.supa.as_ref(),
+        note,
+    );
+}
+
+/// Rest a post-only bid for the early favourite and watch it. True when the order is on the book. The
+/// trade is recorded only for what Kalshi reports filled; the rest is cancelled at the first fill, when `wake`
+/// fires (a fill pushed by Kalshi, or a quote that no longer supports the bid) or after FAV_REST_SECS, and the
+/// order also expires on the exchange in case the bot stops.
+#[allow(clippy::too_many_arguments)]
+async fn rest_fav(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, spot: f64, edge: models::Edge, dollars: f64, note: &str, filled_flag: Arc<AtomicBool>, wake: Arc<tokio::sync::Notify>) -> bool {
+    let placed_ts = chrono::Utc::now().timestamp();
+    let count = (dollars / edge.price).floor() as u32;
+    let client_order_id = format!("fav-{}-{}", ticker, chrono::Utc::now().timestamp_millis());
+    println!("[SIGNAL] {} | rest a bid for {} x{} @ {:.1}c (${:.2}) | edge {:+.2}c | {} | {}", ticker, edge.side.as_str().to_uppercase(), count, edge.price * 100.0, count as f64 * edge.price, edge.cents, note, ctx.mode_label());
+    let order_id = match place_order(ctx, ticker, edge.side, edge.price, count, &client_order_id, Some(placed_ts + FAV_REST_SECS + 20)).await {
+        Ok(fill) => fill.order_id,
+        Err(e) => {
+            println!("[LIVE] {} | resting bid at {:.1}c refused: {}", ticker, edge.price * 100.0, e);
+            return false;
+        }
+    };
+    let (ctx, ticker, note) = (ctx.clone(), ticker.to_string(), note.to_string());
+    tokio::spawn(async move {
+        loop {
+            if tokio::time::timeout(Duration::from_secs(FAV_REST_POLL_SECS), wake.notified()).await.is_ok() {
+                break;
+            }
+            let state = order_state(&ctx, &order_id).await;
+            let done = state.map_or(false, |s| s.filled > 0.0 || !s.resting);
+            if done || chrono::Utc::now().timestamp() >= placed_ts + FAV_REST_SECS {
+                break;
+            }
+        }
+        let mut last = None;
+        for _ in 0..8 {
+            let cancelled = cancel_order(&ctx, &ticker, &order_id).await;
+            match order_state(&ctx, &order_id).await {
+                Ok(s) if !s.resting => {
+                    last = Some(s);
+                    break;
+                }
+                Ok(_) => println!("[LIVE] {} | order {} still resting after a cancel ({:?}), trying again", ticker, order_id, cancelled),
+                Err(e) => println!("[LIVE] {} | could not read order {}: {}", ticker, order_id, e),
+            }
+            sleep(Duration::from_millis(250)).await;
+        }
+        let Some(state) = last else {
+            eprintln!("[!] {} | resting order {} could not be confirmed closed", ticker, order_id);
+            if let Some(s) = &ctx.supa {
+                s.event(json!({ "kind": "error", "mode": ctx.mode_label(), "live": true, "ticker": ticker, "message": format!("resting order {} could not be confirmed closed: check it on Kalshi", order_id) }));
+            }
+            return;
+        };
+        if state.filled <= 0.0 {
+            println!("[LIVE] {} | resting bid at {:.1}c cancelled with no fill", ticker, edge.price * 100.0);
+            return;
+        }
+        let count = (state.filled.round() as u32).max(1);
+        println!("[LIVE ORDER] {} resting bid filled {:.2} @ {:.2}c, fee ${:.2} -> order {}", ticker, state.filled, edge.price * 100.0, state.fees, order_id);
+        filled_flag.store(true, Ordering::Relaxed);
+        ctx.book.lock().await.record(
+            Trade {
+                mode: ctx.mode_label(),
+                source: "bot".into(),
+                ticker: ticker.clone(),
+                title: "BTC 15 min (early favourite)".to_string(),
+                side: edge.side.as_str().into(),
+                price: edge.price,
+                count,
+                cost: count as f64 * edge.price,
+                fee: state.fees,
+                model_prob: edge.p_yes,
+                gbm_prob: edge.p_yes,
+                momentum: 0.0,
+                edge_cents: edge.cents,
+                spot,
+                strike,
+                placed_ts,
+                close_ts,
+                client_order_id,
+                order_id: Some(order_id),
+                result: None,
+                pnl: None,
+                note: String::new(),
+            },
+            ctx.supa.as_ref(),
+            &note,
+        );
+    });
+    true
+}
+
+/// A resting order as Kalshi reports it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct OrderState {
+    resting: bool,
+    filled: f64,
+    fees: f64,
+}
+
+fn order_state_from_json(v: &serde_json::Value) -> Option<OrderState> {
+    let o = &v["order"];
+    let num = |k: &str| o[k].as_str().and_then(|x| x.parse::<f64>().ok()).or_else(|| o[k].as_f64());
+    Some(OrderState {
+        resting: o["status"].as_str()? == "resting",
+        filled: num("fill_count_fp")?,
+        fees: num("maker_fees_dollars").unwrap_or(0.0) + num("taker_fees_dollars").unwrap_or(0.0),
+    })
+}
+
+async fn order_state(ctx: &Ctx, order_id: &str) -> Result<OrderState, String> {
+    let v = kalshi_get(&ctx.client, ctx.rest_base, &ctx.api_key_id, &ctx.pem_path, &format!("/portfolio/orders/{}", order_id)).await.map_err(|e| e.to_string())?;
+    order_state_from_json(&v).ok_or_else(|| format!("unexpected order response: {}", v))
+}
+
+/// Cancel what is left of a resting order. An order that already filled or expired answers with an error, which the caller ignores.
+async fn cancel_order(ctx: &Ctx, ticker: &str, order_id: &str) -> Result<(), String> {
+    let path = format!("/portfolio/events/orders/{}", order_id);
+    let ts = chrono::Utc::now().timestamp_millis().to_string();
+    let signature = sign_message(&ctx.pem_path, &format!("{}DELETE/trade-api/v2{}", ts, path)).map_err(|e| e.to_string())?;
+    let resp = ctx
+        .client
+        .delete(format!("{}{}", ctx.rest_base, path))
+        .query(&[("market_ticker", ticker)])
+        .header("KALSHI-ACCESS-KEY", &ctx.api_key_id)
+        .header("KALSHI-ACCESS-SIGNATURE", &signature)
+        .header("KALSHI-ACCESS-TIMESTAMP", &ts)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if resp.status().is_success() { Ok(()) } else { Err(resp.status().to_string()) }
+}
+
+/// What an order did when it was placed. Final for an immediate-or-cancel order.
 struct Fill {
     order_id: String,
     filled: f64,
@@ -1678,22 +2044,27 @@ struct Fill {
     fee_per_contract: Option<f64>,
 }
 
-/// Buy `side` through the V2 order API. Immediate-or-cancel: it takes what is available at
-/// `cost` or better and the rest is cancelled, so nothing can rest and fill unrecorded.
-async fn place_order(ctx: &Ctx, ticker: &str, side: Side, cost: f64, count: u32, client_order_id: &str) -> Result<Fill, Box<dyn std::error::Error>> {
+/// Buy `side` through the V2 order API. With no `rest_until` it is immediate-or-cancel: it takes what is
+/// available at `cost` or better and the rest is cancelled. With one it is post-only and rests at `cost`
+/// until that Unix second; `rest_fav` is the only caller that rests, and it records what fills.
+async fn place_order(ctx: &Ctx, ticker: &str, side: Side, cost: f64, count: u32, client_order_id: &str, rest_until: Option<i64>) -> Result<Fill, Box<dyn std::error::Error>> {
     let path = "/trade-api/v2/portfolio/events/orders";
     let ts = chrono::Utc::now().timestamp_millis().to_string();
     let signature = sign_message(&ctx.pem_path, &format!("{}POST{}", ts, path))?;
     let (book_side, price) = v2_order_terms(side, cost);
-    let body = json!({
+    let mut body = json!({
         "ticker": ticker,
         "client_order_id": client_order_id,
         "side": book_side,
         "count": format!("{}.00", count),
         "price": price,
-        "time_in_force": "immediate_or_cancel",
+        "time_in_force": if rest_until.is_some() { "good_till_canceled" } else { "immediate_or_cancel" },
         "self_trade_prevention_type": "taker_at_cross",
     });
+    if let Some(until) = rest_until {
+        body["post_only"] = json!(true);
+        body["expiration_time"] = json!(until);
+    }
     let resp = ctx
         .client
         .post(format!("{}/portfolio/events/orders", ctx.rest_base))
@@ -1748,16 +2119,102 @@ mod tests {
 
     #[test]
     fn the_early_favourite_buys_the_side_asking_95_to_98c() {
-        let yes = fav_entry(0.95, 0.96, 500.0).unwrap();
-        assert!(matches!(yes.side, Side::Yes) && (yes.price - 0.96).abs() < 1e-9 && yes.cents > 0.0);
-        let no = fav_entry(0.03, 0.04, 500.0).unwrap();
-        assert!(matches!(no.side, Side::No) && (no.price - 0.97).abs() < 1e-9);
-        assert!(fav_entry(0.93, 0.94, 500.0).is_none());
-        assert!(fav_entry(0.98, 0.99, 500.0).is_none());
-        assert!(fav_entry(0.00, 0.01, 500.0).is_none());
-        assert!(fav_entry(0.50, 0.51, 500.0).is_none());
-        assert!(fav_entry(0.97, 0.98, 500.0).is_some());
-        assert!(fav_entry(0.05, 0.06, 500.0).is_some());
+        let yes = fav_entry(0.95, 0.96, 500.0, 0.99).unwrap();
+        assert!(matches!(yes.side, Side::Yes) && (yes.price - 0.95).abs() < 1e-9 && yes.cents > 0.0);
+        let no = fav_entry(0.03, 0.04, 500.0, 0.99).unwrap();
+        assert!(matches!(no.side, Side::No) && (no.price - 0.96).abs() < 1e-9);
+        assert!(fav_entry(0.93, 0.94, 500.0, 0.99).is_none());
+        assert!(fav_entry(0.98, 0.99, 500.0, 0.995).is_none());
+        assert!(fav_entry(0.00, 0.01, 500.0, 0.99).is_none());
+        assert!(fav_entry(0.50, 0.51, 500.0, 0.99).is_none());
+        assert!(fav_entry(0.96, 0.98, 500.0, 0.99).is_some());
+        assert!(fav_entry(0.05, 0.06, 500.0, 0.99).is_some());
+    }
+
+    #[test]
+    fn the_early_favourite_rests_inside_the_spread_and_never_crosses() {
+        let wide = fav_entry(0.92, 0.96, 500.0, 0.99).unwrap();
+        assert!((wide.price - 0.93).abs() < 1e-9);
+        let tight = fav_entry(0.95, 0.96, 500.0, 0.99).unwrap();
+        assert!((tight.price - 0.95).abs() < 1e-9);
+        let no = fav_entry(0.04, 0.08, 500.0, 0.99).unwrap();
+        assert!(matches!(no.side, Side::No) && (no.price - 0.93).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_early_favourite_needs_a_measured_win_rate_that_beats_price_and_fee() {
+        assert!(fav_entry(0.94, 0.95, 500.0, 0.941).is_none());
+        assert!(fav_entry(0.94, 0.95, 500.0, 0.911).is_none());
+        assert!(fav_entry(0.94, 0.95, 500.0, 0.96).is_some());
+        assert_eq!(fav_stake(5.0, true, 0.94, 0.94, 100.0), 0.0);
+        assert_eq!(fav_stake(5.0, true, 0.90, 0.94, 100.0), 0.0);
+        assert_eq!(fav_stake(5.0, false, 0.90, 0.94, 100.0), 0.0);
+        assert!((fav_stake(50.0, true, 0.97, 0.94, 100.0) - 12.5).abs() < 1e-9);
+        assert_eq!(fav_stake(5.0, true, 0.97, 0.94, 100.0), 5.0);
+        assert_eq!(fav_stake(5.0, false, 0.97, 0.94, 0.0), 5.0);
+    }
+
+    #[test]
+    fn a_resting_favourite_bid_is_pulled_when_the_quote_stops_supporting_it() {
+        let resting = fav_entry(0.95, 0.97, 500.0, 0.99).unwrap();
+        assert!(!fav_bid_is_stale(resting, fav_quote(0.95, 0.97, 480.0)));
+        assert!(!fav_bid_is_stale(resting, fav_quote(0.96, 0.98, 480.0)));
+        assert!(fav_bid_is_stale(resting, fav_quote(0.93, 0.95, 480.0)));
+        assert!(fav_bid_is_stale(resting, fav_quote(0.80, 0.85, 480.0)));
+        assert!(fav_bid_is_stale(resting, fav_quote(0.03, 0.05, 480.0)));
+    }
+
+    #[test]
+    fn fees_are_rounded_up_to_the_cent() {
+        assert!((order_fee(0.95, 5) - 0.02).abs() < 1e-9);
+        assert!((order_fee(0.50, 4) - 0.07).abs() < 1e-9);
+        assert!((order_fee(0.50, 10) - 0.18).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_lag_log_records_the_quote_after_a_fast_btc_move() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut lag = LagLog::default();
+        let mut see = |ms: u64, spot: f64, bid: f64, ask: f64| lag.observe(at(ms), ms as i64, "T", 78_000.0, 400.0, spot, bid, ask, 0);
+        assert!(see(0, 78_000.0, 0.50, 0.51).is_empty());
+        assert!(see(400, 78_010.0, 0.50, 0.51).is_empty());
+        assert!(see(800, 78_020.0, 0.50, 0.51).is_empty());
+        assert!(see(1_100, 78_022.0, 0.50, 0.51).is_empty());
+        assert!(see(1_600, 78_023.0, 0.55, 0.56).is_empty());
+        assert!(see(3_000, 78_024.0, 0.58, 0.59).is_empty());
+        let done = see(5_900, 78_024.0, 0.60, 0.61);
+        assert_eq!(done.len(), 1);
+        let e = &done[0];
+        assert_eq!(e["move"].as_f64(), Some(20.0));
+        assert_eq!(e["ask"].as_f64(), Some(0.51));
+        let asks: Vec<f64> = e["samples"].as_array().unwrap().iter().map(|x| x["ask"].as_f64().unwrap()).collect();
+        assert_eq!(asks, vec![0.51, 0.56, 0.59, 0.59, 0.61]);
+        assert_eq!(e["samples"][0]["ms"].as_u64(), Some(300));
+    }
+
+    #[test]
+    fn the_lag_log_skips_slow_moves_and_near_certain_books() {
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let mut slow = LagLog::default();
+        for i in 0..20u64 {
+            assert!(slow.observe(at(i * 1_000), 0, "T", 78_000.0, 400.0, 78_000.0 + 10.0 * i as f64, 0.50, 0.51, 0).is_empty());
+        }
+        assert!(slow.pending.is_empty());
+        let mut sure = LagLog::default();
+        sure.observe(at(0), 0, "T", 78_000.0, 400.0, 78_000.0, 0.97, 0.98, 0);
+        sure.observe(at(500), 0, "T", 78_000.0, 400.0, 78_030.0, 0.97, 0.98, 0);
+        assert!(sure.pending.is_empty());
+    }
+
+    #[test]
+    fn an_order_reads_its_fill_and_fees_from_kalshi() {
+        let v = json!({"order": {"status": "canceled", "fill_count_fp": "3.00", "maker_fees_dollars": "0.0100", "taker_fees_dollars": "0.0000"}});
+        assert_eq!(order_state_from_json(&v), Some(OrderState { resting: false, filled: 3.0, fees: 0.01 }));
+        let resting = json!({"order": {"status": "resting", "fill_count_fp": "0.00"}});
+        assert_eq!(order_state_from_json(&resting), Some(OrderState { resting: true, filled: 0.0, fees: 0.0 }));
+        assert_eq!(order_state_from_json(&json!({"error": "not found"})), None);
     }
 
     #[test]
@@ -1808,15 +2265,11 @@ mod tests {
     }
 
     #[test]
-    fn an_early_favourite_with_more_than_ten_minutes_left_gets_double_the_stake() {
-        assert_eq!(fav_stake_mult(601.0, 0.95), 2.0);
-        assert_eq!(fav_stake_mult(600.0, 0.95), 1.0);
-        assert_eq!(fav_stake_mult(480.0, 0.97), 1.0);
-        assert_eq!(fav_stake_mult(700.0, 0.94), 1.0);
-        assert!(fav_entry(0.92, 0.93, 601.0).is_some());
-        assert!(fav_entry(0.06, 0.07, 601.0).is_some());
-        assert!(fav_entry(0.91, 0.92, 601.0).is_none());
-        assert!(fav_entry(0.92, 0.93, 600.0).is_none());
+    fn an_early_favourite_with_more_than_ten_minutes_left_is_taken_from_93c() {
+        assert!(fav_entry(0.92, 0.93, 601.0, 0.99).is_some());
+        assert!(fav_entry(0.06, 0.07, 601.0, 0.99).is_some());
+        assert!(fav_entry(0.91, 0.92, 601.0, 0.99).is_none());
+        assert!(fav_entry(0.92, 0.93, 600.0, 0.99).is_none());
     }
 
     #[test]
@@ -1824,7 +2277,11 @@ mod tests {
         let now = 1_796_300_000;
         let txt = |ts: i64| format!(r#"{{"generated_ts":{},"fav_enabled":true,"fav_skip_hours":[0,1,12],"sharp_enabled":false}}"#, ts);
         let a = adaptive_from_json(&txt(now - 3600), now);
-        assert_eq!(a, Adaptive { fav_enabled: true, fav_skip_hours: vec![0, 1, 12], sharp_enabled: false, dip_enabled: true });
+        assert_eq!(a, Adaptive { fav_enabled: true, fav_p_win: None, fav_skip_hours: vec![0, 1, 12], sharp_enabled: false, dip_enabled: true });
+        let measured = |n: u64| adaptive_from_json(&txt(now - 3600).replace("}", &format!(",\"fav_p_win_lower\":0.911,\"fav_n\":{}}}", n)), now).fav_p_win;
+        assert_eq!(measured(253), Some(0.911));
+        assert_eq!(measured(FAV_MIN_SAMPLE - 1), None);
+        assert_eq!(Adaptive::default().fav_p_win, None);
         let off = adaptive_from_json(&txt(1000).replace("}", ",\"dip_enabled\":false}"), 1000);
         assert!(!off.dip_enabled);
         assert_eq!(adaptive_from_json(&txt(now - ADAPTIVE_MAX_AGE_SECS - 1), now), Adaptive::default());
@@ -1832,13 +2289,6 @@ mod tests {
         assert_eq!(adaptive_from_json("not json", now), Adaptive::default());
         assert_eq!(adaptive_from_json(r#"{"generated_ts":1796299000,"fav_enabled":false}"#, now), Adaptive::default());
         assert_eq!(Adaptive::default().fav_skip_hours, vec![12, 13, 14, 15, 16, 17]);
-    }
-
-    #[test]
-    fn the_early_favourite_order_pays_at_most_1c_over_the_ask_and_never_past_98c() {
-        assert!((fav_limit(0.95) - 0.96).abs() < 1e-9);
-        assert!((fav_limit(0.97) - 0.98).abs() < 1e-9);
-        assert!((fav_limit(0.98) - 0.98).abs() < 1e-9);
     }
 
     #[test]

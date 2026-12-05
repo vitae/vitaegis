@@ -1,0 +1,229 @@
+import { describe, expect, it } from 'vitest';
+import type { Trade, WindowRow } from './kalshirust';
+import {
+  paperIdeas,
+  breakdowns,
+  cellSignal,
+  edgeMath,
+  findings,
+  ledgerRows,
+  wilson,
+  windowCloseMs,
+} from './kalshirust-patterns';
+
+const CLOSE = Date.parse('2026-12-05T10:45:00Z');
+
+function trade(over: Partial<Trade> = {}): Trade {
+  return {
+    id: Math.random().toString(36).slice(2),
+    slot: 'fav',
+    at: new Date(CLOSE - 600_000).toISOString(),
+    ticker: 'KXBTC15M-26DEC050545-45',
+    source: 'bot',
+    mode: 'NORMAL',
+    live: true,
+    closeTime: new Date(CLOSE).toISOString(),
+    spot: 43_500,
+    strike: 44_000,
+    secondsToClose: 600,
+    enteredAfterOpenSecs: 300,
+    result: 'no',
+    pnlCents: 25,
+    settledAt: new Date(CLOSE + 8_000).toISOString(),
+    yesBidCents: 5,
+    yesAskCents: 6,
+    note: null,
+    orderId: null,
+    side: 'no',
+    priceCents: 95,
+    count: 5,
+    costCents: 475,
+    feeCents: 2,
+    modelProb: 0.01,
+    edgeCents: 3,
+    pWin: 0.99,
+    marketPWin: 0.95,
+    evCents: 15,
+    maxWinCents: 23,
+    ...over,
+  };
+}
+
+const lost = (over: Partial<Trade> = {}) => trade({ result: 'yes', pnlCents: -477, ...over });
+
+describe('wilson', () => {
+  it('has no range without a sample', () => {
+    expect(wilson(0, 0)).toBeNull();
+  });
+  it('brackets the observed rate and narrows with more trades', () => {
+    const few = wilson(5, 7)!;
+    const many = wilson(500, 700)!;
+    expect(few.low).toBeLessThan(5 / 7);
+    expect(few.high).toBeGreaterThan(5 / 7);
+    expect(many.high - many.low).toBeLessThan(few.high - few.low);
+  });
+});
+
+describe('edgeMath', () => {
+  it('finds the win rate that small wins need to pay for full-stake losses', () => {
+    const e = edgeMath([trade(), trade(), trade(), trade(), trade(), lost(), lost()]);
+    expect(e).toMatchObject({ settled: 7, wins: 5, losses: 2, netCents: 5 * 25 - 2 * 477 });
+    expect(e.avgWinCents).toBe(25);
+    expect(e.avgLossCents).toBe(477);
+    expect(e.breakEvenWinRate).toBeCloseTo(477 / 502, 6);
+    expect(e.winsPerLoss).toBeCloseTo(19.08, 2);
+    expect(e.margin).toBeLessThan(0);
+    expect(e.feesCents).toBe(14);
+    expect(e.feeShareOfWins).toBeCloseTo(10 / 135, 6);
+  });
+
+  it('stays unproven until the whole range clears break-even, then calls it', () => {
+    expect(edgeMath([trade(), trade(), trade()]).verdict).toBe('unproven');
+    const even = Array.from({ length: 200 }, () => trade({ priceCents: 50, pnlCents: 240 }));
+    const evenLost = Array.from({ length: 40 }, () => lost({ pnlCents: -260 }));
+    expect(edgeMath([...even, ...evenLost]).verdict).toBe('profitable');
+    const bad = [
+      ...Array.from({ length: 60 }, () => trade()),
+      ...Array.from({ length: 40 }, () => lost()),
+    ];
+    expect(edgeMath(bad).verdict).toBe('losing');
+  });
+
+  it('uses the stake at risk as the loss size before any trade has lost', () => {
+    const e = edgeMath([trade()]);
+    expect(e.avgLossCents).toBe(477);
+    expect(e.breakEvenWinRate).toBeCloseTo(477 / 502, 6);
+  });
+
+  it('ignores pending trades', () => {
+    expect(edgeMath([trade({ result: null, pnlCents: null })]).settled).toBe(0);
+  });
+});
+
+describe('breakdowns', () => {
+  it('cuts settled bot trades by price, entry time, side and gap to the strike', () => {
+    const b = breakdowns([
+      trade(),
+      lost({ priceCents: 93, enteredAfterOpenSecs: 60 }),
+      trade({ side: 'yes', result: 'yes', priceCents: 40, spot: 44_010, pnlCents: 300 }),
+      trade({ source: 'sniper' }),
+      trade({ ticker: 'KXBTCD-26DEC0517' }),
+    ]);
+    const by = (rows: typeof b.byPrice, label: string) => rows.find((r) => r.label === label)!;
+    expect(by(b.byPrice, '95–99¢')).toMatchObject({ trades: 1, wins: 1, pnlCents: 25 });
+    expect(by(b.byPrice, '90–94¢')).toMatchObject({ trades: 1, wins: 0, pnlCents: -477 });
+    expect(by(b.byPrice, '30–49¢')).toMatchObject({ trades: 1, wins: 1 });
+    expect(by(b.byEntry, '0–3 min in').trades).toBe(1);
+    expect(by(b.byEntry, '3–6 min in').trades).toBe(2);
+    expect(by(b.bySide, 'UP')).toMatchObject({ trades: 1, winRate: 1 });
+    expect(by(b.bySide, 'DOWN')).toMatchObject({ trades: 2, winRate: 0.5 });
+    expect(by(b.byGap, 'under 0.10%').trades).toBe(1);
+    expect(by(b.byGap, 'over 1%').trades).toBe(2);
+    expect(by(b.byRule, 'Early favourite').trades).toBe(3);
+    expect(by(b.byPrice, '95–99¢').needs).toBeCloseTo(0.954, 3);
+  });
+});
+
+describe('ledgerRows', () => {
+  const windowRow = (
+    ticker: string,
+    closeMs: number,
+    settled: number,
+    strike: number,
+  ): WindowRow => ({
+    ticker,
+    closedAt: new Date(closeMs + 9_000).toISOString(),
+    settled,
+    strike,
+    outcome: settled >= strike ? 'YES' : 'NO',
+    trades: 0,
+    enteredAfterOpenSecs: [],
+    pnlCents: null,
+    hit: null,
+  });
+
+  it('snaps a close a few seconds late to its quarter hour', () => {
+    expect(windowCloseMs(CLOSE + 9_000)).toBe(CLOSE);
+  });
+
+  it('lists every window newest first with its trades and an open window on top', () => {
+    const rows = ledgerRows(
+      [
+        windowRow('KXBTC15M-26DEC050530-30', CLOSE - 900_000, 43_900, 44_000),
+        windowRow('KXBTC15M-26DEC050545-45', CLOSE, 44_420, 43_947),
+      ],
+      [
+        lost(),
+        trade({
+          ticker: 'KXBTC15M-26DEC050600-00',
+          closeTime: new Date(CLOSE + 900_000).toISOString(),
+          result: null,
+          pnlCents: null,
+        }),
+        trade({ source: 'sniper', ticker: 'KXBTCD-X' }),
+      ],
+    );
+    expect(rows.map((r) => r.ticker)).toEqual([
+      'KXBTC15M-26DEC050600-00',
+      'KXBTC15M-26DEC050545-45',
+      'KXBTC15M-26DEC050530-30',
+    ]);
+    expect(rows[0]).toMatchObject({ open: true, pnlCents: null, closeMs: CLOSE + 900_000 });
+    expect(rows[1]).toMatchObject({ outcome: 'UP', pnlCents: -477, openMs: CLOSE - 900_000 });
+    expect(rows[1].trades).toHaveLength(1);
+    expect(rows[2]).toMatchObject({ outcome: 'DOWN', trades: [], pnlCents: null });
+    expect(rows[2].move).toBeCloseTo(-100 / 44_000, 9);
+  });
+});
+
+describe('cellSignal and findings', () => {
+  const cell = (over = {}) => ({
+    secsLeft: 540,
+    priceLo: 90,
+    n: 230,
+    avgAskCents: 93.1,
+    winPct: 93,
+    evCents: -0.5,
+    ...over,
+  });
+
+  it('calls a cell an edge or a trap only past two standard errors on a real sample', () => {
+    expect(cellSignal(cell())).toBe('fair');
+    expect(cellSignal(cell({ n: 20, evCents: 30 }))).toBe('thin');
+    expect(cellSignal(cell({ winPct: 99, evCents: 5 }))).toBe('edge');
+    expect(cellSignal(cell({ priceLo: 60, winPct: 54, evCents: -11.7, n: 162 }))).toBe('trap');
+  });
+
+  it('says in plain words that small wins are not covering the losses', () => {
+    const trades = [trade(), trade(), trade(), trade(), trade(), lost(), lost()];
+    const text = findings(edgeMath(trades), breakdowns(trades), [cell()])
+      .map((f) => f.text)
+      .join('\n');
+    expect(text).toContain('wins 71.4% of the time (5 of 7) and needs 95.0%');
+    expect(text).toContain('one loss erases 19.1 wins');
+    expect(text).toContain('won 93.0% of 230 times');
+    expect(text).toContain('No price and time pocket beats the ask');
+  });
+
+  it('has something to say before any trade settles', () => {
+    expect(findings(edgeMath([]), breakdowns([]), [])[0].text).toContain('No settled trades');
+  });
+});
+
+describe('paperIdeas', () => {
+  it('groups paper-only trades by the idea in their note and leaves real trades out', () => {
+    const rows = paperIdeas([
+      trade({ source: 'shadow', note: 'paper jump | 400s left | BTC moved +20$', pnlCents: 120 }),
+      trade({ source: 'shadow', note: 'paper jump | 300s left | BTC moved -18$', pnlCents: -380 }),
+      trade({ source: 'shadow', note: 'paper favourite at the ask | 700s left', pnlCents: 20 }),
+      trade({ source: 'bot', note: 'early favourite | 700s left', pnlCents: 25 }),
+    ]);
+    const jump = rows.find((r) => r.key === 'paper jump');
+    expect(jump).toMatchObject({ trades: 2, wins: 1, pnlCents: -260 });
+    expect(rows.find((r) => r.key === 'paper favourite at the ask')).toMatchObject({
+      trades: 1,
+      wins: 1,
+    });
+    expect(rows.reduce((a, r) => a + r.trades, 0)).toBe(3);
+  });
+});

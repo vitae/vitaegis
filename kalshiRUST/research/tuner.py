@@ -2,8 +2,9 @@
 """Hourly tuner for the KXBTC15M bot.
 
 Re-scores the live rules on the bot's own recent quotes and its settled live trades, then writes
-adaptive.json, which the bot reads before every window. It can only switch a rule off or on and
-move the early favourite's skipped hours; it never changes a stake or invents a rule.
+adaptive.json, which the bot reads before every window. It switches a rule off or on, moves the early
+favourite's skipped hours and reports the favourite's measured win rate, which the bot trades and sizes on.
+It never invents a rule.
 
   journalctl -u kalshi-bot -o short-unix --since "-30 days" | python3 tuner.py DATA_DIR
 """
@@ -132,6 +133,12 @@ def live_trades(path, now):
     except OSError: pass
     return fav, sharp, dip
 
+def wilson_lower(wins, n, z=1.645):
+    """Lower bound of the win rate, 95% one-sided."""
+    if n == 0: return 0.0
+    p = wins / n
+    return (p + z * z / (2 * n) - z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))) / (1 + z * z / n)
+
 def stat(tr):
     n = len(tr)
     return {'n': n, 'wins': sum(t['win'] for t in tr), 'pnl': round(sum(t['pnl'] for t in tr), 2), 'pnl1': round(sum(t['pnl1'] for t in tr), 2)}
@@ -148,6 +155,8 @@ def decide(L, byclose, live_fav, live_sharp, live_dip=()):
         if not on: skip += list(range(b, b + 6))
         reasons.append(f"favourite {b:02d}-{b+6:02d} UTC {'on' if on else 'off'}: {s['n']} trades, {s['wins']} wins, ${s['pnl1']:+.2f} paying 1c more")
     kept = stat([t for t in fav if t['block'] not in {h // 6 * 6 for h in skip}])
+    fav_lower = wilson_lower(kept['wins'], kept['n'])
+    reasons.append(f"favourite measured win rate: {kept['wins']} of {kept['n']} replay trades, at least {fav_lower * 100:.1f}%; it bids only where that beats the price plus a fee")
     fav_on = True
     if kept['n'] >= RULE_MIN_TRADES and kept['pnl1'] < 0:
         fav_on = False; reasons.append(f"favourite off: its kept hours lost ${-kept['pnl1']:.2f} over {kept['n']} replay trades")
@@ -168,7 +177,7 @@ def decide(L, byclose, live_fav, live_sharp, live_dip=()):
     if len(live_dip) >= LIVE_MIN_DIP and sum(live_dip) < 0:
         dip_on = False; reasons.append(f"dip off: {len(live_dip)} live trades in {LIVE_DAYS} days lost ${-sum(live_dip):.2f}")
     reasons.append(f"dip {'on' if dip_on else 'off'}: {dip['n']} replay trades, {dip['wins']} wins, ${dip['pnl1']:+.2f} paying 1c more")
-    return {'fav_enabled': fav_on, 'fav_skip_hours': sorted(skip), 'sharp_enabled': sharp_on, 'dip_enabled': dip_on, 'reasons': reasons,
+    return {'fav_enabled': fav_on, 'fav_n': kept['n'], 'fav_p_win': round(kept['wins'] / kept['n'], 4) if kept['n'] else None, 'fav_p_win_lower': round(fav_lower, 4), 'fav_skip_hours': sorted(skip), 'sharp_enabled': sharp_on, 'dip_enabled': dip_on, 'reasons': reasons,
             'stats': {'windows': len(L), 'fav_blocks': blocks, 'fav_kept': kept, 'sharp': sharp, 'dip': dip, 'live_dip': {'n': len(live_dip), 'pnl': round(sum(live_dip), 2)},
                       'live_fav': {'n': len(live_fav), 'pnl': round(sum(live_fav), 2)}, 'live_sharp': {'n': len(live_sharp), 'pnl': round(sum(live_sharp), 2)}}}
 

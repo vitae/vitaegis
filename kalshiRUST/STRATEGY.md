@@ -182,3 +182,15 @@ The advice was to paper it for 100 trades. The owner put it live on Dec 5 instea
 ## Dec 5: sharp rise removed
 
 The owner removed the sharp rise rule as the least profitable of the three live rules: 48 replay trades, 70.8% wins, about $0.55 a day, all of it from the second half of the test. `SHARP_RISE_LIVE` is false in `src/main.rs` and the tuner reports it as removed while still scoring it. Live rules are now the early favourite and the dip rule.
+
+## Dec 5: the early favourite trades on its measured win rate, with resting bids
+
+The first 7 live favourite trades won 5 and lost $8.22: at 93c to 95c the rule needs about 95% wins and the assumed 99% was wrong. Over 1,508 recorded windows the first favourite quote at 93c to 98c with 8 or more minutes left won 94.1% of 253, which is break-even.
+
+Three changes in `src/main.rs`:
+
+- No assumed win rate. The tuner writes `fav_n`, `fav_p_win` and `fav_p_win_lower` (the 95% one-sided Wilson lower bound over its kept replay trades) to `adaptive.json`. The bot trades the favourite only when that file is fresh, `fav_n` is 100 or more, and the lower bound beats the resting price plus a taker fee. On the Dec 5 data the bound is about 91%, so the rule does not trade.
+- Resting bids. The order is post-only at 1c over the side's bid when the spread has room, at the bid otherwise, good for 60 seconds (`FAV_REST_SECS`), with an exchange-side expiry 20 seconds later. Kalshi pushes fills over the websocket (`fill` channel), and every quote update re-checks the bid: if the quote no longer supports it (no entry, the other side, or only a lower price) it is cancelled at once. The order is also read every 2 seconds in case a push is missed. The rest is cancelled at the first fill or at 60 seconds, and only what Kalshi reports filled is recorded, with the fee Kalshi charged. Paper mode fills the bid when the side is offered at its price.
+- Stake by edge. Stake is a quarter of the Kelly stake on the lower bound, `(p - price) / (1 - price)`, capped by the mode's stake. No edge gives no stake. The double stake for entries with more than 10 minutes left is gone.
+
+Known limit: the win rate is measured on quotes taken at the ask. A resting bid fills more often when price moves against it, so its true win rate is somewhat lower; the lower bound and the fee margin are the allowance for that.

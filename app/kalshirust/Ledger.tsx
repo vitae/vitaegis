@@ -1,0 +1,287 @@
+'use client';
+
+// Every 15-minute window, newest first, in one scrolling table. A window the bot traded is
+// magenta, with one line per trade: when it bought, which way, what it paid and what it made.
+
+import { useMemo, useState } from 'react';
+import { dollars, sideLabel, signedDollars, WINDOW_SECS } from '@/lib/kalshirust';
+import type { LedgerRow } from '@/lib/kalshirust-patterns';
+import {
+  cents,
+  clock,
+  clockSeconds,
+  countdown,
+  day,
+  plusMmss,
+  signedPct,
+  Stat,
+  TickerLink,
+  tone,
+  usd,
+} from './ui';
+
+type Filter = 'all' | 'traded';
+
+const HEADS: { label: string; right?: boolean }[] = [
+  { label: 'Window' },
+  { label: 'Market' },
+  { label: 'Strike', right: true },
+  { label: 'Settled', right: true },
+  { label: 'Closed' },
+  { label: 'Bought at' },
+  { label: 'Side' },
+  { label: 'Bet', right: true },
+  { label: 'Result' },
+  { label: 'Profit / loss', right: true },
+];
+
+const cell = 'whitespace-nowrap px-3 py-2';
+
+export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }) {
+  const [filter, setFilter] = useState<Filter>('all');
+  const shown = useMemo(
+    () => (filter === 'traded' ? rows.filter((r) => r.trades.length > 0) : rows),
+    [rows, filter],
+  );
+  const stats = useMemo(() => {
+    const closed = rows.filter((r) => !r.open && r.outcome != null);
+    const trades = rows.flatMap((r) => r.trades);
+    const settled = trades.filter((t) => t.pnlCents != null);
+    const wins = settled.filter((t) => (t.pnlCents as number) > 0).length;
+    const net = settled.reduce((a, t) => a + (t.pnlCents as number), 0);
+    return {
+      windows: rows.length,
+      traded: rows.filter((r) => r.trades.length > 0).length,
+      ups: closed.filter((r) => r.outcome === 'UP').length,
+      downs: closed.filter((r) => r.outcome === 'DOWN').length,
+      trades: trades.length,
+      settled: settled.length,
+      wins,
+      net,
+    };
+  }, [rows]);
+
+  return (
+    <div>
+      <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        <Stat label="Windows tracked" value={String(stats.windows)} />
+        <Stat
+          label="Windows traded"
+          value={String(stats.traded)}
+          sub={
+            stats.windows
+              ? `${Math.round((stats.traded / stats.windows) * 100)}% of them`
+              : undefined
+          }
+          toneClass="text-vitae-magenta"
+        />
+        <Stat label="Closed UP / DOWN" value={`${stats.ups} / ${stats.downs}`} />
+        <Stat label="Trades" value={String(stats.trades)} sub={`${stats.settled} settled`} />
+        <Stat
+          label="Won / lost"
+          value={`${stats.wins} / ${stats.settled - stats.wins}`}
+          sub={stats.settled ? `${Math.round((stats.wins / stats.settled) * 100)}% won` : undefined}
+        />
+        <Stat
+          label="Net profit / loss"
+          value={stats.settled ? signedDollars(stats.net) : '—'}
+          sub={
+            stats.settled
+              ? `${signedDollars(Math.round(stats.net / stats.settled))} a trade, after fees`
+              : undefined
+          }
+          toneClass={tone(stats.settled ? stats.net : null)}
+        />
+      </div>
+
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+        <p className="flex items-center gap-2 text-xs text-white/60">
+          <span className="inline-block h-3 w-3 rounded-sm bg-vitae-magenta" aria-hidden />
+          Magenta rows are windows the bot traded.
+        </p>
+        <div
+          className="flex rounded-lg border border-white/15 text-xs"
+          role="group"
+          aria-label="Rows shown"
+        >
+          {(
+            [
+              ['all', `All windows (${stats.windows})`],
+              ['traded', `Traded only (${stats.traded})`],
+            ] as [Filter, string][]
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              aria-pressed={filter === key}
+              onClick={() => setFilter(key)}
+              className={`px-3 py-1.5 first:rounded-l-lg last:rounded-r-lg ${filter === key ? (key === 'traded' ? 'bg-vitae-magenta text-black' : 'bg-vitae-green text-black') : 'text-white/60 hover:text-white'}`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div
+        className="glass-panel mt-3 max-h-[560px] overflow-auto rounded-2xl"
+        tabIndex={0}
+        role="region"
+        aria-label="Window ledger, scrollable"
+      >
+        <table className="w-full min-w-[980px] border-separate border-spacing-0 text-left text-sm">
+          <thead className="text-[10px] uppercase tracking-[0.18em] text-white/60">
+            <tr>
+              {HEADS.map((h) => (
+                <th
+                  key={h.label}
+                  className={`sticky top-0 z-10 border-b border-white/15 bg-black px-3 py-3 font-medium ${h.right ? 'text-right' : ''}`}
+                >
+                  {h.label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {shown.length === 0 && (
+              <tr>
+                <td colSpan={HEADS.length} className="px-4 py-8 text-center text-white/60">
+                  {filter === 'traded' ? 'No traded windows yet.' : 'No windows recorded yet.'}
+                </td>
+              </tr>
+            )}
+            {shown.map((r) => {
+              const traded = r.trades.length > 0;
+              const span = Math.max(1, r.trades.length);
+              const edge = 'border-t border-white/10';
+              const windowCells = (
+                <>
+                  <td
+                    rowSpan={span}
+                    className={`${cell} ${edge} align-top`}
+                    style={traded ? { boxShadow: 'inset 3px 0 0 #ff00ff' } : undefined}
+                  >
+                    <span className={traded ? 'font-semibold text-white' : 'text-white/80'}>
+                      {clock(r.openMs)} – {clock(r.closeMs)}
+                    </span>
+                    <span className="ml-2 text-[11px] text-white/60">{day(r.closeMs)}</span>
+                  </td>
+                  <td rowSpan={span} className={`${cell} ${edge} align-top`}>
+                    <TickerLink ticker={r.ticker} />
+                  </td>
+                  <td
+                    rowSpan={span}
+                    className={`${cell} ${edge} text-right align-top text-white/80`}
+                  >
+                    {usd(r.strike)}
+                  </td>
+                  <td
+                    rowSpan={span}
+                    className={`${cell} ${edge} text-right align-top text-white/80`}
+                  >
+                    {r.open ? (
+                      <span className="text-white/60">
+                        {r.closeMs > now
+                          ? `closes in ${countdown(Math.round((r.closeMs - now) / 1000))}`
+                          : 'settling…'}
+                      </span>
+                    ) : (
+                      usd(r.settled)
+                    )}
+                  </td>
+                  <td rowSpan={span} className={`${cell} ${edge} align-top`}>
+                    {r.outcome ? (
+                      <>
+                        <span
+                          className={`font-semibold ${r.outcome === 'UP' ? 'text-vitae-green' : 'text-vitae-red'}`}
+                        >
+                          {r.outcome === 'UP' ? '▲ UP' : '▼ DOWN'}
+                        </span>
+                        <span className="ml-2 text-[11px] text-white/60">
+                          {signedPct(r.move, 3)}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="text-white/60">{r.open ? 'open' : '—'}</span>
+                    )}
+                  </td>
+                </>
+              );
+              if (!traded) {
+                return (
+                  <tr key={r.ticker} className="text-white/60">
+                    {windowCells}
+                    <td colSpan={5} className={`${cell} ${edge} text-white/35`}>
+                      no trade
+                    </td>
+                  </tr>
+                );
+              }
+              return r.trades.map((t, i) => {
+                const settled = t.pnlCents != null;
+                const win = settled && (t.pnlCents as number) > 0;
+                const line = i === 0 ? edge : 'border-t border-vitae-magenta/20';
+                return (
+                  <tr key={t.id} className="bg-vitae-magenta/10">
+                    {i === 0 && windowCells}
+                    <td className={`${cell} ${line}`}>
+                      <span className="font-semibold text-vitae-magenta">
+                        {clockSeconds(Date.parse(t.at))}
+                      </span>
+                      <span className="ml-2 text-[11px] text-white/60">
+                        {t.enteredAfterOpenSecs == null
+                          ? ''
+                          : `${plusMmss(t.enteredAfterOpenSecs)} in · ${plusMmss(WINDOW_SECS - t.enteredAfterOpenSecs).slice(1)} left`}
+                      </span>
+                    </td>
+                    <td className={`${cell} ${line}`}>
+                      <span
+                        className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold ${t.side === 'yes' ? 'border-vitae-green/60 text-vitae-green' : 'border-vitae-red/60 text-vitae-red'}`}
+                      >
+                        {t.side === 'yes' ? '▲' : '▼'} {sideLabel(t.side, t.ticker)}
+                      </span>
+                      {!t.live && (
+                        <span className="ml-1.5 text-[9px] uppercase tracking-[0.15em] text-white/60">
+                          paper
+                        </span>
+                      )}
+                    </td>
+                    <td
+                      className={`${cell} ${line} text-right text-white/80`}
+                      title={`cost ${dollars(t.costCents)} + fee ${dollars(t.feeCents)}`}
+                    >
+                      {cents(t.priceCents)} × {t.count ?? '—'}
+                      <span className="ml-2 text-[11px] text-white/60">
+                        {dollars((t.costCents ?? 0) + (t.feeCents ?? 0))}
+                      </span>
+                    </td>
+                    <td className={`${cell} ${line}`}>
+                      {settled ? (
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${win ? 'border-vitae-green/60 text-vitae-green' : 'border-vitae-red/60 text-vitae-red'}`}
+                        >
+                          {win ? 'WON' : 'LOST'}
+                        </span>
+                      ) : (
+                        <span className="text-white/60">pending</span>
+                      )}
+                    </td>
+                    <td
+                      className={`${cell} ${line} text-right text-base font-semibold ${tone(t.pnlCents)}`}
+                    >
+                      {settled ? signedDollars(t.pnlCents) : '—'}
+                    </td>
+                  </tr>
+                );
+              });
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p className="mt-2 text-[11px] text-white/60">
+        Profit and loss is after Kalshi&apos;s fee. Hover a bet for its cost and fee. Times are
+        Honolulu; scroll for older windows.
+      </p>
+    </div>
+  );
+}

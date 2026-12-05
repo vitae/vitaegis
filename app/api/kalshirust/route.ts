@@ -10,6 +10,8 @@ import {
 
 export const dynamic = 'force-dynamic';
 
+/** Closed windows the ledger on /kalshirust can scroll back through: three days. */
+const LEDGER_WINDOWS = 3 * WINDOWS_PER_DAY;
 const MISSING = 'kalshirust tables missing: run supabase/migrations/20261101130000_kalshirust.sql';
 
 /** Everything /kalshirust shows: the bot's mode, newest heartbeat, closed windows, trades, errors and the backtest. Public. */
@@ -22,7 +24,7 @@ export async function GET() {
   const [config, events, closes, tradeRows, btSettles, btSignals, reconcile] = await Promise.all([
     db.from('kalshirust_config').select('*').eq('id', 1).maybeSingle(),
     newest().neq('source', 'backtest'),
-    newest(WINDOWS_PER_DAY)
+    newest(LEDGER_WINDOWS)
       .eq('kind', 'status')
       .eq('source', 'bot')
       .eq('seconds_to_close', 0)

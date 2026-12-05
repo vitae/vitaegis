@@ -37,10 +37,33 @@ import {
   sideLabel,
   type WindowPoint,
 } from '@/lib/kalshirust';
+import { ledgerRows } from '@/lib/kalshirust-patterns';
 import LineChart from '../kalshi/LineChart';
-import { useCoinbaseTicker } from '../kalshi/useFeeds';
 import kalshiStyles from '../kalshi/kalshi.module.css';
 import styles from './kalshirust.module.css';
+import Ledger from './Ledger';
+import LiveChart from './LiveChart';
+import PatternLab from './PatternLab';
+import {
+  cents,
+  clock,
+  clockSeconds,
+  countdown,
+  hst,
+  intoWindow,
+  mmss,
+  pct,
+  plusMmss,
+  Section,
+  signedPct,
+  Stat,
+  TARGET_YELLOW,
+  Td,
+  Th,
+  TickerLink,
+  tone,
+  usd,
+} from './ui';
 
 type Config = HostConfig & {
   mode: RustMode;
@@ -68,59 +91,7 @@ const EMPTY_CONFIG: Config = {
 };
 
 const POLL_MS = 2_000;
-const TARGET_YELLOW = '#ffd60a';
 const TRADE_ROWS = 16;
-const WINDOW_ROWS = 12;
-
-const hst = (iso: string | number | null | undefined, seconds = false) =>
-  iso == null
-    ? '—'
-    : new Date(iso).toLocaleString('en-US', {
-        timeZone: 'Pacific/Honolulu',
-        month: 'short',
-        day: 'numeric',
-        hour: 'numeric',
-        minute: '2-digit',
-        ...(seconds ? { second: '2-digit' } : {}),
-      });
-const clock = (ms: number) =>
-  new Date(ms).toLocaleTimeString('en-US', {
-    timeZone: 'Pacific/Honolulu',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
-const clockSeconds = (ms: number) =>
-  new Date(ms).toLocaleTimeString('en-US', {
-    timeZone: 'Pacific/Honolulu',
-    hourCycle: 'h23',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
-const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-const plusMmss = (s: number) => `+${mmss(s)}`;
-const intoWindow = (secondsLeft: number) =>
-  Math.min(WINDOW_SECS, Math.max(0, WINDOW_SECS - secondsLeft));
-const countdown = (s: number) =>
-  s >= 3600
-    ? `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}m`
-    : mmss(s);
-const cents = (n: number | null | undefined, digits = 0) =>
-  n == null ? '—' : `${n.toFixed(digits)}¢`;
-const pct = (x: number | null | undefined, digits = 0) =>
-  x == null ? '—' : `${(x * 100).toFixed(digits)}%`;
-const usd = (n: number | null | undefined) =>
-  n == null
-    ? '—'
-    : `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const tone = (n: number | null | undefined) =>
-  n == null
-    ? 'text-white/60'
-    : n > 0
-      ? 'text-vitae-green'
-      : n < 0
-        ? 'text-vitae-red'
-        : 'text-white';
 
 const RESEARCH = [
   'Kalshi settles KXBTC15M on the 60-second average of CF Benchmarks’ BRTI before close vs before open; ties resolve YES. Coinbase spot is a proxy.',
@@ -180,15 +151,19 @@ export default function Board() {
       ? Math.max(0, Math.round((Date.parse(status.close_time) - now) / 1000))
       : null;
 
+  const ledger = useMemo(() => (data ? ledgerRows(data.windows.rows, data.trades) : []), [data]);
+
   return (
     <main className={`min-h-screen w-full bg-black text-left text-white ${kalshiStyles.numeric}`}>
-      <div className="mx-auto max-w-6xl px-4 pb-28 pt-6 sm:px-6">
+      <div className="mx-auto max-w-7xl px-4 pb-28 pt-6 sm:px-6">
         <header className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-[0.25em] text-vitae-green">
-              Kalshi · KXBTC15M · Rust
+              Vitaegis · Kalshi · KXBTC15M
             </p>
-            <h1 className="mt-2 text-3xl font-semibold leading-tight sm:text-4xl">KALSHIRUST</h1>
+            <h1 className="mt-1 text-3xl font-semibold leading-tight tracking-[0.08em] sm:text-4xl">
+              KALSHIRUST
+            </h1>
             <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
               <Pill
                 on={online}
@@ -222,6 +197,22 @@ export default function Board() {
           <Controls config={config} onChanged={onChanged} />
         </header>
 
+        <nav
+          aria-label="Sections"
+          className="sticky top-0 z-20 -mx-4 mt-5 flex gap-1 overflow-x-auto border-y border-white/10 bg-black/85 px-4 py-2 text-[11px] uppercase tracking-[0.2em] backdrop-blur sm:-mx-6 sm:px-6"
+        >
+          {SECTIONS.map((s) => (
+            <a
+              key={s.id}
+              href={`#${s.id}`}
+              className="whitespace-nowrap rounded-md px-3 py-1.5 text-white/60 hover:bg-white/5 hover:text-vitae-green"
+            >
+              <span className="mr-1.5 text-vitae-green">{s.index}</span>
+              {s.title}
+            </a>
+          ))}
+        </nav>
+
         {data?.liveStop && (
           <p
             role="status"
@@ -232,45 +223,101 @@ export default function Board() {
         )}
         {error && <p className="mt-6 text-sm text-vitae-red">{error}</p>}
 
-        {data && <PerWindow windows={data.windows} mode={mode} />}
-        {data && <KalshiRecords check={data.exchange} />}
-        <NowPanel status={online ? status : null} secondsLeft={secondsLeft} />
-        <BtcWindow status={online ? status : null} now={now} />
+        <div id="live" className="mt-6 scroll-mt-20">
+          <LiveChart
+            status={online ? status : null}
+            ledger={ledger}
+            trades={data ? data.trades : []}
+            now={now}
+          />
+        </div>
 
         {data && (
           <>
-            <SnipeList rows={data.watchlist} now={now} />
-            <Charts history={data.history} />
-            <Trades trades={data.trades} totals={data.totals} now={now} />
-            <Backtest backtest={data.backtest} />
-            <Research />
-            {data.errors.length > 0 && (
-              <section className="mt-10">
-                <h2 className="text-sm uppercase tracking-[0.2em] text-vitae-red">Errors</h2>
-                <ul className="mt-3 space-y-2">
-                  {data.errors.map((e) => (
-                    <li
-                      key={e.at + e.message}
-                      className="glass-panel flex justify-between gap-3 rounded-xl p-3 text-sm"
-                    >
-                      <span className="text-vitae-red">{e.message}</span>
-                      <span className="shrink-0 text-xs text-white/60">{hst(e.at, true)}</span>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
+            <Section
+              id="windows"
+              index="02"
+              title="Windows and trades"
+              note="Every 15-minute window the bot watched to its close, and every trade it placed: when it bought, whether it bet UP or DOWN, and what it made or lost."
+            >
+              <Ledger rows={ledger} now={now} />
+            </Section>
+
+            <Section
+              id="patterns"
+              index="03"
+              title="Pattern lab"
+              note="What the trades and the market's own history say about where the edge is and is not. This is the evidence for changing the bot's rules."
+            >
+              <PatternLab trades={data.trades} />
+            </Section>
+
+            <Section
+              id="trades"
+              index="04"
+              title="Trade detail"
+              note="Totals, the running profit and loss, and each trade with its charts."
+            >
+              <Trades trades={data.trades} totals={data.totals} now={now} />
+            </Section>
+
+            <Section
+              id="system"
+              index="05"
+              title="Bot and exchange"
+              note="What the bot sees right now, and its numbers checked against Kalshi's own records."
+            >
+              <NowPanel status={online ? status : null} secondsLeft={secondsLeft} />
+              <KalshiRecords check={data.exchange} />
+              {data.errors.length > 0 && (
+                <div className="mt-8">
+                  <h3 className="text-sm uppercase tracking-[0.2em] text-vitae-red">Errors</h3>
+                  <ul className="mt-3 space-y-2">
+                    {data.errors.map((e) => (
+                      <li
+                        key={e.at + e.message}
+                        className="glass-panel flex justify-between gap-3 rounded-xl p-3 text-sm"
+                      >
+                        <span className="text-vitae-red">{e.message}</span>
+                        <span className="shrink-0 text-xs text-white/60">{hst(e.at, true)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </Section>
+
+            <Section
+              id="research"
+              index="06"
+              title="Research"
+              note="The wider scan of Bitcoin markets, the model against the market, the backtest and the notes behind the rules."
+            >
+              <SnipeList rows={data.watchlist} now={now} />
+              <Charts history={data.history} />
+              <Backtest backtest={data.backtest} />
+              <Research />
+            </Section>
           </>
         )}
         {!data && !error && <p className="mt-8 text-sm text-white/60">Loading…</p>}
 
-        <p className="mt-12 text-xs text-white/35">
-          Bot → Supabase → this page, refreshed every 5 s. Times are Honolulu.
+        <p className="mt-14 border-t border-white/10 pt-4 text-xs text-white/35">
+          Bitcoin from Coinbase, live. Bot → Supabase → this page every 2 s. Times are Honolulu.
         </p>
       </div>
     </main>
   );
 }
+
+const SECTIONS = [
+  { id: 'live', index: '01', title: 'Live' },
+  { id: 'windows', index: '02', title: 'Windows and trades' },
+  { id: 'patterns', index: '03', title: 'Pattern lab' },
+  { id: 'trades', index: '04', title: 'Trade detail' },
+  { id: 'system', index: '05', title: 'Bot and exchange' },
+  { id: 'research', index: '06', title: 'Research' },
+];
 
 // ---------------------------------------------------------------------------
 // Pieces
@@ -441,7 +488,7 @@ function Controls({
           disabled={busy}
           onClick={() => act('control')}
           aria-busy={command != null}
-          className={`inline-flex items-center justify-center gap-3 rounded-2xl border-2 px-8 py-4 text-2xl font-bold transition disabled:opacity-60 ${
+          className={`inline-flex items-center justify-center gap-3 rounded-2xl border-2 px-6 py-3 text-lg font-bold transition disabled:opacity-60 ${
             running
               ? 'border-vitae-red bg-vitae-red/10 text-vitae-red hover:bg-vitae-red hover:text-white'
               : 'border-green-600 bg-green-600 text-white hover:border-green-500 hover:bg-green-500'
@@ -455,7 +502,7 @@ function Controls({
           disabled={busy}
           onClick={() => act('mode')}
           aria-pressed={risk}
-          className={`rounded-2xl px-8 py-4 text-2xl font-bold uppercase tracking-[0.2em] transition disabled:opacity-60 ${
+          className={`rounded-2xl px-6 py-3 text-lg font-bold uppercase tracking-[0.2em] transition disabled:opacity-60 ${
             risk
               ? `bg-vitae-red text-white ${styles.riskOn}`
               : 'border-2 border-vitae-red bg-vitae-red/10 text-vitae-red hover:bg-vitae-red hover:text-white'
@@ -491,17 +538,22 @@ function Controls({
         </form>
       )}
       {err && <p className="text-xs text-vitae-red">{err}</p>}
-      <p className="max-w-xs text-[11px] leading-snug text-white/60 sm:text-right">
-        RUN starts the bot on the VPS; STOP sends it a clean shutdown. Changes take up to 10 s.
-      </p>
-      <p className="max-w-xs text-[11px] leading-snug text-white/60 sm:text-right">
-        NORMAL: one trade a window of 15% of the balance ($5 max), checked with 5, 4, 3 and 1 min
-        left: a 25¢+ rise over the prior minute into 30–49¢ or 66–82¢, only in the direction BTC
-        moved over the prior hour, never while its price is falling. Live trading pauses for the UTC
-        day after a $10 loss and stops for good once the live run is $30 down, after which only
-        paper trades are recorded. RISK: up to $100 a trade, as low as 60% in the last 90 s, plus
-        earlier trades from 7 min out with no win-chance floor.
-      </p>
+      <details className="max-w-xs text-[11px] text-white/60 sm:text-right">
+        <summary className="cursor-pointer uppercase tracking-[0.2em] hover:text-white">
+          How the controls and rules work
+        </summary>
+        <p className="mt-2 max-w-xs text-[11px] leading-snug text-white/60">
+          RUN starts the bot on the VPS; STOP sends it a clean shutdown. Changes take up to 10 s.
+        </p>
+        <p className="mt-2 max-w-xs text-[11px] leading-snug text-white/60">
+          NORMAL: one trade a window of 15% of the balance ($5 max), checked with 5, 4, 3 and 1 min
+          left: a 25¢+ rise over the prior minute into 30–49¢ or 66–82¢, only in the direction BTC
+          moved over the prior hour, never while its price is falling. Live trading pauses for the
+          UTC day after a $10 loss and stops for good once the live run is $30 down, after which
+          only paper trades are recorded. RISK: up to $100 a trade, as low as 60% in the last 90 s,
+          plus earlier trades from 7 min out with no win-chance floor.
+        </p>
+      </details>
     </div>
   );
 }
@@ -577,319 +629,6 @@ function NowPanel({
     </section>
   );
 }
-
-/** Bitcoin from Coinbase, tick by tick, drawn across the Kalshi window that is open now with its strike. */
-function BtcWindow({ status, now }: { status: Summary['status']; now: number }) {
-  const feed = useCoinbaseTicker('BTC-USD', 2);
-  const ticker = status?.ticker ?? null;
-  const strike = status?.strike ?? null;
-  const closeMs = status?.close_time ? Date.parse(status.close_time) : NaN;
-  const openMs = closeMs - WINDOW_SECS * 1000;
-  const [seed, setSeed] = useState<{ t: number; p: number }[]>([]);
-  const [ticks, setTicks] = useState<{ ticker: string | null; rows: { t: number; p: number }[] }>({
-    ticker: null,
-    rows: [],
-  });
-
-  useEffect(() => {
-    setSeed([]);
-    if (!ticker) return;
-    let cancelled = false;
-    fetch(`/api/kalshirust/window?ticker=${encodeURIComponent(ticker)}`, { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : { points: [] }))
-      .then((body: { points: WindowPoint[] }) => {
-        if (cancelled) return;
-        setSeed(
-          body.points.filter((p) => p.spot != null).map((p) => ({ t: p.t, p: p.spot as number })),
-        );
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [ticker]);
-
-  const price = feed.price;
-  useEffect(() => {
-    if (price == null) return;
-    setTicks((s) => ({
-      ticker,
-      rows: [...(s.ticker === ticker ? s.rows : []), { t: now, p: price }].slice(-WINDOW_SECS - 60),
-    }));
-    // One sample a second, on the page clock: `price` is read, not watched.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [now, ticker]);
-
-  const points = useMemo(() => {
-    const live = ticks.ticker === ticker ? ticks.rows : [];
-    const firstLive = live[0]?.t ?? Infinity;
-    return [...seed.filter((p) => p.t < firstLive), ...live]
-      .filter((p) => !Number.isFinite(openMs) || (p.t >= openMs && p.t <= closeMs))
-      .map((p) => ({ x: p.t, y: p.p }));
-  }, [seed, ticks, ticker, openMs, closeMs]);
-
-  const shown = price ?? status?.spot ?? null;
-  const gap = shown != null && strike ? shown - strike : null;
-  const up = gap == null ? null : gap >= 0;
-  const left = Number.isFinite(closeMs) ? Math.max(0, Math.round((closeMs - now) / 1000)) : null;
-  const upCents = status?.yes_ask_cents ?? null;
-  const downCents = status?.yes_bid_cents == null ? null : 100 - status.yes_bid_cents;
-
-  return (
-    <section className="mt-8" aria-labelledby="btc-window-heading">
-      <div className="flex flex-wrap items-end justify-between gap-2">
-        <h2 id="btc-window-heading" className="text-sm uppercase tracking-[0.2em] text-white/60">
-          Bitcoin in this 15 minute window
-        </h2>
-        <p className="text-xs text-white/60">
-          <span className={feed.connected ? 'text-vitae-green' : 'text-vitae-red'}>●</span>{' '}
-          {feed.connected ? 'Coinbase, live' : 'Coinbase, reconnecting'}
-          {ticker && <> · {shortTicker(ticker)}</>}
-        </p>
-      </div>
-      <div className="glass-panel mt-3 rounded-2xl p-4">
-        <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
-          <p
-            className={`text-3xl tabular-nums ${up == null ? 'text-white' : up ? 'text-vitae-green' : 'text-vitae-red'}`}
-          >
-            {usd(shown)}
-          </p>
-          <p className={`text-sm ${tone(gap)}`}>
-            {gap == null || !strike
-              ? 'waiting for the strike'
-              : `${gap >= 0 ? '+' : '−'}${usd(Math.abs(gap))} · ${signedPct(gap / strike, 3)} against the ${usd(strike)} strike`}
-          </p>
-          {up != null && (
-            <p className="text-sm text-white/80">
-              <span className={up ? 'text-vitae-green' : 'text-vitae-red'}>
-                {up ? 'UP' : 'DOWN'}
-              </span>{' '}
-              wins if it closes here
-            </p>
-          )}
-          <p className="text-sm text-white/60">
-            UP {upCents == null ? '—' : `${upCents.toFixed(0)}%`} · DOWN{' '}
-            {downCents == null ? '—' : `${downCents.toFixed(0)}%`}
-            {left != null && <> · closes in {mmss(left)}</>}
-          </p>
-        </div>
-        <div className="mt-3">
-          <LineChart
-            points={points}
-            baseline={strike ?? undefined}
-            baselineColor={TARGET_YELLOW}
-            xDomain={Number.isFinite(openMs) ? [openMs, closeMs] : undefined}
-            height={260}
-            color={up === false ? '#ff5c5c' : '#00ff00'}
-            ariaLabel="Bitcoin price from Coinbase across the open Kalshi window, against the strike"
-            formatX={clockSeconds}
-            formatY={(y) => `$${Math.round(y).toLocaleString('en-US')}`}
-            tooltip={(i) => ({
-              title: clockSeconds(points[i].x),
-              rows: [
-                { label: 'BTC', value: usd(points[i].y) },
-                {
-                  label: 'vs strike',
-                  value: strike ? signedPct((points[i].y - strike) / strike, 3) : '—',
-                },
-              ],
-            })}
-          />
-        </div>
-        <p className="mt-2 text-[11px] text-white/60">
-          The chart spans the whole window, open to close. The yellow line is the target price:
-          above it UP wins, below it DOWN wins. Kalshi settles on the CF Benchmarks index averaged
-          over the last 60 seconds, so Coinbase is a close guide, not the settlement price.
-        </p>
-      </div>
-    </section>
-  );
-}
-
-function PerWindow({ windows, mode }: { windows: Windows; mode: RustMode }) {
-  const targetCents = mode === 'RISK' ? windows.target.riskCents : windows.target.normalCents;
-  const met =
-    windows.avgProfitPerTradeCents != null && windows.avgProfitPerTradeCents >= targetCents;
-  const rows = windows.rows.slice(0, WINDOW_ROWS);
-  return (
-    <section className="mt-8" aria-labelledby="window-heading">
-      <div className="flex flex-wrap items-end justify-between gap-2">
-        <h2 id="window-heading" className="text-sm uppercase tracking-[0.2em] text-white/60">
-          Per window
-        </h2>
-        <p className="text-xs text-white/60">
-          Every 15-minute window the bot watched to its close, traded or not. P&amp;L is its settled
-          trades on that window, after fees.
-        </p>
-      </div>
-      <div className="mt-3 grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
-        <Stat label="Windows observed" value={String(windows.observed)} />
-        <Stat label="Windows traded" value={String(windows.traded)} />
-        <Stat
-          label="Net P&L"
-          value={windows.observed ? signedDollars(windows.settledPnlCents) : '—'}
-          sub="settled"
-          toneClass={tone(windows.observed ? windows.settledPnlCents : null)}
-        />
-        <Stat
-          label="Avg per window"
-          value={signedDollars(windows.perWindowCents)}
-          toneClass={tone(windows.perWindowCents)}
-        />
-        <Stat
-          label="Projected per day"
-          value={signedDollars(windows.projectedDayCents)}
-          sub={`${WINDOWS_PER_DAY} windows a day`}
-          toneClass={tone(windows.projectedDayCents)}
-        />
-        <Stat
-          label="Avg profit per trade"
-          value={signedDollars(windows.avgProfitPerTradeCents)}
-          sub={`${windows.settledTrades} settled · goal ${dollars(targetCents)}+`}
-          toneClass={tone(windows.avgProfitPerTradeCents)}
-          badge={
-            met && (
-              <span className="ml-2 text-base text-vitae-green" aria-label="target met">
-                ✓
-              </span>
-            )
-          }
-        />
-      </div>
-      <div className="glass-panel mt-4 overflow-x-auto rounded-2xl">
-        <table className="w-full min-w-[860px] text-left text-sm">
-          <thead className="text-[10px] uppercase tracking-[0.2em] text-white/60">
-            <tr>
-              <Th>Closed</Th>
-              <Th>Ticker</Th>
-              <Th right>Settled vs strike</Th>
-              <Th>Outcome</Th>
-              <Th right>Trades</Th>
-              <Th>Entered</Th>
-              <Th right>P&amp;L</Th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.length === 0 && (
-              <tr>
-                <td colSpan={7} className="px-4 py-6 text-center text-white/60">
-                  No windows closed yet.
-                </td>
-              </tr>
-            )}
-            {rows.map((w) => (
-              <tr key={w.ticker} className="border-t border-white/10 text-white/80">
-                <Td>
-                  <span className="text-white/60">{hst(w.closedAt, true)}</span>
-                </Td>
-                <Td>
-                  <TickerLink ticker={w.ticker} />
-                </Td>
-                <Td right>
-                  {usd(w.settled)} <span className="text-white/60">vs</span> {usd(w.strike)}
-                </Td>
-                <Td>
-                  <span
-                    className={
-                      w.outcome === 'YES'
-                        ? 'text-vitae-green'
-                        : w.outcome === 'NO'
-                          ? 'text-vitae-red'
-                          : 'text-white/60'
-                    }
-                  >
-                    {w.outcome == null ? '—' : w.outcome === 'YES' ? 'UP' : 'DOWN'}
-                  </span>
-                  {w.settled != null && w.strike ? (
-                    <span className="ml-1.5 text-[10px] text-white/60">
-                      {signedPct((w.settled - w.strike) / w.strike, 3)}
-                    </span>
-                  ) : null}
-                </Td>
-                <Td right>{w.trades}</Td>
-                <Td>
-                  {w.enteredAfterOpenSecs.length
-                    ? w.enteredAfterOpenSecs.map(plusMmss).join(', ')
-                    : '—'}
-                </Td>
-                <Td
-                  right
-                  className={
-                    w.trades === 0 || w.pnlCents == null ? 'text-white/60' : tone(w.pnlCents)
-                  }
-                >
-                  {w.trades === 0
-                    ? '—'
-                    : w.pnlCents == null
-                      ? 'pending'
-                      : signedDollars(w.pnlCents)}
-                </Td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </section>
-  );
-}
-
-function Stat({
-  label,
-  value,
-  sub,
-  toneClass = 'text-white',
-  href,
-  badge,
-}: {
-  label: string;
-  value: string;
-  sub?: string;
-  toneClass?: string;
-  href?: string;
-  badge?: React.ReactNode;
-}) {
-  return (
-    <div className="glass-panel rounded-xl p-4">
-      <p className="text-[11px] uppercase tracking-[0.2em] text-white/60">{label}</p>
-      <p
-        className={`mt-2 truncate text-2xl font-semibold ${toneClass}`}
-        style={{ fontVariantNumeric: 'normal' }}
-        title={value}
-      >
-        {href ? <ExternalLink href={href}>{value}</ExternalLink> : value}
-        {badge}
-      </p>
-      {sub && <p className="mt-1 text-xs text-white/60">{sub}</p>}
-    </div>
-  );
-}
-
-const ExternalLink = ({ href, children }: { href: string; children: React.ReactNode }) => (
-  <a
-    href={href}
-    target="_blank"
-    rel="noopener noreferrer"
-    className="underline decoration-white/25 underline-offset-4 hover:decoration-vitae-green"
-  >
-    {children}
-    <span className="ml-1 text-[0.7em] text-white/60" aria-hidden>
-      ↗
-    </span>
-  </a>
-);
-
-const TickerLink = ({ ticker, className = '' }: { ticker: string | null; className?: string }) =>
-  ticker ? (
-    <span className={className}>
-      <ExternalLink href={kalshiUrl(ticker)}>
-        <span title={ticker} className="whitespace-nowrap">
-          {shortTicker(ticker)}
-        </span>
-      </ExternalLink>
-    </span>
-  ) : (
-    <span className={className}>—</span>
-  );
 
 const strikeRange = (w: WatchRow) => {
   const lo = w.strike == null ? null : usd(w.strike);
@@ -1414,9 +1153,6 @@ const Fact = ({
   </div>
 );
 
-const signedPct = (x: number | null, digits = 1) =>
-  x == null ? '—' : `${x >= 0 ? '+' : '−'}${pct(Math.abs(x), digits)}`;
-
 /** Everything about one trade: what was bought and why, what it can win or lose, and the window's price path. */
 function TradeDetail({ t, now }: { t: Trade; now: number }) {
   const [points, setPoints] = useState<WindowPoint[]>([]);
@@ -1860,25 +1596,3 @@ function Research() {
     </section>
   );
 }
-
-const Th = ({ children, right }: { children: React.ReactNode; right?: boolean }) => (
-  <th className={`px-2 py-3 font-medium sm:px-3 ${right ? 'text-right' : ''}`}>{children}</th>
-);
-const Td = ({
-  children,
-  right,
-  className = '',
-  title,
-}: {
-  children: React.ReactNode;
-  right?: boolean;
-  className?: string;
-  title?: string;
-}) => (
-  <td
-    title={title}
-    className={`whitespace-nowrap px-2 py-2 sm:px-3 ${right ? 'text-right' : ''} ${className}`}
-  >
-    {children}
-  </td>
-);

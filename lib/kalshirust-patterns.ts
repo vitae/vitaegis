@@ -1,0 +1,404 @@
+// KALSHIRUST pattern lab: pure maths over the bot's settled trades and the market's own record,
+// for the ledger and the analytics on /kalshirust.
+
+import type { Trade, TradeSlot, WindowRow } from './kalshirust';
+
+const QUARTER_MS = 15 * 60_000;
+const BTC_WINDOW = 'KXBTC15M';
+
+export type Verdict = 'profitable' | 'losing' | 'unproven';
+
+/** 95% Wilson score interval for a win rate; null without a sample. */
+export function wilson(wins: number, n: number, z = 1.96): { low: number; high: number } | null {
+  if (n <= 0) return null;
+  const p = wins / n;
+  const denom = 1 + (z * z) / n;
+  const mid = p + (z * z) / (2 * n);
+  const half = z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n));
+  return { low: Math.max(0, (mid - half) / denom), high: Math.min(1, (mid + half) / denom) };
+}
+
+export interface EdgeMath {
+  settled: number;
+  wins: number;
+  losses: number;
+  winRate: number | null;
+  /** Mean profit of a winning trade and mean size of a losing one, both positive, after fees. */
+  avgWinCents: number | null;
+  avgLossCents: number | null;
+  /** The win rate at which those sizes net to zero: loss / (win + loss). */
+  breakEvenWinRate: number | null;
+  /** Win rate less break-even, as a fraction; positive is a real edge. */
+  margin: number | null;
+  /** How many average wins one average loss erases. */
+  winsPerLoss: number | null;
+  /** Mean net result of a settled trade. */
+  expectancyCents: number | null;
+  netCents: number;
+  feesCents: number;
+  /** Fees as a share of profit before fees on the winning trades. */
+  feeShareOfWins: number | null;
+  /** 95% range the true win rate sits in, given the sample. */
+  winRateRange: { low: number; high: number } | null;
+  verdict: Verdict;
+}
+
+const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+const isSettled = (t: Trade) => t.result != null && t.pnlCents != null;
+const won = (t: Trade) => (t.pnlCents as number) > 0;
+const atRisk = (t: Trade) => (t.costCents ?? 0) + (t.feeCents ?? 0);
+
+/** The arithmetic of the bot's edge: are the wins big and frequent enough to pay for the losses? */
+export function edgeMath(trades: Trade[]): EdgeMath {
+  const settled = trades.filter(isSettled);
+  const winners = settled.filter(won);
+  const losers = settled.filter((t) => !won(t));
+  const n = settled.length;
+  const winRate = n ? winners.length / n : null;
+  const avgWinCents =
+    mean(winners.map((t) => t.pnlCents as number)) ??
+    mean(settled.map((t) => t.maxWinCents).filter((v): v is number => v != null));
+  const avgLossCents =
+    mean(losers.map((t) => -(t.pnlCents as number))) ?? mean(settled.map(atRisk).filter(Boolean));
+  const breakEvenWinRate =
+    avgWinCents != null && avgLossCents != null && avgWinCents + avgLossCents > 0
+      ? avgLossCents / (avgWinCents + avgLossCents)
+      : null;
+  const netCents = settled.reduce((a, t) => a + (t.pnlCents as number), 0);
+  const feesCents = settled.reduce((a, t) => a + (t.feeCents ?? 0), 0);
+  const winFees = winners.reduce((a, t) => a + (t.feeCents ?? 0), 0);
+  const grossWins = winners.reduce((a, t) => a + (t.pnlCents as number), 0) + winFees;
+  const winRateRange = wilson(winners.length, n);
+  const verdict: Verdict =
+    winRateRange == null || breakEvenWinRate == null
+      ? 'unproven'
+      : winRateRange.low > breakEvenWinRate
+        ? 'profitable'
+        : winRateRange.high < breakEvenWinRate
+          ? 'losing'
+          : 'unproven';
+  return {
+    settled: n,
+    wins: winners.length,
+    losses: losers.length,
+    winRate,
+    avgWinCents,
+    avgLossCents,
+    breakEvenWinRate,
+    margin: winRate != null && breakEvenWinRate != null ? winRate - breakEvenWinRate : null,
+    winsPerLoss:
+      avgWinCents != null && avgLossCents != null && avgWinCents > 0
+        ? avgLossCents / avgWinCents
+        : null,
+    expectancyCents: n ? netCents / n : null,
+    netCents,
+    feesCents,
+    feeShareOfWins: grossWins > 0 ? winFees / grossWins : null,
+    winRateRange,
+    verdict,
+  };
+}
+
+export interface Bucket {
+  key: string;
+  label: string;
+  trades: number;
+  wins: number;
+  winRate: number | null;
+  pnlCents: number;
+  perTradeCents: number | null;
+  /** Mean all-in cost of a contract as a probability: the win rate this bucket needs. */
+  needs: number | null;
+}
+
+function bucketize(
+  trades: Trade[],
+  bands: { key: string; label: string }[],
+  pick: (t: Trade) => string | null,
+): Bucket[] {
+  const settled = trades.filter(isSettled);
+  return bands.map(({ key, label }) => {
+    const rows = settled.filter((t) => pick(t) === key);
+    const wins = rows.filter(won).length;
+    const pnlCents = rows.reduce((a, t) => a + (t.pnlCents as number), 0);
+    const needs = mean(
+      rows.filter((t) => t.count).map((t) => atRisk(t) / (t.count as number) / 100),
+    );
+    return {
+      key,
+      label,
+      trades: rows.length,
+      wins,
+      winRate: rows.length ? wins / rows.length : null,
+      pnlCents,
+      perTradeCents: rows.length ? pnlCents / rows.length : null,
+      needs,
+    };
+  });
+}
+
+const band = (edges: number[], labels: string[], v: number | null): string | null => {
+  if (v == null) return null;
+  const i = edges.findIndex((e) => v < e);
+  return labels[i === -1 ? labels.length - 1 : i];
+};
+const asBands = (labels: string[]) => labels.map((l) => ({ key: l, label: l }));
+
+const PRICE_LABELS = ['under 30¢', '30–49¢', '50–69¢', '70–89¢', '90–94¢', '95–99¢'];
+const ENTRY_LABELS = ['0–3 min in', '3–6 min in', '6–9 min in', '9–12 min in', '12–15 min in'];
+const GAP_LABELS = ['under 0.10%', '0.10–0.25%', '0.25–0.50%', '0.50–1%', 'over 1%'];
+const HOUR_LABELS = ['12–6 am HST', '6 am–12 pm HST', '12–6 pm HST', '6 pm–12 am HST'];
+const SLOT_LABELS: Record<TradeSlot, string> = {
+  fav: 'Early favourite',
+  dip: 'Dip',
+  sharp: 'Sharp rise',
+  anytime: 'After 9 minutes',
+  last90: 'Last 90 seconds',
+  other: 'Other',
+};
+
+export interface Breakdowns {
+  byPrice: Bucket[];
+  byEntry: Bucket[];
+  bySide: Bucket[];
+  byGap: Bucket[];
+  byHour: Bucket[];
+  byRule: Bucket[];
+}
+
+/** The bot's settled 15-minute BTC trades cut by what it paid, when it entered, which way, how far BTC sat from the strike, time of day and rule. */
+export function breakdowns(trades: Trade[]): Breakdowns {
+  const own = trades.filter((t) => t.source === 'bot' && t.ticker?.startsWith(BTC_WINDOW));
+  return {
+    byPrice: bucketize(own, asBands(PRICE_LABELS), (t) =>
+      band([30, 50, 70, 90, 95], PRICE_LABELS, t.priceCents),
+    ),
+    byEntry: bucketize(own, asBands(ENTRY_LABELS), (t) =>
+      band([180, 360, 540, 720], ENTRY_LABELS, t.enteredAfterOpenSecs),
+    ),
+    bySide: bucketize(
+      own,
+      [
+        { key: 'yes', label: 'UP' },
+        { key: 'no', label: 'DOWN' },
+      ],
+      (t) => t.side,
+    ),
+    byGap: bucketize(own, asBands(GAP_LABELS), (t) =>
+      band(
+        [0.001, 0.0025, 0.005, 0.01],
+        GAP_LABELS,
+        t.spot != null && t.strike ? Math.abs(t.spot - t.strike) / t.strike : null,
+      ),
+    ),
+    byHour: bucketize(own, asBands(HOUR_LABELS), (t) =>
+      band([6, 12, 18], HOUR_LABELS, (new Date(t.at).getUTCHours() + 14) % 24),
+    ),
+    byRule: bucketize(
+      own,
+      (Object.keys(SLOT_LABELS) as TradeSlot[]).map((key) => ({ key, label: SLOT_LABELS[key] })),
+      (t) => t.slot,
+    ),
+  };
+}
+
+const PAPER_IDEAS = [
+  { key: 'paper favourite at the ask', label: 'Favourite, bought at the ask' },
+  { key: 'paper favourite resting bid', label: 'Favourite, resting bid filled' },
+  { key: 'paper settlement idea', label: 'Settlement engine, 45 seconds left' },
+  { key: 'paper jump', label: 'BTC jump, bought before the quote moved' },
+];
+
+/** The bot's paper-only trades on 15-minute BTC windows, by the idea each one tests. Profit is after the taker fee. */
+export function paperIdeas(trades: Trade[]): Bucket[] {
+  const paper = trades.filter((t) => t.source === 'shadow' && t.ticker?.startsWith(BTC_WINDOW));
+  return bucketize(
+    paper,
+    PAPER_IDEAS,
+    (t) => PAPER_IDEAS.find((i) => t.note?.startsWith(i.key))?.key ?? null,
+  );
+}
+
+export interface LedgerRow {
+  ticker: string;
+  openMs: number;
+  closeMs: number;
+  strike: number | null;
+  settled: number | null;
+  outcome: 'UP' | 'DOWN' | null;
+  /** Settle against the strike, as a fraction of the strike. */
+  move: number | null;
+  /** The bot's trades on the window, oldest first. */
+  trades: Trade[];
+  /** Settled P&L; null with no trades or while one is pending. */
+  pnlCents: number | null;
+  open: boolean;
+}
+
+/** The quarter-hour a timestamp at or just after a window's close belongs to. */
+export const windowCloseMs = (ms: number) => Math.round(ms / QUARTER_MS) * QUARTER_MS;
+
+/** Every 15-minute window, newest first, with the bot's trades on it; windows still open come from their trades. */
+export function ledgerRows(windows: WindowRow[], trades: Trade[]): LedgerRow[] {
+  const byTicker = new Map<string, Trade[]>();
+  for (const t of trades) {
+    if (t.source !== 'bot' || !t.ticker?.startsWith(BTC_WINDOW)) continue;
+    byTicker.set(t.ticker, [...(byTicker.get(t.ticker) ?? []), t]);
+  }
+  const oldestFirst = (ts: Trade[]) => [...ts].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const pnl = (ts: Trade[]) =>
+    ts.length === 0 || ts.some((t) => t.pnlCents == null)
+      ? null
+      : ts.reduce((a, t) => a + (t.pnlCents as number), 0);
+
+  const closed = windows
+    .filter((w) => w.ticker.startsWith(BTC_WINDOW))
+    .map((w): LedgerRow => {
+      const ts = oldestFirst(byTicker.get(w.ticker) ?? []);
+      const closeMs = windowCloseMs(Date.parse(w.closedAt));
+      return {
+        ticker: w.ticker,
+        openMs: closeMs - QUARTER_MS,
+        closeMs,
+        strike: w.strike,
+        settled: w.settled,
+        outcome: w.outcome == null ? null : w.outcome === 'YES' ? 'UP' : 'DOWN',
+        move: w.settled != null && w.strike ? (w.settled - w.strike) / w.strike : null,
+        trades: ts,
+        pnlCents: pnl(ts),
+        open: false,
+      };
+    });
+  const seen = new Set(closed.map((r) => r.ticker));
+  const open = [...byTicker.entries()]
+    .filter(([ticker, ts]) => !seen.has(ticker) && ts.some((t) => t.closeTime))
+    .map(([ticker, ts]): LedgerRow => {
+      const closeMs = windowCloseMs(Date.parse(ts.find((t) => t.closeTime)?.closeTime as string));
+      return {
+        ticker,
+        openMs: closeMs - QUARTER_MS,
+        closeMs,
+        strike: ts.find((t) => t.strike != null)?.strike ?? null,
+        settled: null,
+        outcome: null,
+        move: null,
+        trades: oldestFirst(ts),
+        pnlCents: pnl(ts),
+        open: ts.some((t) => t.result == null),
+      };
+    });
+  return [...open, ...closed].sort((a, b) => b.closeMs - a.closeMs);
+}
+
+/** One cell of the market's record: sides asking a price band with this long left, and how often they won. */
+export interface CalibrationCell {
+  secsLeft: number;
+  priceLo: number;
+  n: number;
+  avgAskCents: number;
+  winPct: number;
+  /** Profit per contract from buying at the ask, after the taker fee. */
+  evCents: number;
+}
+
+export type CellSignal = 'edge' | 'trap' | 'fair' | 'thin';
+export const CALIBRATION_MIN_SAMPLE = 60;
+
+/** Whether a cell's result stands clear of chance: two standard errors past break-even on a real sample. */
+export function cellSignal(c: CalibrationCell): CellSignal {
+  if (c.n < CALIBRATION_MIN_SAMPLE) return 'thin';
+  const p = c.winPct / 100;
+  const se = 100 * Math.sqrt((p * (1 - p)) / c.n) || 1;
+  const z = c.evCents / se;
+  return z >= 2 ? 'edge' : z <= -2 ? 'trap' : 'fair';
+}
+
+export interface Finding {
+  tone: 'good' | 'bad' | 'note';
+  text: string;
+}
+
+const money = (cents: number) => `$${(Math.abs(cents) / 100).toFixed(2)}`;
+const percent = (x: number, digits = 1) => `${(x * 100).toFixed(digits)}%`;
+
+/** Plain-language readings of the numbers above, most important first. */
+export function findings(edge: EdgeMath, cuts: Breakdowns, cells: CalibrationCell[]): Finding[] {
+  const out: Finding[] = [];
+  if (edge.settled === 0) {
+    out.push({ tone: 'note', text: 'No settled trades yet, so there is nothing to measure.' });
+  } else {
+    if (edge.breakEvenWinRate != null && edge.winRate != null) {
+      out.push({
+        tone: edge.verdict === 'profitable' ? 'good' : edge.verdict === 'losing' ? 'bad' : 'note',
+        text: `The bot wins ${percent(edge.winRate)} of the time (${edge.wins} of ${edge.settled}) and needs ${percent(edge.breakEvenWinRate)} to break even at its win and loss sizes.`,
+      });
+    }
+    if (edge.winsPerLoss != null && edge.avgWinCents != null && edge.avgLossCents != null) {
+      out.push({
+        tone: edge.winsPerLoss > 5 ? 'bad' : 'note',
+        text: `An average win is ${money(edge.avgWinCents)} and an average loss is ${money(edge.avgLossCents)}: one loss erases ${edge.winsPerLoss.toFixed(1)} wins.`,
+      });
+    }
+    if (edge.feeShareOfWins != null) {
+      out.push({
+        tone: edge.feeShareOfWins > 0.25 ? 'bad' : 'note',
+        text: `Fees are ${money(edge.feesCents)} so far, ${percent(edge.feeShareOfWins, 0)} of the profit on winning trades. Reported P&L is already after fees.`,
+      });
+    }
+    if (edge.winRateRange && edge.settled < 100) {
+      out.push({
+        tone: 'note',
+        text: `${edge.settled} trades is a small sample: the true win rate could be anywhere from ${percent(edge.winRateRange.low, 0)} to ${percent(edge.winRateRange.high, 0)}.`,
+      });
+    }
+    const all = [...cuts.byPrice, ...cuts.byEntry, ...cuts.byGap, ...cuts.byHour].filter(
+      (b) => b.trades >= 5,
+    );
+    const worst = [...all].sort((a, b) => a.pnlCents - b.pnlCents)[0];
+    const best = [...all].sort((a, b) => b.pnlCents - a.pnlCents)[0];
+    if (worst && worst.pnlCents < 0) {
+      out.push({
+        tone: 'bad',
+        text: `Weakest pocket: ${worst.label}, ${worst.wins} of ${worst.trades} won for −${money(worst.pnlCents)}.`,
+      });
+    }
+    if (best && best.pnlCents > 0 && best !== worst) {
+      out.push({
+        tone: 'good',
+        text: `Strongest pocket: ${best.label}, ${best.wins} of ${best.trades} won for +${money(best.pnlCents)}.`,
+      });
+    }
+  }
+  const real = cells.filter((c) => c.n >= CALIBRATION_MIN_SAMPLE);
+  if (real.length) {
+    const total = real.reduce((a, c) => a + c.n, 0);
+    const ev = real.reduce((a, c) => a + c.evCents * c.n, 0) / total;
+    out.push({
+      tone: ev > 0 ? 'good' : 'note',
+      text: `Across the market's own record, buying at the ask returns ${ev >= 0 ? '+' : '−'}${Math.abs(ev).toFixed(1)}¢ a contract after fees on average: prices already match how often each side wins.`,
+    });
+    const favourites = real.filter((c) => c.priceLo >= 90 && c.secsLeft >= 480);
+    const fn = favourites.reduce((a, c) => a + c.n, 0);
+    if (fn) {
+      const win = favourites.reduce((a, c) => a + c.winPct * c.n, 0) / fn;
+      const ask = favourites.reduce((a, c) => a + c.avgAskCents * c.n, 0) / fn;
+      out.push({
+        tone: win > ask + 1 ? 'good' : 'bad',
+        text: `A favourite asking 90¢ or more with 8+ minutes left won ${win.toFixed(1)}% of ${fn} times at an average ${ask.toFixed(1)}¢: about 1 in ${Math.round(100 / Math.max(0.1, 100 - win))} reverses, which is what the price already charges for.`,
+      });
+    }
+    const edges = real.filter((c) => cellSignal(c) === 'edge');
+    out.push(
+      edges.length
+        ? {
+            tone: 'good',
+            text: `${edges.length} cell${edges.length === 1 ? '' : 's'} of the grid beat the ask by two standard errors. Treat each as a lead to re-test on new data, not a rule: with ${real.length} cells, one or two clear that bar by chance.`,
+          }
+        : {
+            tone: 'note',
+            text: 'No price and time pocket beats the ask by two standard errors, so no entry rule here is proven to pay.',
+          },
+    );
+  }
+  return out;
+}

@@ -1,0 +1,763 @@
+'use client';
+
+// Bitcoin from Coinbase, tick by tick, laid over Kalshi's 15-minute windows: each window's strike,
+// its result, the market's UP price beneath, and a magenta marker wherever the bot bought.
+
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  shortTicker,
+  sideLabel,
+  signedDollars,
+  WINDOW_SECS,
+  type Summary,
+  type Trade,
+  type WindowPoint,
+} from '@/lib/kalshirust';
+import { windowCloseMs, type LedgerRow } from '@/lib/kalshirust-patterns';
+import { useCoinbaseTicker } from '../kalshi/useFeeds';
+import kalshiStyles from '../kalshi/kalshi.module.css';
+import {
+  cents,
+  clock,
+  clockSeconds,
+  MAGENTA,
+  mmss,
+  pct,
+  signedPct,
+  TARGET_YELLOW,
+  usd,
+} from './ui';
+
+interface Sample {
+  t: number;
+  p: number;
+}
+
+const Q = WINDOW_SECS * 1000;
+const RANGES = [
+  { label: '30M', minutes: 30 },
+  { label: '1H', minutes: 60 },
+  { label: '3H', minutes: 180 },
+];
+const CANDLES = 'https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=60';
+
+const W = 1200;
+const LEFT = 8;
+const RIGHT = W - 84;
+const TOP = 34;
+const MAIN_BOTTOM = 356;
+const QUOTE_TOP = 388;
+const QUOTE_BOTTOM = 462;
+const H = 488;
+
+function niceTicks(lo: number, hi: number, count = 5): number[] {
+  if (hi <= lo) return [lo];
+  const raw = (hi - lo) / count;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw) ?? raw;
+  const out: number[] = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(+v.toFixed(6));
+  return out;
+}
+
+const path = (pts: { x: number; y: number }[]) =>
+  pts.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join('');
+
+/** The value of the sample nearest in time, by bisection over a time-sorted list. */
+function nearest<T extends { t: number }>(rows: T[], t: number): T | null {
+  if (rows.length === 0) return null;
+  let lo = 0;
+  let hi = rows.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (rows[mid].t < t) lo = mid;
+    else hi = mid;
+  }
+  return Math.abs(rows[lo].t - t) <= Math.abs(rows[hi].t - t) ? rows[lo] : rows[hi];
+}
+
+export default function LiveChart({
+  status,
+  ledger,
+  trades,
+  now,
+}: {
+  status: Summary['status'];
+  ledger: LedgerRow[];
+  trades: Trade[];
+  now: number;
+}) {
+  const id = useId();
+  const svgRef = useRef<SVGSVGElement>(null);
+  const feed = useCoinbaseTicker('BTC-USD', 2);
+  const [minutes, setMinutes] = useState(60);
+  const [candles, setCandles] = useState<Sample[]>([]);
+  const [live, setLive] = useState<Sample[]>([]);
+  const [quotes, setQuotes] = useState<Record<string, WindowPoint[]>>({});
+  const [hover, setHover] = useState<number | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const load = () =>
+      fetch(CANDLES)
+        .then((res) => (res.ok ? res.json() : []))
+        .then((rows: number[][]) => {
+          if (cancelled || !Array.isArray(rows)) return;
+          setCandles(
+            rows
+              .map((r) => ({ t: (r[0] + 60) * 1000, p: r[4] }))
+              .filter((s) => Number.isFinite(s.t) && Number.isFinite(s.p))
+              .sort((a, b) => a.t - b.t),
+          );
+        })
+        .catch(() => undefined);
+    void load();
+    const onVisible = () => document.visibilityState === 'visible' && void load();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, []);
+
+  const price = feed.price;
+  useEffect(() => {
+    if (price == null) return;
+    setLive((rows) => [...rows, { t: now, p: price }].slice(-11_000));
+    // One sample a second, on the page clock: `price` is read, not watched.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [now]);
+
+  const x1 = Math.ceil((now + 1) / Q) * Q;
+  const x0 = x1 - minutes * 60_000;
+  const statusClose = status?.close_time ? windowCloseMs(Date.parse(status.close_time)) : null;
+  const liveStatus = statusClose === x1 ? status : null;
+
+  const windows = useMemo(() => {
+    const byClose = new Map(ledger.map((r) => [r.closeMs, r]));
+    const out: { openMs: number; closeMs: number; row: LedgerRow | null; current: boolean }[] = [];
+    for (let c = x0 + Q; c <= x1; c += Q) {
+      out.push({ openMs: c - Q, closeMs: c, row: byClose.get(c) ?? null, current: c === x1 });
+    }
+    return out;
+  }, [ledger, x0, x1]);
+
+  const currentTicker = liveStatus?.ticker ?? null;
+  const tickers = windows
+    .map((w) => (w.current ? currentTicker : (w.row?.ticker ?? null)))
+    .filter((t): t is string => t != null);
+  const tickerKey = tickers.join(',');
+  const refresh = Math.floor(now / 10_000);
+  useEffect(() => {
+    let cancelled = false;
+    for (const ticker of tickerKey ? tickerKey.split(',') : []) {
+      if (ticker !== currentTicker && quotes[ticker]) continue;
+      fetch(`/api/kalshirust/window?ticker=${encodeURIComponent(ticker)}`, { cache: 'no-store' })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((body: { points: WindowPoint[] } | null) => {
+          if (!cancelled && body) setQuotes((q) => ({ ...q, [ticker]: body.points }));
+        })
+        .catch(() => undefined);
+    }
+    return () => {
+      cancelled = true;
+    };
+    // Closed windows load once; the open one reloads every 10 s.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tickerKey, currentTicker, refresh]);
+
+  const quoteRows = useMemo(
+    () =>
+      windows.map((w) => {
+        const ticker = w.current ? currentTicker : (w.row?.ticker ?? null);
+        return (ticker ? (quotes[ticker] ?? []) : []).filter(
+          (p) => p.t >= w.openMs && p.t <= w.closeMs + 5_000,
+        );
+      }),
+    [windows, quotes, currentTicker],
+  );
+
+  const series = useMemo(() => {
+    const base = candles.length
+      ? candles
+      : quoteRows
+          .flat()
+          .filter((p) => p.spot != null)
+          .map((p) => ({ t: p.t, p: p.spot as number }));
+    const firstLive = live[0]?.t ?? Infinity;
+    const merged = [...base.filter((s) => s.t < firstLive), ...live].filter(
+      (s) => s.t >= x0 && s.t <= x1,
+    );
+    const thin = new Map<number, Sample>();
+    for (const s of merged) thin.set(s.t < now - Q ? Math.floor(s.t / 15_000) * 15_000 : s.t, s);
+    return [...thin.values()].sort((a, b) => a.t - b.t);
+  }, [candles, live, quoteRows, x0, x1, now]);
+
+  const shown = price ?? liveStatus?.spot ?? series[series.length - 1]?.p ?? null;
+  const strike = liveStatus?.strike ?? null;
+  const gap = shown != null && strike ? shown - strike : null;
+  const up = gap == null ? null : gap >= 0;
+  const left = Math.max(0, Math.round((x1 - now) / 1000));
+  const upCents = liveStatus?.yes_ask_cents ?? null;
+  const downCents = liveStatus?.yes_bid_cents == null ? null : 100 - liveStatus.yes_bid_cents;
+  const model = liveStatus?.model_prob ?? null;
+
+  const marks = useMemo(
+    () =>
+      trades.filter((t) => {
+        const at = Date.parse(t.at);
+        return t.source === 'bot' && t.ticker?.startsWith('KXBTC15M') && at >= x0 && at <= x1;
+      }),
+    [trades, x0, x1],
+  );
+
+  const view = useMemo(() => {
+    const strikes = windows
+      .map((w) => (w.current ? strike : (w.row?.strike ?? null)))
+      .filter((s): s is number => s != null);
+    const ys = [...series.map((s) => s.p), ...strikes];
+    if (ys.length === 0) return null;
+    let lo = Math.min(...ys);
+    let hi = Math.max(...ys);
+    const pad = (hi - lo) * 0.1 || hi * 0.0005 || 1;
+    lo -= pad;
+    hi += pad;
+    const x = (t: number) => LEFT + ((t - x0) / (x1 - x0)) * (RIGHT - LEFT);
+    const y = (p: number) => TOP + (1 - (p - lo) / (hi - lo)) * (MAIN_BOTTOM - TOP);
+    const yq = (c: number) => QUOTE_BOTTOM - (c / 100) * (QUOTE_BOTTOM - QUOTE_TOP);
+    const pts = series.map((s) => ({ x: x(s.t), y: y(s.p) }));
+    const line = path(pts);
+    const area =
+      pts.length > 1
+        ? `${line}L${pts[pts.length - 1].x.toFixed(1)},${MAIN_BOTTOM}L${pts[0].x.toFixed(1)},${MAIN_BOTTOM}Z`
+        : '';
+    return { x, y, yq, line, area, ticks: niceTicks(lo, hi), lo, hi };
+  }, [series, windows, strike, x0, x1]);
+
+  const pick = (clientX: number) => {
+    if (!svgRef.current) return;
+    const box = svgRef.current.getBoundingClientRect();
+    const px = ((clientX - box.left) / box.width) * W;
+    const t = x0 + ((px - LEFT) / (RIGHT - LEFT)) * (x1 - x0);
+    setHover(t < x0 || t > x1 ? null : t);
+  };
+
+  const hovered = useMemo(() => {
+    if (hover == null || !view) return null;
+    const sample = nearest(series, hover);
+    const index = windows.findIndex((w) => hover >= w.openMs && hover <= w.closeMs);
+    const win = index === -1 ? null : windows[index];
+    const quote = index === -1 ? null : nearest(quoteRows[index], hover);
+    const winStrike = win ? (win.current ? strike : (win.row?.strike ?? null)) : null;
+    const threshold = ((x1 - x0) / (RIGHT - LEFT)) * 14;
+    const trade =
+      [...marks]
+        .map((t) => ({ t, d: Math.abs(Date.parse(t.at) - hover) }))
+        .filter((m) => m.d <= threshold)
+        .sort((a, b) => a.d - b.d)[0]?.t ?? null;
+    return { sample, win, quote, winStrike, trade };
+  }, [hover, view, series, windows, quoteRows, strike, marks, x0, x1]);
+
+  const bandWidth = (RIGHT - LEFT) / windows.length;
+  const last = series[series.length - 1] ?? null;
+  const lineColor = up === false ? '#ff3b3b' : '#00ff00';
+
+  return (
+    <div className="glass-panel rounded-2xl p-4 sm:p-5">
+      <div className="grid gap-5 lg:grid-cols-[1.2fr_1fr_auto] lg:items-end">
+        <div>
+          <p className="flex items-center gap-2 text-[11px] uppercase tracking-[0.2em] text-white/60">
+            <span
+              className={`inline-block h-2 w-2 rounded-full ${feed.connected ? `bg-vitae-green ${kalshiStyles.pulse}` : 'bg-vitae-red'}`}
+              aria-hidden
+            />
+            BTC-USD · Coinbase {feed.connected ? 'live' : 'reconnecting'}
+          </p>
+          <p
+            key={shown ?? 'none'}
+            className={`mt-1 text-4xl font-semibold tabular-nums sm:text-5xl ${feed.dir === 'up' ? kalshiStyles.up : feed.dir === 'down' ? kalshiStyles.down : ''}`}
+          >
+            {usd(shown)}
+          </p>
+          <p className="mt-1 text-sm">
+            {gap == null || !strike ? (
+              <span className="text-white/60">Waiting for the window&apos;s strike</span>
+            ) : (
+              <>
+                <span className={up ? 'text-vitae-green' : 'text-vitae-red'}>
+                  {gap >= 0 ? '+' : '−'}
+                  {usd(Math.abs(gap))} ({signedPct(gap / strike, 3)})
+                </span>{' '}
+                <span className="text-white/60">vs strike {usd(strike)} ·</span>{' '}
+                <span className={up ? 'text-vitae-green' : 'text-vitae-red'}>
+                  {up ? 'UP' : 'DOWN'}
+                </span>{' '}
+                <span className="text-white/60">wins if it closes here</span>
+              </>
+            )}
+          </p>
+        </div>
+
+        <div>
+          <div className="flex items-baseline justify-between text-[11px] uppercase tracking-[0.2em] text-white/60">
+            <span>Kalshi {currentTicker ? shortTicker(currentTicker) : '15 min window'}</span>
+            <span>{model == null ? '' : `model UP ${pct(model)}`}</span>
+          </div>
+          <div className="mt-2 flex h-9 overflow-hidden rounded-lg border border-white/10 text-sm font-semibold">
+            <div
+              className="flex items-center justify-start bg-vitae-green/15 px-3 text-vitae-green"
+              style={{ width: `${Math.min(88, Math.max(12, upCents ?? 50))}%` }}
+            >
+              UP {cents(upCents)}
+            </div>
+            <div className="flex flex-1 items-center justify-end bg-vitae-red/15 px-3 text-vitae-red">
+              DOWN {cents(downCents)}
+            </div>
+          </div>
+          <div
+            className="mt-2 h-1 overflow-hidden rounded-full bg-white/10"
+            role="progressbar"
+            aria-label="Time through the window"
+            aria-valuemin={0}
+            aria-valuemax={WINDOW_SECS}
+            aria-valuenow={WINDOW_SECS - left}
+          >
+            <div
+              className="h-full bg-vitae-green"
+              style={{ width: `${((WINDOW_SECS - left) / WINDOW_SECS) * 100}%` }}
+            />
+          </div>
+        </div>
+
+        <div className="flex items-end justify-between gap-5 lg:flex-col lg:items-end lg:gap-2">
+          <div className="lg:text-right">
+            <p className="text-[11px] uppercase tracking-[0.2em] text-white/60">Closes in</p>
+            <p
+              className={`text-3xl font-semibold tabular-nums ${left <= 90 ? 'text-vitae-yellow' : ''}`}
+            >
+              {mmss(left)}
+            </p>
+          </div>
+          <div
+            className="flex rounded-lg border border-white/15 text-xs"
+            role="group"
+            aria-label="Chart range"
+          >
+            {RANGES.map((r) => (
+              <button
+                key={r.label}
+                type="button"
+                aria-pressed={minutes === r.minutes}
+                onClick={() => setMinutes(r.minutes)}
+                className={`px-3 py-1.5 tracking-[0.15em] first:rounded-l-lg last:rounded-r-lg ${minutes === r.minutes ? 'bg-vitae-green text-black' : 'text-white/60 hover:text-white'}`}
+              >
+                {r.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div className="relative mt-4">
+        {!view ? (
+          <p className="py-24 text-center text-sm text-white/60">Waiting for the first price.</p>
+        ) : (
+          <svg
+            ref={svgRef}
+            viewBox={`0 0 ${W} ${H}`}
+            className="block h-auto w-full touch-none select-none"
+            role="img"
+            aria-label={`Bitcoin price from Coinbase over the last ${minutes} minutes across Kalshi's 15-minute windows, with each window's strike, result and the bot's trades`}
+            onPointerMove={(e) => pick(e.clientX)}
+            onPointerDown={(e) => pick(e.clientX)}
+            onPointerLeave={() => setHover(null)}
+          >
+            <defs>
+              <linearGradient id={`${id}-wash`} x1="0" x2="0" y1="0" y2="1">
+                <stop offset="0%" stopColor={lineColor} stopOpacity="0.16" />
+                <stop offset="100%" stopColor={lineColor} stopOpacity="0" />
+              </linearGradient>
+              <clipPath id={`${id}-plot`}>
+                <rect x={LEFT} y={TOP} width={RIGHT - LEFT} height={QUOTE_BOTTOM - TOP} />
+              </clipPath>
+            </defs>
+
+            {windows.map((w, i) => {
+              const bx = view.x(w.openMs);
+              const traded = (w.row?.trades.length ?? 0) > 0;
+              const outcome = w.row?.outcome ?? null;
+              const label = w.current ? 'LIVE' : (outcome ?? (w.row ? '—' : ''));
+              const tagColor = w.current
+                ? '#ffffff'
+                : outcome === 'UP'
+                  ? '#00ff00'
+                  : outcome === 'DOWN'
+                    ? '#ff3b3b'
+                    : '#ffffff';
+              return (
+                <g key={w.closeMs}>
+                  <rect
+                    x={bx}
+                    y={TOP}
+                    width={bandWidth}
+                    height={QUOTE_BOTTOM - TOP}
+                    fill={w.current ? '#00ff00' : '#ffffff'}
+                    fillOpacity={w.current ? 0.045 : i % 2 ? 0.02 : 0}
+                  />
+                  <line
+                    x1={bx}
+                    x2={bx}
+                    y1={TOP - 20}
+                    y2={QUOTE_BOTTOM}
+                    stroke="#ffffff"
+                    strokeOpacity="0.14"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                  {traded && (
+                    <rect x={bx + 1} y={TOP - 2} width={bandWidth - 2} height={3} fill={MAGENTA} />
+                  )}
+                  <text x={bx + 6} y={TOP - 10} fontSize="12" fill="#ffffff" fillOpacity="0.6">
+                    {bandWidth >= 130 ? clock(w.openMs) : ''}
+                  </text>
+                  <text
+                    x={bx + bandWidth - 6}
+                    y={TOP - 10}
+                    fontSize="12"
+                    fontWeight="600"
+                    textAnchor="end"
+                    fill={tagColor}
+                  >
+                    {label}
+                    {traded && bandWidth > 150 && w.row?.pnlCents != null
+                      ? ` ${signedDollars(w.row.pnlCents)}`
+                      : ''}
+                  </text>
+                </g>
+              );
+            })}
+            <line
+              x1={RIGHT}
+              x2={RIGHT}
+              y1={TOP - 20}
+              y2={QUOTE_BOTTOM}
+              stroke="#00ff00"
+              strokeOpacity="0.5"
+              vectorEffect="non-scaling-stroke"
+            />
+
+            {view.ticks.map((t) => (
+              <g key={t}>
+                <line
+                  x1={LEFT}
+                  x2={RIGHT}
+                  y1={view.y(t)}
+                  y2={view.y(t)}
+                  stroke="#ffffff"
+                  strokeOpacity="0.06"
+                  vectorEffect="non-scaling-stroke"
+                />
+                <text
+                  x={RIGHT + 8}
+                  y={view.y(t) + 4}
+                  fontSize="11"
+                  fill="#ffffff"
+                  fillOpacity="0.45"
+                >
+                  {Math.round(t).toLocaleString('en-US')}
+                </text>
+              </g>
+            ))}
+
+            {windows.map((w) => {
+              const s = w.current ? strike : (w.row?.strike ?? null);
+              if (s == null) return null;
+              return (
+                <line
+                  key={w.closeMs}
+                  x1={view.x(w.openMs)}
+                  x2={view.x(w.closeMs)}
+                  y1={view.y(s)}
+                  y2={view.y(s)}
+                  stroke={TARGET_YELLOW}
+                  strokeOpacity={w.current ? 1 : 0.55}
+                  strokeWidth={w.current ? 1.5 : 1}
+                  strokeDasharray={w.current ? undefined : '5 4'}
+                  vectorEffect="non-scaling-stroke"
+                />
+              );
+            })}
+
+            <g clipPath={`url(#${id}-plot)`}>
+              {view.area && <path d={view.area} fill={`url(#${id}-wash)`} />}
+              <path
+                d={view.line}
+                fill="none"
+                stroke={lineColor}
+                strokeWidth="2"
+                strokeLinejoin="round"
+                strokeLinecap="round"
+                vectorEffect="non-scaling-stroke"
+              />
+            </g>
+
+            <line
+              x1={LEFT}
+              x2={RIGHT}
+              y1={view.yq(50)}
+              y2={view.yq(50)}
+              stroke="#ffffff"
+              strokeOpacity="0.15"
+              strokeDasharray="3 4"
+              vectorEffect="non-scaling-stroke"
+            />
+            <line
+              x1={LEFT}
+              x2={RIGHT}
+              y1={QUOTE_TOP - 14}
+              y2={QUOTE_TOP - 14}
+              stroke="#ffffff"
+              strokeOpacity="0.14"
+              vectorEffect="non-scaling-stroke"
+            />
+            <text x={RIGHT + 8} y={QUOTE_TOP + 4} fontSize="11" fill="#ffffff" fillOpacity="0.45">
+              100¢
+            </text>
+            <text x={RIGHT + 8} y={view.yq(50) + 4} fontSize="11" fill="#ffffff" fillOpacity="0.45">
+              UP 50¢
+            </text>
+            <text
+              x={RIGHT + 8}
+              y={QUOTE_BOTTOM + 2}
+              fontSize="11"
+              fill="#ffffff"
+              fillOpacity="0.45"
+            >
+              0¢
+            </text>
+            {quoteRows.map((rows, i) => {
+              const pts = rows
+                .filter((p) => p.yesAskCents != null)
+                .map((p) => ({
+                  x: view.x(Math.min(p.t, windows[i].closeMs)),
+                  y: view.yq(p.yesAskCents as number),
+                }));
+              return pts.length > 1 ? (
+                <path
+                  key={windows[i].closeMs}
+                  d={path(pts)}
+                  fill="none"
+                  stroke="#ffffff"
+                  strokeOpacity="0.85"
+                  strokeWidth="1.5"
+                  strokeLinejoin="round"
+                  vectorEffect="non-scaling-stroke"
+                />
+              ) : null;
+            })}
+
+            {windows.map((w) => (
+              <text
+                key={w.closeMs}
+                x={view.x(w.closeMs)}
+                y={H - 8}
+                fontSize="11"
+                textAnchor={w.current ? 'end' : 'middle'}
+                fill="#ffffff"
+                fillOpacity="0.45"
+              >
+                {clock(w.closeMs)}
+              </text>
+            ))}
+
+            {marks.map((t) => {
+              const at = Date.parse(t.at);
+              const mx = view.x(at);
+              const my = view.y(t.spot ?? nearest(series, at)?.p ?? view.lo);
+              const upSide = t.side === 'yes';
+              const tip = upSide ? my - 16 : my + 16;
+              const base = upSide ? my - 4 : my + 4;
+              const paid = t.priceCents == null ? null : upSide ? t.priceCents : 100 - t.priceCents;
+              return (
+                <g key={t.id}>
+                  <line
+                    x1={mx}
+                    x2={mx}
+                    y1={TOP}
+                    y2={QUOTE_BOTTOM}
+                    stroke={MAGENTA}
+                    strokeOpacity="0.45"
+                    strokeDasharray="2 3"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                  <path
+                    d={`M${mx},${tip}L${mx - 8},${base}L${mx + 8},${base}Z`}
+                    fill={MAGENTA}
+                    stroke="#000"
+                    strokeWidth="1.5"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                  <circle cx={mx} cy={my} r="3.5" fill="#000" stroke={MAGENTA} strokeWidth="2" />
+                  {paid != null && (
+                    <circle
+                      cx={mx}
+                      cy={view.yq(paid)}
+                      r="4"
+                      fill={MAGENTA}
+                      stroke="#000"
+                      strokeWidth="1.5"
+                    />
+                  )}
+                </g>
+              );
+            })}
+
+            {last && (
+              <g>
+                <circle
+                  cx={view.x(last.t)}
+                  cy={view.y(last.p)}
+                  r="9"
+                  fill={lineColor}
+                  fillOpacity="0.2"
+                />
+                <circle
+                  cx={view.x(last.t)}
+                  cy={view.y(last.p)}
+                  r="4"
+                  fill={lineColor}
+                  stroke="#000"
+                  strokeWidth="1.5"
+                />
+                <line
+                  x1={view.x(last.t)}
+                  x2={RIGHT}
+                  y1={view.y(last.p)}
+                  y2={view.y(last.p)}
+                  stroke={lineColor}
+                  strokeOpacity="0.35"
+                  strokeDasharray="2 3"
+                  vectorEffect="non-scaling-stroke"
+                />
+                <rect
+                  x={RIGHT + 2}
+                  y={view.y(last.p) - 10}
+                  width={80}
+                  height={20}
+                  rx={4}
+                  fill={lineColor}
+                />
+                <text
+                  x={RIGHT + 42}
+                  y={view.y(last.p) + 4}
+                  fontSize="12"
+                  fontWeight="700"
+                  textAnchor="middle"
+                  fill="#000"
+                >
+                  {last.p.toLocaleString('en-US', { maximumFractionDigits: 0 })}
+                </text>
+              </g>
+            )}
+
+            {hover != null && hovered?.sample && (
+              <g>
+                <line
+                  x1={view.x(hover)}
+                  x2={view.x(hover)}
+                  y1={TOP}
+                  y2={QUOTE_BOTTOM}
+                  stroke="#ffffff"
+                  strokeOpacity="0.4"
+                  vectorEffect="non-scaling-stroke"
+                />
+                <circle
+                  cx={view.x(hovered.sample.t)}
+                  cy={view.y(hovered.sample.p)}
+                  r="5"
+                  fill="#000"
+                  stroke="#ffffff"
+                  strokeWidth="2"
+                />
+              </g>
+            )}
+          </svg>
+        )}
+
+        {view && hover != null && hovered?.sample && (
+          <div
+            className={`pointer-events-none absolute top-10 w-52 rounded-lg border bg-black/90 px-3 py-2 text-xs backdrop-blur ${hovered.trade ? 'border-vitae-magenta' : 'border-white/15'}`}
+            style={{
+              left: `min(max(${(view.x(hover) / W) * 100}% + 12px, 0%), calc(100% - 13.5rem))`,
+            }}
+          >
+            <p className="text-white/60">{clockSeconds(hovered.sample.t)} HST</p>
+            <p className="mt-0.5 text-sm font-semibold text-white">{usd(hovered.sample.p)}</p>
+            {hovered.winStrike != null && (
+              <p className="mt-0.5 text-white/60">
+                {signedPct((hovered.sample.p - hovered.winStrike) / hovered.winStrike, 3)} vs strike{' '}
+                {usd(hovered.winStrike)}
+              </p>
+            )}
+            {hovered.quote?.yesAskCents != null && (
+              <p className="mt-0.5 text-white/60">
+                UP {cents(hovered.quote.yesAskCents)}
+                {hovered.quote.yesBidCents != null && (
+                  <> · DOWN {cents(100 - hovered.quote.yesBidCents)}</>
+                )}
+              </p>
+            )}
+            {hovered.win?.row?.outcome && (
+              <p className="mt-0.5 text-white/60">
+                Window closed{' '}
+                <span
+                  className={
+                    hovered.win.row.outcome === 'UP' ? 'text-vitae-green' : 'text-vitae-red'
+                  }
+                >
+                  {hovered.win.row.outcome}
+                </span>
+              </p>
+            )}
+            {hovered.trade && (
+              <p className="mt-1.5 border-t border-vitae-magenta/40 pt-1.5 text-vitae-magenta">
+                Bought {sideLabel(hovered.trade.side, hovered.trade.ticker)} at{' '}
+                {cents(hovered.trade.priceCents)} ×{hovered.trade.count ?? '—'} ·{' '}
+                {clockSeconds(Date.parse(hovered.trade.at))}
+                <span className="block text-white">
+                  {hovered.trade.pnlCents == null
+                    ? 'pending'
+                    : `${hovered.trade.pnlCents > 0 ? 'Won' : 'Lost'} ${signedDollars(hovered.trade.pnlCents)}`}
+                </span>
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+
+      <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-[11px] text-white/60">
+        <li>
+          <span className="mr-1.5 inline-block h-0.5 w-4 bg-vitae-green align-middle" aria-hidden />
+          Bitcoin, Coinbase
+        </li>
+        <li>
+          <span
+            className="mr-1.5 inline-block h-0.5 w-4 bg-vitae-yellow align-middle"
+            aria-hidden
+          />
+          Strike of each window: above it UP wins
+        </li>
+        <li>
+          <span className="mr-1.5 text-vitae-magenta" aria-hidden>
+            ▲▼
+          </span>
+          Bot bought UP or DOWN
+        </li>
+        <li>
+          <span className="mr-1.5 inline-block h-0.5 w-4 bg-white align-middle" aria-hidden />
+          Kalshi price of UP, lower panel
+        </li>
+        <li>Each column is one 15-minute window, tagged with how it closed. Times are Honolulu.</li>
+      </ul>
+    </div>
+  );
+}

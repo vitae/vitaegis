@@ -1,0 +1,331 @@
+'use client';
+
+// The pattern lab: whether the bot's wins pay for its losses, where its trades do well or badly,
+// and what the market's own record says about every price and time pocket.
+
+import { useEffect, useMemo, useState } from 'react';
+import { signedDollars, type Trade } from '@/lib/kalshirust';
+import {
+  breakdowns,
+  CALIBRATION_MIN_SAMPLE,
+  cellSignal,
+  edgeMath,
+  findings,
+  paperIdeas,
+  type Bucket,
+  type CalibrationCell,
+} from '@/lib/kalshirust-patterns';
+import { hst, pct, Stat, SubHead, tone } from './ui';
+
+interface Calibration {
+  cells: CalibrationCell[];
+  windows: number;
+  asOf: string;
+}
+
+const REFRESH_MS = 15 * 60_000;
+const BANDS = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90];
+
+const VERDICTS = {
+  profitable: { label: 'Edge proven', className: 'text-vitae-green' },
+  losing: { label: 'Losing', className: 'text-vitae-red' },
+  unproven: { label: 'Not proven yet', className: 'text-vitae-yellow' },
+};
+const DOTS = { good: 'bg-vitae-green', bad: 'bg-vitae-red', note: 'bg-white/40' };
+
+function BucketTable({ title, rows }: { title: string; rows: Bucket[] }) {
+  const used = rows.filter((r) => r.trades > 0);
+  return (
+    <div className="glass-panel rounded-2xl p-4">
+      <SubHead>{title}</SubHead>
+      {used.length === 0 ? (
+        <p className="mt-3 text-sm text-white/60">No settled trades yet.</p>
+      ) : (
+        <table className="mt-2 w-full text-left text-sm">
+          <thead className="text-[10px] uppercase tracking-[0.15em] text-white/60">
+            <tr>
+              <th className="py-1.5 font-medium" />
+              <th className="py-1.5 text-right font-medium">Trades</th>
+              <th className="py-1.5 text-right font-medium">Won</th>
+              <th className="py-1.5 text-right font-medium">Needs</th>
+              <th className="py-1.5 text-right font-medium">Net</th>
+            </tr>
+          </thead>
+          <tbody>
+            {used.map((r) => {
+              const short = r.winRate != null && r.needs != null && r.winRate < r.needs;
+              return (
+                <tr key={r.key} className="border-t border-white/10 text-white/80">
+                  <td className="py-1.5">{r.label}</td>
+                  <td className="py-1.5 text-right">{r.trades}</td>
+                  <td
+                    className={`py-1.5 text-right ${short ? 'text-vitae-red' : 'text-vitae-green'}`}
+                  >
+                    {pct(r.winRate)}
+                  </td>
+                  <td className="py-1.5 text-right text-white/60">{pct(r.needs)}</td>
+                  <td className={`py-1.5 text-right font-semibold ${tone(r.pnlCents)}`}>
+                    {signedDollars(r.pnlCents)}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
+function Grid({ calibration }: { calibration: Calibration }) {
+  const times = [...new Set(calibration.cells.map((c) => c.secsLeft))].sort((a, b) => b - a);
+  const at = (secs: number, lo: number) =>
+    calibration.cells.find((c) => c.secsLeft === secs && c.priceLo === lo) ?? null;
+  return (
+    <div className="glass-panel overflow-x-auto rounded-2xl p-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <SubHead>
+          The market&apos;s record · {calibration.windows.toLocaleString('en-US')} windows
+        </SubHead>
+        <p className="text-[11px] text-white/60">updated {hst(calibration.asOf)}</p>
+      </div>
+      <table className="mt-3 w-full min-w-[860px] border-separate border-spacing-1 text-center text-xs">
+        <thead className="text-[10px] uppercase tracking-[0.12em] text-white/60">
+          <tr>
+            <th className="w-20 text-left font-medium">Time left</th>
+            {BANDS.map((lo) => (
+              <th key={lo} className="font-medium">
+                {lo === 0 ? '1' : lo}–{lo + 9}¢
+              </th>
+            ))}
+          </tr>
+          <tr>
+            <th />
+            <th colSpan={3} className="font-medium text-vitae-magenta">
+              ← reversals: the side the market has written off
+            </th>
+            <th colSpan={4} />
+            <th colSpan={3} className="font-medium text-white/60">
+              favourites →
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {times.map((secs) => (
+            <tr key={secs}>
+              <th className="text-left text-sm font-medium text-white/80">{secs / 60} min</th>
+              {BANDS.map((lo) => {
+                const c = at(secs, lo);
+                if (!c)
+                  return (
+                    <td key={lo} className="rounded-md bg-white/[0.03] py-2 text-white/35">
+                      —
+                    </td>
+                  );
+                const signal = cellSignal(c);
+                const box =
+                  signal === 'edge'
+                    ? 'bg-vitae-green/20 ring-1 ring-vitae-green/60'
+                    : signal === 'trap'
+                      ? 'bg-vitae-red/20 ring-1 ring-vitae-red/50'
+                      : 'bg-white/[0.04]';
+                return (
+                  <td
+                    key={lo}
+                    className={`rounded-md px-1 py-1.5 ${box} ${signal === 'thin' ? 'opacity-45' : ''}`}
+                    title={`${c.n} times · average ask ${c.avgAskCents.toFixed(1)}¢ · won ${c.winPct.toFixed(1)}%`}
+                  >
+                    <span className="block text-sm font-semibold text-white">
+                      {c.winPct.toFixed(0)}%
+                    </span>
+                    <span
+                      className={`block text-[10px] ${tone(signal === 'thin' ? null : c.evCents)}`}
+                    >
+                      {c.evCents >= 0 ? '+' : '−'}
+                      {Math.abs(c.evCents).toFixed(1)}¢
+                    </span>
+                    <span className="block text-[9px] text-white/45">n {c.n}</span>
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="mt-3 max-w-4xl text-[11px] leading-relaxed text-white/60">
+        Each cell: how often a side asking that price, with that long left, went on to win; then the
+        profit per contract from buying it at the ask after the fee. A fair market shows the win
+        rate matching the price and a small minus. Green and red cells stand two standard errors
+        clear of break-even on {CALIBRATION_MIN_SAMPLE}+ samples; faded cells are too thin to read.
+        One reading per window per row, from the bot&apos;s own heartbeats.
+      </p>
+    </div>
+  );
+}
+
+export default function PatternLab({ trades }: { trades: Trade[] }) {
+  const [calibration, setCalibration] = useState<Calibration | null>(null);
+  const [problem, setProblem] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const res = await fetch('/api/kalshirust/patterns');
+        const body = (await res.json()) as Calibration & { error?: string };
+        if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+        if (!cancelled) {
+          setCalibration(body);
+          setProblem('');
+        }
+      } catch (e) {
+        if (!cancelled) setProblem(e instanceof Error ? e.message : 'Could not load the record.');
+      }
+    };
+    void load();
+    const timer = window.setInterval(() => void load(), REFRESH_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  const own = useMemo(
+    () => trades.filter((t) => t.source === 'bot' && t.ticker?.startsWith('KXBTC15M')),
+    [trades],
+  );
+  const edge = useMemo(() => edgeMath(own), [own]);
+  const cuts = useMemo(() => breakdowns(own), [own]);
+  const paper = useMemo(() => paperIdeas(trades), [trades]);
+  const notes = useMemo(
+    () => findings(edge, cuts, calibration?.cells ?? []),
+    [edge, cuts, calibration],
+  );
+  const verdict = VERDICTS[edge.verdict];
+  const range = edge.winRateRange;
+  const scale = (x: number | null) => `${Math.min(100, Math.max(0, (x ?? 0) * 100))}%`;
+
+  return (
+    <div className="space-y-4">
+      <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
+        <div className="glass-panel rounded-2xl p-5">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <SubHead>Do the wins pay for the losses?</SubHead>
+            <p className={`text-sm font-semibold uppercase tracking-[0.15em] ${verdict.className}`}>
+              {edge.settled ? verdict.label : 'No trades yet'}
+            </p>
+          </div>
+          <div className="mt-6" aria-hidden={edge.settled === 0}>
+            <div className="relative h-3 rounded-full bg-white/10">
+              {range && (
+                <div
+                  className="absolute inset-y-0 rounded-full bg-white/25"
+                  style={{ left: scale(range.low), width: `${(range.high - range.low) * 100}%` }}
+                />
+              )}
+              {edge.breakEvenWinRate != null && (
+                <div
+                  className="absolute -inset-y-2 w-0.5 bg-vitae-yellow"
+                  style={{ left: scale(edge.breakEvenWinRate) }}
+                />
+              )}
+              {edge.winRate != null && (
+                <div
+                  className={`absolute top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-black ${edge.margin != null && edge.margin >= 0 ? 'bg-vitae-green' : 'bg-vitae-red'}`}
+                  style={{ left: scale(edge.winRate) }}
+                />
+              )}
+            </div>
+            <div className="mt-3 flex flex-wrap gap-x-6 gap-y-1 text-xs text-white/60">
+              <span>
+                <span
+                  className={
+                    edge.margin != null && edge.margin >= 0 ? 'text-vitae-green' : 'text-vitae-red'
+                  }
+                >
+                  ●
+                </span>{' '}
+                win rate {pct(edge.winRate, 1)}
+              </span>
+              <span>
+                <span className="text-vitae-yellow">|</span> break-even{' '}
+                {pct(edge.breakEvenWinRate, 1)}
+              </span>
+              {range && (
+                <span>
+                  <span className="text-white/40">▬</span> likely true rate {pct(range.low)}–
+                  {pct(range.high)}
+                </span>
+              )}
+            </div>
+          </div>
+          <div className="mt-5 grid gap-3 sm:grid-cols-4">
+            <Stat
+              label="Average win"
+              value={edge.avgWinCents == null ? '—' : signedDollars(Math.round(edge.avgWinCents))}
+              toneClass="text-vitae-green"
+            />
+            <Stat
+              label="Average loss"
+              value={
+                edge.avgLossCents == null ? '—' : signedDollars(-Math.round(edge.avgLossCents))
+              }
+              toneClass="text-vitae-red"
+            />
+            <Stat
+              label="Wins to cover a loss"
+              value={edge.winsPerLoss == null ? '—' : edge.winsPerLoss.toFixed(1)}
+            />
+            <Stat
+              label="Per trade"
+              value={
+                edge.expectancyCents == null ? '—' : signedDollars(Math.round(edge.expectancyCents))
+              }
+              sub={edge.settled ? `fees ${signedDollars(-edge.feesCents)} total` : undefined}
+              toneClass={tone(edge.expectancyCents)}
+            />
+          </div>
+        </div>
+
+        <div className="glass-panel rounded-2xl p-5">
+          <SubHead>What the data says</SubHead>
+          <ul className="mt-3 space-y-2.5 text-sm leading-relaxed text-white/80">
+            {notes.map((f) => (
+              <li key={f.text} className="flex gap-2.5">
+                <span
+                  className={`mt-2 h-1.5 w-1.5 shrink-0 rounded-full ${DOTS[f.tone]}`}
+                  aria-hidden
+                />
+                {f.text}
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <BucketTable title="By price paid" rows={cuts.byPrice} />
+        <BucketTable title="By entry time" rows={cuts.byEntry} />
+        <BucketTable title="By direction" rows={cuts.bySide} />
+        <BucketTable title="By BTC distance from strike" rows={cuts.byGap} />
+        <BucketTable title="By time of day" rows={cuts.byHour} />
+        <BucketTable title="By rule" rows={cuts.byRule} />
+        <BucketTable title="Paper ideas (no real money, after fees)" rows={paper} />
+      </div>
+      <p className="text-[11px] text-white/60">
+        “Needs” is the win rate that pays for the price and fee in that row. Red means the row is
+        winning less often than it needs to.
+      </p>
+
+      {calibration ? (
+        <Grid calibration={calibration} />
+      ) : (
+        <p className="glass-panel rounded-2xl px-4 py-5 text-sm text-white/60">
+          {problem
+            ? `The market's record is not available: ${problem}`
+            : 'Loading the market’s record…'}
+        </p>
+      )}
+    </div>
+  );
+}
