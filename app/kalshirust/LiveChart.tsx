@@ -16,6 +16,7 @@ import {
 import { windowCloseMs, type LedgerRow } from '@/lib/kalshirust-patterns';
 import { useCoinbaseTicker } from '../kalshi/useFeeds';
 import kalshiStyles from '../kalshi/kalshi.module.css';
+import BuyPanel from './BuyPanel';
 import {
   cents,
   clock,
@@ -206,7 +207,12 @@ export default function LiveChart({
     () =>
       trades.filter((t) => {
         const at = Date.parse(t.at);
-        return t.source === 'bot' && t.ticker?.startsWith('KXBTC15M') && at >= x0 && at <= x1;
+        return (
+          (t.source === 'bot' || t.source === 'manual') &&
+          t.ticker?.startsWith('KXBTC15M') &&
+          at >= x0 &&
+          at <= x1
+        );
       }),
     [trades, x0, x1],
   );
@@ -357,6 +363,8 @@ export default function LiveChart({
           </div>
         </div>
       </div>
+
+      <BuyPanel ticker={currentTicker} upCents={upCents} downCents={downCents} left={left} />
 
       <div className="relative mt-4">
         {!view ? (

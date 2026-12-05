@@ -88,6 +88,24 @@ impl Supa {
         });
     }
 
+    /// Rows from a PostgREST path, or None on any failure.
+    pub async fn get_json(&self, path: &str) -> Option<Value> {
+        let resp = self.req(reqwest::Method::GET, path).send().await.ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        resp.json().await.ok()
+    }
+
+    /// Update the rows a PostgREST path selects and return them, or None on any failure.
+    pub async fn patch_returning(&self, path: &str, row: Value) -> Option<Value> {
+        let resp = self.req(reqwest::Method::PATCH, path).header("Prefer", "return=representation").json(&row).send().await.ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        resp.json().await.ok()
+    }
+
     /// Current mode from kalshirust_config, or None on any failure.
     pub async fn mode(&self) -> Option<String> {
         let v: Value = self

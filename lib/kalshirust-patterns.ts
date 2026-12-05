@@ -244,7 +244,8 @@ export const windowCloseMs = (ms: number) => Math.round(ms / QUARTER_MS) * QUART
 export function ledgerRows(windows: WindowRow[], trades: Trade[]): LedgerRow[] {
   const byTicker = new Map<string, Trade[]>();
   for (const t of trades) {
-    if (t.source !== 'bot' || !t.ticker?.startsWith(BTC_WINDOW)) continue;
+    if ((t.source !== 'bot' && t.source !== 'manual') || !t.ticker?.startsWith(BTC_WINDOW))
+      continue;
     byTicker.set(t.ticker, [...(byTicker.get(t.ticker) ?? []), t]);
   }
   const oldestFirst = (ts: Trade[]) => [...ts].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));

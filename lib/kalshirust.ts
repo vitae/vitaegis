@@ -2,7 +2,7 @@
 
 export type RustMode = 'NORMAL' | 'RISK';
 export type RustSide = 'yes' | 'no';
-export type RustSource = 'bot' | 'sniper' | 'ufc' | 'shadow';
+export type RustSource = 'bot' | 'sniper' | 'ufc' | 'shadow' | 'manual';
 export type RustEventSource = RustSource | 'backtest';
 export type StrikeType = 'greater' | 'less' | 'between' | 'greater_or_equal';
 
@@ -556,7 +556,9 @@ export function summarize(events: KalshirustEvent[], now = Date.now()): Summary 
             ? 'ufc'
             : e.source === 'shadow'
               ? 'shadow'
-              : 'bot';
+              : e.source === 'manual'
+                ? 'manual'
+                : 'bot';
       const secondsToClose = num(e.seconds_to_close);
       return {
         id: e.id,
@@ -569,7 +571,9 @@ export function summarize(events: KalshirustEvent[], now = Date.now()): Summary 
         closeTime: e.close_time,
         secondsToClose,
         enteredAfterOpenSecs:
-          source === 'bot' && e.ticker?.startsWith('KXBTC15M') && secondsToClose != null
+          (source === 'bot' || source === 'manual') &&
+          e.ticker?.startsWith('KXBTC15M') &&
+          secondsToClose != null
             ? WINDOW_SECS - secondsToClose
             : null,
         ...prediction(e),
@@ -593,6 +597,7 @@ export function summarize(events: KalshirustEvent[], now = Date.now()): Summary 
       sniper: tally(trades.filter((t) => t.source === 'sniper')),
       ufc: tally(trades.filter((t) => t.source === 'ufc')),
       shadow: tally(trades.filter((t) => t.source === 'shadow')),
+      manual: tally(trades.filter((t) => t.source === 'manual')),
     },
     bySlot: {
       fav: tally(trades.filter((t) => t.slot === 'fav')),

@@ -504,8 +504,8 @@ function Controls({
           aria-pressed={risk}
           className={`rounded-2xl px-6 py-3 text-lg font-bold uppercase tracking-[0.2em] transition disabled:opacity-60 ${
             risk
-              ? `bg-vitae-red text-white ${styles.riskOn}`
-              : 'border-2 border-vitae-red bg-vitae-red/10 text-vitae-red hover:bg-vitae-red hover:text-white'
+              ? `bg-vitae-yellow text-black ${styles.riskOn}`
+              : 'border-2 border-vitae-yellow bg-vitae-yellow/10 text-vitae-yellow hover:bg-vitae-yellow hover:text-black'
           }`}
         >
           {risk ? 'RISK ON' : 'RISK'}

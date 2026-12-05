@@ -211,7 +211,8 @@ pub fn reconcile(fills: &[Fill], settlements: &[Settlement], book: &[Trade], sin
     }
 
     let mut unknown: BTreeMap<&str, usize> = BTreeMap::new();
-    let known: Vec<&str> = live.iter().filter_map(|t| t.order_id.as_deref()).collect();
+    // Orders placed from the site's Buy buttons are in the book under source "manual" and count as recorded.
+    let known: Vec<&str> = book.iter().filter(|t| t.live() && t.placed_ts >= since).filter_map(|t| t.order_id.as_deref()).collect();
     for f in fills.iter().filter(|f| f.ticker.starts_with(SERIES_PREFIX) && now - f.ts > RECORD_GRACE_SECS) {
         if !known.contains(&f.order_id.as_str()) {
             *unknown.entry(f.ticker.as_str()).or_default() += 1;

@@ -1094,6 +1094,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
+    if let Some(s) = ctx.supa.clone() {
+        tokio::spawn(manual_orders_loop(ctx.clone(), s, spot_rx.clone()));
+    }
+
     // Mode: the HUD's RISK button writes kalshirust_config; poll it every 10 s.
     if let Some(s) = ctx.supa.clone() {
         let c = ctx.clone();
@@ -1919,6 +1923,112 @@ async fn enter(
     true
 }
 
+/// The Buy UP / Buy DOWN buttons on the site queue rows in `kalshirust_orders`; this loop places each one once,
+/// live only, as an immediate-or-cancel order near the ask, and writes back what happened. The stakes the site
+/// may ask for are fixed, and a request older than MANUAL_MAX_AGE_SECS is refused, not bought late.
+const MANUAL_DOLLARS: [f64; 3] = [5.0, 10.0, 20.0];
+const MANUAL_MAX_AGE_SECS: i64 = 20;
+
+async fn manual_orders_loop(ctx: Arc<Ctx>, supa: Supa, spot_rx: tokio::sync::watch::Receiver<f64>) {
+    loop {
+        sleep(Duration::from_secs(1)).await;
+        let Some(rows) = supa.get_json("kalshirust_orders?status=eq.pending&order=created_at.asc&limit=5").await else { continue };
+        for row in rows.as_array().into_iter().flatten() {
+            let Some(id) = row["id"].as_str() else { continue };
+            let claimed = supa.patch_returning(&format!("kalshirust_orders?id=eq.{}&status=eq.pending", id), json!({ "status": "placing" })).await;
+            if claimed.as_ref().and_then(|v| v.as_array()).map_or(true, |a| a.is_empty()) {
+                continue;
+            }
+            let spot = *spot_rx.borrow();
+            let mut patch = match manual_order(&ctx, row, spot).await {
+                Ok(done) => done,
+                Err(message) => json!({ "status": "failed", "message": message }),
+            };
+            println!("[MANUAL] order {} -> {}", id, patch);
+            patch["updated_at"] = json!(chrono::Utc::now().to_rfc3339());
+            supa.patch_returning(&format!("kalshirust_orders?id=eq.{}", id), patch).await;
+        }
+    }
+}
+
+/// What a queued request asks for, if it is one this bot will place: (ticker, side, dollars).
+fn manual_request(row: &serde_json::Value, now: i64) -> Result<(String, Side, f64), String> {
+    let ticker = row["ticker"].as_str().filter(|t| t.starts_with("KXBTC15M-")).ok_or("not a 15 minute BTC market")?;
+    let side = match row["side"].as_str() {
+        Some("yes") => Side::Yes,
+        Some("no") => Side::No,
+        _ => return Err("side must be yes or no".into()),
+    };
+    let dollars = row["dollars"].as_f64().or_else(|| row["dollars"].as_str().and_then(|d| d.parse().ok())).filter(|d| MANUAL_DOLLARS.contains(d)).ok_or("stake must be 5, 10 or 20 dollars")?;
+    let asked = row["created_at"].as_str().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).map(|d| d.timestamp()).ok_or("no request time")?;
+    if now - asked > MANUAL_MAX_AGE_SECS {
+        return Err(format!("request was {} seconds old, not placed", now - asked));
+    }
+    Ok((ticker.to_string(), side, dollars))
+}
+
+async fn manual_order(ctx: &Arc<Ctx>, row: &serde_json::Value, spot: f64) -> Result<serde_json::Value, String> {
+    let now = chrono::Utc::now().timestamp();
+    let (ticker, side, dollars) = manual_request(row, now)?;
+    if !ctx.is_live() {
+        return Err("the bot is in paper mode".into());
+    }
+    let v: serde_json::Value = ctx.client.get(format!("{}/markets/{}", ctx.rest_base, ticker)).send().await.map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
+    let m = &v["market"];
+    let ask = match side {
+        Side::Yes => price_field(m, "yes_ask_dollars", "yes_ask"),
+        Side::No => price_field(m, "no_ask_dollars", "no_ask"),
+    }
+    .ok_or("no ask is quoted on that side")?;
+    let close_ts = m["close_time"].as_str().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).map(|d| d.timestamp()).ok_or("no close time")?;
+    if close_ts - now < 5 {
+        return Err("the window is closing".into());
+    }
+    let limit = ioc_limit(ask);
+    let count = (dollars / limit).floor() as u32;
+    if count < 1 {
+        return Err(format!("${:.0} buys no contract at {:.0}c", dollars, limit * 100.0));
+    }
+    let client_order_id = format!("manual-{}-{}", ticker, chrono::Utc::now().timestamp_millis());
+    let fill = place_order(ctx, &ticker, side, limit, count, &client_order_id, None).await.map_err(|e| e.to_string())?;
+    if fill.filled <= 0.0 {
+        return Err(format!("no fill up to {:.0}c, the ask was {:.0}c", limit * 100.0, ask * 100.0));
+    }
+    let count = (fill.filled.round() as u32).max(1);
+    let price = fill.average_price.map_or(limit, |avg| v2_fill_cost(side, avg, limit));
+    let fee = fill.fee_per_contract.map_or_else(|| order_fee(price, count), |per| per * fill.filled);
+    let p_yes = match side { Side::Yes => price, Side::No => 1.0 - price };
+    ctx.book.lock().await.record(
+        Trade {
+            mode: ctx.mode_label(),
+            source: "manual".into(),
+            ticker: ticker.clone(),
+            title: "BTC 15 min (manual)".to_string(),
+            side: side.as_str().into(),
+            price,
+            count,
+            cost: count as f64 * price,
+            fee,
+            model_prob: p_yes,
+            gbm_prob: p_yes,
+            momentum: 0.0,
+            edge_cents: 0.0,
+            spot,
+            strike: m["floor_strike"].as_f64().unwrap_or(0.0),
+            placed_ts: now,
+            close_ts,
+            client_order_id,
+            order_id: Some(fill.order_id.clone()),
+            result: None,
+            pnl: None,
+            note: String::new(),
+        },
+        ctx.supa.as_ref(),
+        &format!("manual buy | ${:.0} from the site | {:.0}s left", dollars, (close_ts - now) as f64),
+    );
+    Ok(json!({ "status": "filled", "price_cents": (price * 100.0).round() as i64, "count": count, "order_id": fill.order_id, "message": format!("bought {} x{} at {:.0}c, fee ${:.2}", side.as_str().to_uppercase(), count, price * 100.0, fee) }))
+}
+
 /// Kalshi's taker fee on `count` contracts at `price`, rounded up to the cent as Kalshi charges it.
 fn order_fee(price: f64, count: u32) -> f64 {
     (taker_fee(price) * count as f64 * 100.0 - 1e-9).ceil() / 100.0
@@ -2239,6 +2349,21 @@ mod tests {
         assert!(fav_gap_ok(43_630.0, 43_700.0));
         assert!(!fav_gap_ok(43_740.0, 43_700.0));
         assert!(!fav_gap_ok(43_700.0, 0.0));
+    }
+
+    #[test]
+    fn a_site_order_is_placed_only_for_a_fixed_stake_on_a_btc_window_while_fresh() {
+        let now = 1_796_300_000;
+        let at = |secs_ago: i64| chrono::DateTime::from_timestamp(now - secs_ago, 0).unwrap().to_rfc3339();
+        let row = |ticker: &str, side: &str, dollars: f64, secs_ago: i64| json!({ "ticker": ticker, "side": side, "dollars": dollars, "created_at": at(secs_ago) });
+        let (ticker, side, dollars) = manual_request(&row("KXBTC15M-26DEC051715-15", "no", 10.0, 3), now).unwrap();
+        assert!(ticker == "KXBTC15M-26DEC051715-15" && matches!(side, Side::No) && dollars == 10.0);
+        assert!(manual_request(&json!({ "ticker": "KXBTC15M-X", "side": "yes", "dollars": "20", "created_at": at(1) }), now).is_ok());
+        assert!(manual_request(&row("KXBTC15M-X", "yes", 50.0, 1), now).is_err());
+        assert!(manual_request(&row("KXBTC15M-X", "yes", 7.0, 1), now).is_err());
+        assert!(manual_request(&row("KXUFCFIGHT-X", "yes", 5.0, 1), now).is_err());
+        assert!(manual_request(&row("KXBTC15M-X", "up", 5.0, 1), now).is_err());
+        assert!(manual_request(&row("KXBTC15M-X", "yes", 5.0, MANUAL_MAX_AGE_SECS + 1), now).is_err());
     }
 
     #[test]
