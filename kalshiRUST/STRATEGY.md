@@ -77,6 +77,16 @@ Break-even is about 96% wins and one loss costs about 25 wins, so the $10 daily 
 and the hours were chosen on the data they are scored on. The user chose to go live on Dec 4 before the
 200-trade paper record; judge it on 200 live trades.
 
+**The tuner (live from Dec 5).** `research/tuner.py` runs every hour on the VPS (`kalshi-tuner.timer`). It
+replays both live rules on the bot's own quotes from the last 30 days, reads the settled live trades of the
+last 14 days from `trades.jsonl`, and writes `adaptive.json` beside it; the bot reads that file before every
+window and logs `[ADAPT]` when it differs from the built-in rules. What it can change: each 6-hour UTC block
+of the early favourite goes off after 2 or more losses and a loss paying 1c more over 25+ replay trades, and
+comes back when that no longer holds; a whole rule goes off when 30+ replay trades lose paying 1c more, or
+when its live trades (30 for the favourite, 20 for the sharp rise) are down over 14 days. What it cannot
+change: stakes, price bands, the stops, or anything when its file is missing, broken or over 6 hours old,
+in which case the bot uses the built-in rules. Its hourly report is `sudo journalctl -u kalshi-tuner`.
+
 **Dec 4 read: what the market pays for.** On the same 1,193 windows of quotes, buying any side from 20c to 94c
 at the ask loses $0.02 to $0.37 per $5 after fees in every time bucket. Sides at 5c or less won 3.7% (34 of
 921) and at 6-10c 7.7%, both below their price. Speed of the fall, the earlier high, the hour, volatility,
@@ -136,3 +146,11 @@ DOGE and others. On 7-13 days of public data none of them carries either rule: E
 spread at the last minute against 1c on BTC), the wide rule loses on XRP (-$0.34 a trade) and SOL (-$0.18)
 and is flat on DOGE, and the narrow rule is positive on SOL and XRP only in windows that mostly have no
 quote in the last minute. BTC is the only market with the depth for this.
+
+## Dec 5: the balance the bot can spend
+
+Kalshi keeps one balance per exchange. KXBTC15M trades on exchange 2. On Dec 5 the account total was $24.92 with $24.50 on exchange 0 and $0.42 on exchange 2, and every order was refused for insufficient balance. The bot now reads the exchange 2 balance for stake sizing and for the deposit wait. Funds have to be moved to that balance by hand.
+
+## Dec 5: doubling the stake on the surest trades
+
+Tested on the 129 early favourite replay trades. No subset is proven safer. Entries with more than 10 minutes left won 34 of 34 in all hours, but 34 straight wins still allows a true rate near 92% and break-even is 97%. Distance from the strike does not help: two of the four losses were 0.6% away. One loss at a $10 stake costs about $9.70, or about 45 wins. Not adopted. Revisit after 100 live trades.

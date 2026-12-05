@@ -71,6 +71,10 @@ const FAV_P_WIN: f64 = 0.99;
 const FAV_CUSHION: f64 = 0.01;
 const FAV_RETRY_SECS: i64 = 10;
 const FAV_MAX_ATTEMPTS: u32 = 3;
+/// The Kalshi exchange KXBTC15M trades on (`exchange_index` on the market and the series).
+const BTC_EXCHANGE_INDEX: i64 = 2;
+/// A tuner file older than this is ignored, so a tuner that died cannot hold an old decision in place.
+const ADAPTIVE_MAX_AGE_SECS: i64 = 6 * 3600;
 /// A live stake is this share of the Kalshi balance, capped by the mode's max (MAX_ORDER_DOLLARS): $30
 /// funds $4.50 trades and a losing run shrinks the stake instead of emptying the account. STAKE_FRACTION.
 const STAKE_FRACTION_DEFAULT: f64 = 0.15;
@@ -351,9 +355,39 @@ fn fav_entry(yes_bid: f64, yes_ask: f64) -> Option<models::Edge> {
 }
 
 /// Whether the window closing at `close_ts` opens outside the hours the early favourite skips.
-fn fav_hour_ok(close_ts: i64) -> bool {
+fn fav_hour_ok(close_ts: i64, skip_hours: &[u32]) -> bool {
     use chrono::Timelike;
-    chrono::DateTime::from_timestamp(close_ts - 900, 0).map_or(false, |d| !FAV_SKIP_UTC_HOURS.contains(&d.hour()))
+    chrono::DateTime::from_timestamp(close_ts - 900, 0).map_or(false, |d| !skip_hours.contains(&d.hour()))
+}
+
+/// What the hourly tuner (`research/tuner.py`) decided from the recent quotes and live trades: which
+/// rules trade and which UTC hours the early favourite skips. It never touches a stake.
+#[derive(Debug, Clone, PartialEq)]
+struct Adaptive {
+    fav_enabled: bool,
+    fav_skip_hours: Vec<u32>,
+    sharp_enabled: bool,
+}
+
+impl Default for Adaptive {
+    fn default() -> Self {
+        Self { fav_enabled: true, fav_skip_hours: FAV_SKIP_UTC_HOURS.collect(), sharp_enabled: true }
+    }
+}
+
+/// The tuner's file, or the built-in rules when it is missing, unreadable or older than `ADAPTIVE_MAX_AGE_SECS`.
+fn adaptive_from_json(txt: &str, now: i64) -> Adaptive {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(txt) else { return Adaptive::default() };
+    let fresh = v["generated_ts"].as_i64().map_or(false, |t| now - t <= ADAPTIVE_MAX_AGE_SECS && t <= now + 60);
+    let hours = v["fav_skip_hours"].as_array().map(|a| a.iter().filter_map(|h| h.as_u64()).filter(|h| *h < 24).map(|h| h as u32).collect::<Vec<_>>());
+    match (fresh, v["fav_enabled"].as_bool(), hours, v["sharp_enabled"].as_bool()) {
+        (true, Some(fav_enabled), Some(fav_skip_hours), Some(sharp_enabled)) => Adaptive { fav_enabled, fav_skip_hours, sharp_enabled },
+        _ => Adaptive::default(),
+    }
+}
+
+fn load_adaptive(now: i64) -> Adaptive {
+    std::fs::read_to_string("adaptive.json").map_or_else(|_| Adaptive::default(), |t| adaptive_from_json(&t, now))
 }
 
 /// The most a live early favourite order pays: 1c over the ask, never past the top of the band.
@@ -601,7 +635,19 @@ async fn kalshi_get(client: &reqwest::Client, rest_base: &str, api_key_id: &str,
 
 async fn kalshi_balance(client: &reqwest::Client, rest_base: &str, api_key_id: &str, pem_path: &str) -> Result<f64, Box<dyn std::error::Error>> {
     let v = kalshi_get(client, rest_base, api_key_id, pem_path, "/portfolio/balance").await?;
-    Ok(v["balance_dollars"].as_str().and_then(|s| s.parse::<f64>().ok()).or_else(|| v["balance"].as_f64().map(|c| c / 100.0)).unwrap_or(0.0))
+    Ok(spendable_balance(&v))
+}
+
+/// The cash this bot can spend. Kalshi keeps a separate balance for each exchange and KXBTC15M trades on
+/// exchange 2, so the account total overstates it: on Dec 5 the total read $25.53 with $1.03 on exchange 2,
+/// and a $2.88 order was refused for insufficient balance. Falls back to the total when there is no breakdown.
+fn spendable_balance(v: &serde_json::Value) -> f64 {
+    let bucket = v["balance_breakdown"].as_array().and_then(|a| a.iter().find(|b| b["exchange_index"].as_i64() == Some(BTC_EXCHANGE_INDEX)));
+    bucket
+        .and_then(|b| b["balance"].as_str().and_then(|s| s.parse::<f64>().ok()).or_else(|| b["balance"].as_f64()))
+        .or_else(|| v["balance_dollars"].as_str().and_then(|s| s.parse::<f64>().ok()))
+        .or_else(|| v["balance"].as_f64().map(|c| c / 100.0))
+        .unwrap_or(0.0)
 }
 
 impl Ctx {
@@ -1048,6 +1094,10 @@ async fn run_window(
     let mut veto_logged = false;
     let mut sharp_next = 0usize;
     let mut fav_attempts = 0u32;
+    let adaptive = load_adaptive(chrono::Utc::now().timestamp());
+    if adaptive != Adaptive::default() {
+        println!("[ADAPT] {} | tuner settings: early favourite {}, skipping UTC hours {:?} | sharp rise {}", ticker, if adaptive.fav_enabled { "on" } else { "off" }, adaptive.fav_skip_hours, if adaptive.sharp_enabled { "on" } else { "off" });
+    }
     let mut last_fav_attempt = 0i64;
     let mut mid_samples: VecDeque<(i64, f64)> = VecDeque::new();
     let mut falling_logged = false;
@@ -1114,7 +1164,7 @@ async fn run_window(
         }
 
         // ---- early favourite slot -----------------------------------------------------
-        if mode.sharp_slot && fav_attempts < FAV_MAX_ATTEMPTS && rem >= FAV_MIN_SECS_LEFT && fav_hour_ok(close_ts) && now - last_fav_attempt >= FAV_RETRY_SECS {
+        if mode.sharp_slot && adaptive.fav_enabled && fav_attempts < FAV_MAX_ATTEMPTS && rem >= FAV_MIN_SECS_LEFT && fav_hour_ok(close_ts, &adaptive.fav_skip_hours) && now - last_fav_attempt >= FAV_RETRY_SECS {
             if let Some(edge) = yes_bid.zip(yes_ask).and_then(|(bid, ask)| fav_entry(bid, ask)) {
                 let balance = *ctx.balance.lock().unwrap();
                 let dollars = live_stake(mode.max_order_dollars, ctx.is_live(), ctx.stake_fraction, balance);
@@ -1132,7 +1182,7 @@ async fn run_window(
         }
 
         // ---- sharp-rise slot ----------------------------------------------------------
-        if mode.sharp_slot && sharp_next < SHARP_CHECKS_SECS_LEFT.len() && rem <= SHARP_CHECKS_SECS_LEFT[sharp_next] {
+        if mode.sharp_slot && adaptive.sharp_enabled && sharp_next < SHARP_CHECKS_SECS_LEFT.len() && rem <= SHARP_CHECKS_SECS_LEFT[sharp_next] {
             let on_time = rem >= SHARP_CHECKS_SECS_LEFT[sharp_next] - SHARP_SLACK_SECS as f64;
             sharp_next += 1;
             let trend = ctx.strikes.lock().unwrap().hour_trend(close_ts, strike);
@@ -1614,11 +1664,36 @@ mod tests {
     #[test]
     fn the_early_favourite_skips_windows_that_open_from_12_to_18_utc() {
         let open = |h: i64, m: i64| 1_796_256_000 + h * 3600 + m * 60 + 900;
-        assert!(fav_hour_ok(open(11, 45)));
-        assert!(!fav_hour_ok(open(12, 0)));
-        assert!(!fav_hour_ok(open(17, 45)));
-        assert!(fav_hour_ok(open(18, 0)));
-        assert!(fav_hour_ok(open(0, 0)));
+        let skip = Adaptive::default().fav_skip_hours;
+        assert!(fav_hour_ok(open(11, 45), &skip));
+        assert!(!fav_hour_ok(open(12, 0), &skip));
+        assert!(!fav_hour_ok(open(17, 45), &skip));
+        assert!(fav_hour_ok(open(18, 0), &skip));
+        assert!(fav_hour_ok(open(0, 0), &skip));
+        assert!(fav_hour_ok(open(12, 0), &[]));
+    }
+
+    #[test]
+    fn the_balance_is_the_cash_on_the_exchange_the_btc_market_trades_on() {
+        let v = json!({"balance": 2491, "balance_dollars": "24.9155", "balance_breakdown": [
+            {"balance": "24.5000", "exchange_index": 0}, {"balance": "0.0000", "exchange_index": 1}, {"balance": "0.4155", "exchange_index": 2}]});
+        assert!((spendable_balance(&v) - 0.4155).abs() < 1e-9);
+        assert!((spendable_balance(&json!({"balance_dollars": "24.9155"})) - 24.9155).abs() < 1e-9);
+        assert!((spendable_balance(&json!({"balance": 2491})) - 24.91).abs() < 1e-9);
+        assert_eq!(spendable_balance(&json!({})), 0.0);
+    }
+
+    #[test]
+    fn the_tuner_file_sets_the_rules_only_while_it_is_fresh_and_complete() {
+        let now = 1_796_300_000;
+        let txt = |ts: i64| format!(r#"{{"generated_ts":{},"fav_enabled":true,"fav_skip_hours":[0,1,12],"sharp_enabled":false}}"#, ts);
+        let a = adaptive_from_json(&txt(now - 3600), now);
+        assert_eq!(a, Adaptive { fav_enabled: true, fav_skip_hours: vec![0, 1, 12], sharp_enabled: false });
+        assert_eq!(adaptive_from_json(&txt(now - ADAPTIVE_MAX_AGE_SECS - 1), now), Adaptive::default());
+        assert_eq!(adaptive_from_json(&txt(now + 3600), now), Adaptive::default());
+        assert_eq!(adaptive_from_json("not json", now), Adaptive::default());
+        assert_eq!(adaptive_from_json(r#"{"generated_ts":1796299000,"fav_enabled":false}"#, now), Adaptive::default());
+        assert_eq!(Adaptive::default().fav_skip_hours, vec![12, 13, 14, 15, 16, 17]);
     }
 
     #[test]

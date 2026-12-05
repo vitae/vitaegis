@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Hourly tuner for the KXBTC15M bot.
+
+Re-scores the live rules on the bot's own recent quotes and its settled live trades, then writes
+adaptive.json, which the bot reads before every window. It can only switch a rule off or on and
+move the early favourite's skipped hours; it never changes a stake or invents a rule.
+
+  journalctl -u kalshi-bot -o short-unix --since "-30 days" | python3 tuner.py DATA_DIR
+"""
+import sys, re, json, math, time, collections, datetime as dt
+
+DAYS = 30               # quotes scored
+STAKE = 5.0
+BLOCK_MIN_TRADES = 25   # replay trades a 6-hour block needs before its default can change
+BLOCK_OFF_LOSSES = 2    # a block goes off on this many losses and a loss paying 1c more
+RULE_MIN_TRADES = 30    # replay trades a rule needs before it can be switched off
+LIVE_DAYS = 14          # live trades counted
+LIVE_MIN_FAV = 30
+LIVE_MIN_SHARP = 20
+FAV_DEFAULT_OFF = {12}  # 12:00-18:00 UTC
+
+RX = re.compile(r'^(\d+\.\d+) \S+ \S+ \[TICK\] (\S+) \| (\d+)s left \| spot ([\d.]+) vs strike ([\d.]+) .*? \| yes (\S+)c/(\S+)c')
+
+def pnl(price_c, win):
+    p = price_c / 100.0
+    if not 0 < p < 1: return 0.0
+    n = math.floor(STAKE / p)
+    fee = math.ceil(0.07 * n * p * (1 - p) * 100 - 1e-9) / 100
+    return (n * (1 - p) - fee) if win else (-n * p - fee)
+
+def load_windows(lines, calib_path, now):
+    W = {}
+    for line in lines:
+        m = RX.match(line)
+        if not m: continue
+        ts, tk, secs, spot, strike, yb, ya = m.groups()
+        if yb == '-' or ya == '-': continue
+        ts = float(ts); secs = int(secs)
+        if ts < now - DAYS * 86400: continue
+        w = W.setdefault(tk, {'close': round((ts + secs) / 900) * 900, 'ticks': []})
+        w['strike'] = float(strike)
+        w['ticks'].append((secs, int(yb), int(ya)))
+    out = {}
+    try:
+        for line in open(calib_path):
+            try: j = json.loads(line)
+            except Exception: continue
+            out[j['ticker']] = j['settled'] >= j['strike']
+    except OSError: pass
+    byclose = {w['close']: w for w in W.values()}
+    L = []
+    for tk, w in W.items():
+        nxt = byclose.get(w['close'] + 900)
+        if tk in out: w['yes'] = out[tk]
+        elif nxt: w['yes'] = nxt['strike'] >= w['strike']
+        else: continue
+        if len(w['ticks']) >= 20: L.append(w)
+    L.sort(key=lambda w: w['close'])
+    return L, byclose
+
+def fav_trades(L):
+    tr = []
+    for w in L:
+        hour = dt.datetime.fromtimestamp(w['close'] - 900, dt.timezone.utc).hour
+        for secs, yb, ya in w['ticks']:
+            if secs < 480: continue
+            hit = None
+            if 95 <= ya <= 98: hit = ('yes', ya)
+            elif 95 <= 100 - yb <= 98: hit = ('no', 100 - yb)
+            if hit:
+                win = w['yes'] if hit[0] == 'yes' else not w['yes']
+                tr.append({'block': hour // 6 * 6, 'win': win, 'pnl': pnl(hit[1], win), 'pnl1': pnl(min(hit[1] + 1, 99), win)})
+                break
+    return tr
+
+def sharp_trades(L, byclose):
+    def at(w, target):
+        c = [t for t in w['ticks'] if target - 15 < t[0] <= target]
+        return c[0] if c else None
+    mid = lambda t: (t[1] + t[2]) / 2
+    tr = []
+    for w in L:
+        prev = byclose.get(w['close'] - 3600)
+        if not prev: continue
+        hour_move = w['strike'] - prev['strike']
+        if abs(hour_move) / w['strike'] >= 0.004: continue
+        for target in (300, 240, 180, 60):
+            now_, before, half = at(w, target), at(w, target + 60), at(w, target + 30)
+            if not now_ or not before: continue
+            rise = mid(now_) - mid(before); done = False
+            for side, r in (('yes', rise), ('no', -rise)):
+                if r < 25 or (side == 'yes') != (hour_move > 0): continue
+                ask = now_[2] if side == 'yes' else 100 - now_[1]
+                if not (30 <= ask <= 49 or 66 <= ask <= 82): continue
+                if half and (mid(now_) - mid(half)) * (1 if side == 'yes' else -1) <= -1: continue
+                win = w['yes'] if side == 'yes' else not w['yes']
+                tr.append({'win': win, 'pnl': pnl(ask, win), 'pnl1': pnl(min(ask + 1, 99), win)}); done = True; break
+            if done: break
+    return tr
+
+def live_trades(path, now):
+    fav, sharp = [], []
+    try:
+        for line in open(path):
+            try: t = json.loads(line)
+            except Exception: continue
+            if t.get('source', 'bot') != 'bot' or not str(t.get('mode', '')).startswith('LIVE') or t.get('pnl') is None: continue
+            if t.get('placed_ts', 0) < now - LIVE_DAYS * 86400: continue
+            note = t.get('note', '')
+            if 'early favourite' in note: fav.append(t['pnl'])
+            elif 'sharp-rise' in note: sharp.append(t['pnl'])
+    except OSError: pass
+    return fav, sharp
+
+def stat(tr):
+    n = len(tr)
+    return {'n': n, 'wins': sum(t['win'] for t in tr), 'pnl': round(sum(t['pnl'] for t in tr), 2), 'pnl1': round(sum(t['pnl1'] for t in tr), 2)}
+
+def decide(L, byclose, live_fav, live_sharp):
+    reasons = []
+    fav = fav_trades(L)
+    skip, blocks = [], {}
+    for b in (0, 6, 12, 18):
+        s = stat([t for t in fav if t['block'] == b]); blocks[str(b)] = s
+        on = b not in FAV_DEFAULT_OFF
+        if s['n'] >= BLOCK_MIN_TRADES:
+            on = not (s['n'] - s['wins'] >= BLOCK_OFF_LOSSES and s['pnl1'] < 0)
+        if not on: skip += list(range(b, b + 6))
+        reasons.append(f"favourite {b:02d}-{b+6:02d} UTC {'on' if on else 'off'}: {s['n']} trades, {s['wins']} wins, ${s['pnl1']:+.2f} paying 1c more")
+    kept = stat([t for t in fav if t['block'] not in {h // 6 * 6 for h in skip}])
+    fav_on = True
+    if kept['n'] >= RULE_MIN_TRADES and kept['pnl1'] < 0:
+        fav_on = False; reasons.append(f"favourite off: its kept hours lost ${-kept['pnl1']:.2f} over {kept['n']} replay trades")
+    if len(live_fav) >= LIVE_MIN_FAV and sum(live_fav) < 0:
+        fav_on = False; reasons.append(f"favourite off: {len(live_fav)} live trades in {LIVE_DAYS} days lost ${-sum(live_fav):.2f}")
+    sharp = stat(sharp_trades(L, byclose))
+    sharp_on = True
+    if sharp['n'] >= RULE_MIN_TRADES and sharp['pnl1'] < 0:
+        sharp_on = False
+    if len(live_sharp) >= LIVE_MIN_SHARP and sum(live_sharp) < 0:
+        sharp_on = False; reasons.append(f"sharp rise off: {len(live_sharp)} live trades in {LIVE_DAYS} days lost ${-sum(live_sharp):.2f}")
+    reasons.append(f"sharp rise {'on' if sharp_on else 'off'}: {sharp['n']} replay trades, {sharp['wins']} wins, ${sharp['pnl1']:+.2f} paying 1c more")
+    return {'fav_enabled': fav_on, 'fav_skip_hours': sorted(skip), 'sharp_enabled': sharp_on, 'reasons': reasons,
+            'stats': {'windows': len(L), 'fav_blocks': blocks, 'fav_kept': kept, 'sharp': sharp,
+                      'live_fav': {'n': len(live_fav), 'pnl': round(sum(live_fav), 2)}, 'live_sharp': {'n': len(live_sharp), 'pnl': round(sum(live_sharp), 2)}}}
+
+def main():
+    d = sys.argv[1] if len(sys.argv) > 1 else '.'
+    now = time.time()
+    L, byclose = load_windows(sys.stdin, d + '/settle_calib.jsonl', now)
+    live_fav, live_sharp = live_trades(d + '/trades.jsonl', now)
+    out = decide(L, byclose, live_fav, live_sharp)
+    out['generated_ts'] = int(now)
+    tmp = d + '/adaptive.json.tmp'
+    with open(tmp, 'w') as f: json.dump(out, f, indent=1)
+    import os; os.replace(tmp, d + '/adaptive.json')
+    print(f"[TUNER] {len(L)} windows | favourite {'ON' if out['fav_enabled'] else 'OFF'}, skipping hours {out['fav_skip_hours']} | sharp rise {'ON' if out['sharp_enabled'] else 'OFF'}")
+    for r in out['reasons']: print("[TUNER]  ", r)
+
+if __name__ == '__main__':
+    main()

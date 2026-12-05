@@ -47,6 +47,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).build()?;
 
     let bal = get(&client, base, &key_id, &pem, "/portfolio/balance").await?;
+    println!("balance fields: {}", bal);
     println!("balance: ${} | portfolio value: ${}", bal["balance_dollars"].as_str().unwrap_or("?"), bal["portfolio_value_dollars"].as_str().or(bal["portfolio_value"].as_str()).unwrap_or("?"));
 
     let orders = get(&client, base, &key_id, &pem, "/portfolio/orders?status=resting&limit=50").await?;

@@ -81,13 +81,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Buy whichever side is cheap in name only: a 1c bid on YES when YES trades high, or a
     // 1c NO (an ask at 0.99 on the YES book) when YES trades low. Neither can cross.
     let (side, price, label) = if yes_ask >= 0.5 { ("bid", "0.0100", "YES at 1c") } else { ("ask", "0.9900", "NO at 1c") };
-    println!("[2/4] market {} | yes ask {:.1}c | testing {}", ticker, yes_ask * 100.0, label);
+    // PREFLIGHT_CROSS=1 buys the side trading above 50c at its ask instead: a real fill, to test a crossing order.
+    let yes_bid: f64 = m["yes_bid_dollars"].as_str().and_then(|x| x.parse().ok()).unwrap_or(0.5);
+    let cross_price = if yes_ask >= 0.5 { format!("{:.4}", yes_ask) } else { format!("{:.4}", yes_bid) };
+    let cross = env::var("PREFLIGHT_CROSS").map_or(false, |v| v == "1");
+    let (price, label) = if cross { (cross_price.as_str(), "a real buy of the favourite at its quote") } else { (price, label) };
+    println!("[2/4] market {} | yes {:.1}c/{:.1}c | testing {} ({} at {})", ticker, yes_bid * 100.0, yes_ask * 100.0, label, side, price);
 
     let body = json!({
         "ticker": ticker,
         "client_order_id": format!("preflight-{}", chrono::Utc::now().timestamp_millis()),
         "side": side,
-        "count": "1.00",
+        "count": format!("{}.00", env::var("PREFLIGHT_COUNT").ok().and_then(|c| c.parse::<u32>().ok()).unwrap_or(1)),
         "price": price,
         "time_in_force": "immediate_or_cancel",
         "self_trade_prevention_type": "taker_at_cross",
