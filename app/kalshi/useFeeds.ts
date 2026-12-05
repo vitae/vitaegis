@@ -43,7 +43,7 @@ export interface BtcFeed {
   connected: boolean;
 }
 
-/** Coinbase Exchange ticker for one product, throttled to one render per frame. */
+/** Coinbase Exchange ticker for one product: every trade is kept, drawn at most once per frame. */
 export function useCoinbaseTicker(product = 'BTC-USD', keep = 240): BtcFeed {
   const [feed, setFeed] = useState<BtcFeed>({
     price: null,
@@ -58,17 +58,18 @@ export function useCoinbaseTicker(product = 'BTC-USD', keep = 240): BtcFeed {
     let retry = 1000;
     let timer: number | undefined;
     let frame: number | undefined;
-    let latest: { t: number; p: number } | null = null;
+    let pending: { t: number; p: number }[] = [];
 
     const flush = () => {
       frame = undefined;
-      const next = latest;
-      latest = null;
+      const ticks = pending;
+      pending = [];
+      const next = ticks[ticks.length - 1];
       if (!next) return;
       setFeed((s) => ({
         price: next.p,
         dir: s.price == null || next.p === s.price ? s.dir : next.p > s.price ? 'up' : 'down',
-        history: [...s.history.slice(-(keep - 1)), next],
+        history: [...s.history, ...ticks].slice(-keep),
         connected: true,
       }));
     };
@@ -85,7 +86,7 @@ export function useCoinbaseTicker(product = 'BTC-USD', keep = 240): BtcFeed {
       ws.onmessage = (e) => {
         const m = JSON.parse(e.data as string) as { type?: string; price?: string; time?: string };
         if (m.type !== 'ticker' || !m.price) return;
-        latest = { t: m.time ? Date.parse(m.time) : Date.now(), p: Number(m.price) };
+        pending.push({ t: m.time ? Date.parse(m.time) : Date.now(), p: Number(m.price) });
         if (frame === undefined) frame = window.requestAnimationFrame(flush);
       };
       ws.onclose = () => {

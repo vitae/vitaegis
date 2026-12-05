@@ -35,6 +35,7 @@ interface Sample {
 }
 
 const Q = WINDOW_SECS * 1000;
+const TICKS = 1500;
 const RANGES = [
   { label: '30M', minutes: 30 },
   { label: '1H', minutes: 60 },
@@ -90,7 +91,7 @@ export default function LiveChart({
 }) {
   const id = useId();
   const svgRef = useRef<SVGSVGElement>(null);
-  const feed = useCoinbaseTicker('BTC-USD', 2);
+  const feed = useCoinbaseTicker('BTC-USD', TICKS);
   const [minutes, setMinutes] = useState(60);
   const [candles, setCandles] = useState<Sample[]>([]);
   const [live, setLive] = useState<Sample[]>([]);
@@ -125,7 +126,8 @@ export default function LiveChart({
   useEffect(() => {
     if (price == null) return;
     setLive((rows) => [...rows, { t: now, p: price }].slice(-11_000));
-    // One sample a second, on the page clock: `price` is read, not watched.
+    // One sample a second for the older part of the line; the newest stretch is drawn from every
+    // Coinbase trade, in `feed.history`. `price` is read, not watched.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [now]);
 
@@ -185,14 +187,18 @@ export default function LiveChart({
           .flat()
           .filter((p) => p.spot != null)
           .map((p) => ({ t: p.t, p: p.spot as number }));
-    const firstLive = live[0]?.t ?? Infinity;
-    const merged = [...base.filter((s) => s.t < firstLive), ...live].filter(
-      (s) => s.t >= x0 && s.t <= x1,
-    );
+    const ticks = feed.history;
+    const firstTick = ticks[0]?.t ?? Infinity;
+    const firstLive = Math.min(live[0]?.t ?? Infinity, firstTick);
+    const merged = [
+      ...base.filter((s) => s.t < firstLive),
+      ...live.filter((s) => s.t < firstTick),
+      ...ticks,
+    ].filter((s) => s.t >= x0 && s.t <= x1);
     const thin = new Map<number, Sample>();
     for (const s of merged) thin.set(s.t < now - Q ? Math.floor(s.t / 15_000) * 15_000 : s.t, s);
     return [...thin.values()].sort((a, b) => a.t - b.t);
-  }, [candles, live, quoteRows, x0, x1, now]);
+  }, [candles, live, feed.history, quoteRows, x0, x1, now]);
 
   const shown = price ?? liveStatus?.spot ?? series[series.length - 1]?.p ?? null;
   const strike = liveStatus?.strike ?? null;
