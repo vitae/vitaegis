@@ -28,11 +28,11 @@ const HEADS: { label: string; right?: boolean }[] = [
   { label: 'Strike', right: true },
   { label: 'Settled', right: true },
   { label: 'Closed' },
+  { label: 'Profit / loss', right: true },
   { label: 'Bought at' },
   { label: 'Side' },
   { label: 'Bet', right: true },
   { label: 'Result' },
-  { label: 'Profit / loss', right: true },
 ];
 
 const cell = 'whitespace-nowrap px-3 py-2';
@@ -161,7 +161,7 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
                     className={`${cell} ${edge} align-top`}
                     style={traded ? { boxShadow: 'inset 3px 0 0 #ff00ff' } : undefined}
                   >
-                    <span className={traded ? 'font-semibold text-white' : 'text-white/80'}>
+                    <span className={traded ? 'font-semibold text-vitae-magenta' : 'text-white/80'}>
                       {clock(r.openMs)} – {clock(r.closeMs)}
                     </span>
                     <span className="ml-2 text-[11px] text-white/60">{day(r.closeMs)}</span>
@@ -224,6 +224,11 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
                 return (
                   <tr key={t.id} className="bg-vitae-magenta/10">
                     {i === 0 && windowCells}
+                    <td
+                      className={`${cell} ${line} text-right text-base font-semibold ${tone(t.pnlCents)}`}
+                    >
+                      {settled ? signedDollars(t.pnlCents) : '—'}
+                    </td>
                     <td className={`${cell} ${line}`}>
                       <span className="font-semibold text-vitae-magenta">
                         {clockSeconds(Date.parse(t.at))}
@@ -265,11 +270,6 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
                       ) : (
                         <span className="text-white/60">pending</span>
                       )}
-                    </td>
-                    <td
-                      className={`${cell} ${line} text-right text-base font-semibold ${tone(t.pnlCents)}`}
-                    >
-                      {settled ? signedDollars(t.pnlCents) : '—'}
                     </td>
                   </tr>
                 );
