@@ -16,6 +16,7 @@ import {
   tradeSlot,
   shortTicker,
   equityCurve,
+  tradeStats,
   sideCents,
   sideLabel,
   windowPoints,
@@ -668,6 +669,27 @@ describe('trade detail helpers', () => {
     ]);
     expect(points.map((p) => p.yesBidCents)).toEqual([94, null]);
     expect(points[1].spot).toBe(44500);
+  });
+
+  it('sizes the wins and losses and counts the current run', () => {
+    const now = Date.parse('2026-12-05T12:00:00Z');
+    const s = tradeStats(
+      [
+        { settledAt: '2026-12-05T11:00:00Z', pnlCents: 15 },
+        { settledAt: '2026-12-05T10:00:00Z', pnlCents: 25 },
+        { settledAt: '2026-12-05T09:00:00Z', pnlCents: -480 },
+        { settledAt: '2026-12-03T09:00:00Z', pnlCents: 20 },
+        { settledAt: null, pnlCents: null },
+      ],
+      now,
+    );
+    expect(s.avgWinCents).toBe(20);
+    expect(s.avgLossCents).toBe(-480);
+    expect(s.bestCents).toBe(25);
+    expect(s.worstCents).toBe(-480);
+    expect(s.day).toEqual({ wins: 2, losses: 1, pnlCents: -440 });
+    expect(s.streak).toEqual({ won: true, count: 2 });
+    expect(tradeStats([], now).streak).toBeNull();
   });
 
   it('accepts Kalshi tickers only', () => {

@@ -18,6 +18,8 @@ interface Props {
   /** Readout rows for the hovered point; the value leads. */
   tooltip: (index: number) => { title: string; rows: { label: string; value: string }[] };
   yDomain?: [number, number];
+  /** Fixes the time axis, so a line that is still growing fills in from the left. */
+  xDomain?: [number, number];
   /** Draws a stronger hairline at this value (0 for a P&L curve). */
   baseline?: number;
   color?: string;
@@ -46,6 +48,7 @@ export default function LineChart({
   formatY,
   tooltip,
   yDomain,
+  xDomain,
   baseline,
   color = '#00ff00',
   markers = false,
@@ -66,8 +69,10 @@ export default function LineChart({
       lo -= pad;
       hi += pad;
     }
-    const x0 = points[0].x;
-    const x1 = points[points.length - 1].x;
+    const first = points[0].x;
+    const lastX = points[points.length - 1].x;
+    const x0 = xDomain ? xDomain[0] : first;
+    const x1 = xDomain ? xDomain[1] : lastX;
     const x = (v: number) => PAD.left + ((v - x0) / (x1 - x0 || 1)) * (W - PAD.left - PAD.right);
     const y = (v: number) => PAD.top + (1 - (v - lo) / (hi - lo || 1)) * (H - PAD.top - PAD.bottom);
     const line = points
@@ -76,7 +81,7 @@ export default function LineChart({
     const floor = y(Math.max(lo, Math.min(hi, baseline ?? lo)));
     const area =
       points.length > 1
-        ? `${line}L${x(x1).toFixed(1)},${floor.toFixed(1)}L${x(x0).toFixed(1)},${floor.toFixed(1)}Z`
+        ? `${line}L${x(lastX).toFixed(1)},${floor.toFixed(1)}L${x(first).toFixed(1)},${floor.toFixed(1)}Z`
         : '';
     const ticks = yDomain ? niceTicks(lo, hi, 4) : niceTicks(lo, hi, 4);
     const xTicks =
@@ -84,7 +89,7 @@ export default function LineChart({
         ? [0, Math.floor((points.length - 1) / 2), points.length - 1]
         : points.map((_, i) => i);
     return { x, y, line, area, ticks, xTicks, lo, hi };
-  }, [points, yDomain, baseline, H]);
+  }, [points, yDomain, xDomain, baseline, H]);
 
   const pick = (clientX: number) => {
     if (!view || !svgRef.current) return;

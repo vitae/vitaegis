@@ -168,6 +168,49 @@ export function sideLabel(side: RustSide | null, ticker: string | null): string 
   return side.toUpperCase();
 }
 
+export interface TradeStats {
+  avgWinCents: number | null;
+  avgLossCents: number | null;
+  bestCents: number | null;
+  worstCents: number | null;
+  /** Settled in the 24 hours before `now`. */
+  day: { wins: number; losses: number; pnlCents: number };
+  /** The run of same results ending at the newest settled trade. */
+  streak: { won: boolean; count: number } | null;
+}
+
+/** Sizes of the wins and losses, the last 24 hours, and the current run. A trade that nets zero or less is a loss. */
+export function tradeStats(
+  trades: Pick<Trade, 'settledAt' | 'pnlCents'>[],
+  now = Date.now(),
+): TradeStats {
+  const settled = trades
+    .filter((t) => t.settledAt != null && t.pnlCents != null)
+    .map((t) => ({ t: Date.parse(t.settledAt as string), pnl: t.pnlCents as number }))
+    .sort((a, b) => b.t - a.t);
+  const wins = settled.filter((t) => t.pnl > 0).map((t) => t.pnl);
+  const losses = settled.filter((t) => t.pnl <= 0).map((t) => t.pnl);
+  const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
+  const recent = settled.filter((t) => now - t.t < 86_400_000);
+  let count = 0;
+  for (const t of settled) {
+    if (t.pnl > 0 !== settled[0].pnl > 0) break;
+    count += 1;
+  }
+  return {
+    avgWinCents: avg(wins),
+    avgLossCents: avg(losses),
+    bestCents: wins.length ? Math.max(...wins) : null,
+    worstCents: losses.length ? Math.min(...losses) : null,
+    day: {
+      wins: recent.filter((t) => t.pnl > 0).length,
+      losses: recent.filter((t) => t.pnl <= 0).length,
+      pnlCents: recent.reduce((a, t) => a + t.pnl, 0),
+    },
+    streak: settled.length ? { won: settled[0].pnl > 0, count } : null,
+  };
+}
+
 /** Running P&L after each settled trade, oldest first. */
 export function equityCurve(
   trades: Pick<Trade, 'settledAt' | 'pnlCents'>[],

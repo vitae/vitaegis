@@ -32,11 +32,13 @@ import {
   uptimeLabel,
   shortTicker,
   equityCurve,
+  tradeStats,
   sideCents,
   sideLabel,
   type WindowPoint,
 } from '@/lib/kalshirust';
 import LineChart from '../kalshi/LineChart';
+import { useCoinbaseTicker } from '../kalshi/useFeeds';
 import kalshiStyles from '../kalshi/kalshi.module.css';
 import styles from './kalshirust.module.css';
 
@@ -65,7 +67,7 @@ const EMPTY_CONFIG: Config = {
   botStartedAt: null,
 };
 
-const POLL_MS = 5_000;
+const POLL_MS = 2_000;
 const TRADE_ROWS = 16;
 const WINDOW_ROWS = 12;
 
@@ -232,6 +234,7 @@ export default function Board() {
         {data && <PerWindow windows={data.windows} mode={mode} />}
         {data && <KalshiRecords check={data.exchange} />}
         <NowPanel status={online ? status : null} secondsLeft={secondsLeft} />
+        <BtcWindow status={online ? status : null} now={now} />
 
         {data && (
           <>
@@ -560,6 +563,132 @@ function NowPanel({
         {tiles.map((t) => (
           <Stat key={t.label} {...t} />
         ))}
+      </div>
+    </section>
+  );
+}
+
+/** Bitcoin from Coinbase, tick by tick, drawn across the Kalshi window that is open now with its strike. */
+function BtcWindow({ status, now }: { status: Summary['status']; now: number }) {
+  const feed = useCoinbaseTicker('BTC-USD', 2);
+  const ticker = status?.ticker ?? null;
+  const strike = status?.strike ?? null;
+  const closeMs = status?.close_time ? Date.parse(status.close_time) : NaN;
+  const openMs = closeMs - WINDOW_SECS * 1000;
+  const [seed, setSeed] = useState<{ t: number; p: number }[]>([]);
+  const [ticks, setTicks] = useState<{ ticker: string | null; rows: { t: number; p: number }[] }>({
+    ticker: null,
+    rows: [],
+  });
+
+  useEffect(() => {
+    setSeed([]);
+    if (!ticker) return;
+    let cancelled = false;
+    fetch(`/api/kalshirust/window?ticker=${encodeURIComponent(ticker)}`, { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : { points: [] }))
+      .then((body: { points: WindowPoint[] }) => {
+        if (cancelled) return;
+        setSeed(
+          body.points.filter((p) => p.spot != null).map((p) => ({ t: p.t, p: p.spot as number })),
+        );
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [ticker]);
+
+  const price = feed.price;
+  useEffect(() => {
+    if (price == null) return;
+    setTicks((s) => ({
+      ticker,
+      rows: [...(s.ticker === ticker ? s.rows : []), { t: now, p: price }].slice(-WINDOW_SECS - 60),
+    }));
+    // One sample a second, on the page clock: `price` is read, not watched.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [now, ticker]);
+
+  const points = useMemo(() => {
+    const live = ticks.ticker === ticker ? ticks.rows : [];
+    const firstLive = live[0]?.t ?? Infinity;
+    return [...seed.filter((p) => p.t < firstLive), ...live]
+      .filter((p) => !Number.isFinite(openMs) || (p.t >= openMs && p.t <= closeMs))
+      .map((p) => ({ x: p.t, y: p.p }));
+  }, [seed, ticks, ticker, openMs, closeMs]);
+
+  const shown = price ?? status?.spot ?? null;
+  const gap = shown != null && strike ? shown - strike : null;
+  const up = gap == null ? null : gap >= 0;
+  const left = Number.isFinite(closeMs) ? Math.max(0, Math.round((closeMs - now) / 1000)) : null;
+  const upCents = status?.yes_ask_cents ?? null;
+  const downCents = status?.yes_bid_cents == null ? null : 100 - status.yes_bid_cents;
+
+  return (
+    <section className="mt-8" aria-labelledby="btc-window-heading">
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <h2 id="btc-window-heading" className="text-sm uppercase tracking-[0.2em] text-white/60">
+          Bitcoin in this 15 minute window
+        </h2>
+        <p className="text-xs text-white/60">
+          <span className={feed.connected ? 'text-vitae-green' : 'text-vitae-red'}>●</span>{' '}
+          {feed.connected ? 'Coinbase, live' : 'Coinbase, reconnecting'}
+          {ticker && <> · {shortTicker(ticker)}</>}
+        </p>
+      </div>
+      <div className="glass-panel mt-3 rounded-2xl p-4">
+        <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
+          <p
+            className={`text-3xl tabular-nums ${up == null ? 'text-white' : up ? 'text-vitae-green' : 'text-vitae-red'}`}
+          >
+            {usd(shown)}
+          </p>
+          <p className={`text-sm ${tone(gap)}`}>
+            {gap == null || !strike
+              ? 'waiting for the strike'
+              : `${gap >= 0 ? '+' : '−'}${usd(Math.abs(gap))} · ${signedPct(gap / strike, 3)} against the ${usd(strike)} strike`}
+          </p>
+          {up != null && (
+            <p className="text-sm text-white/80">
+              <span className={up ? 'text-vitae-green' : 'text-vitae-red'}>
+                {up ? 'UP' : 'DOWN'}
+              </span>{' '}
+              wins if it closes here
+            </p>
+          )}
+          <p className="text-sm text-white/60">
+            UP {cents(upCents)} · DOWN {cents(downCents)}
+            {left != null && <> · closes in {mmss(left)}</>}
+          </p>
+        </div>
+        <div className="mt-3">
+          <LineChart
+            points={points}
+            baseline={strike ?? undefined}
+            xDomain={Number.isFinite(openMs) ? [openMs, closeMs] : undefined}
+            height={260}
+            color={up === false ? '#ff5c5c' : '#00ff00'}
+            ariaLabel="Bitcoin price from Coinbase across the open Kalshi window, against the strike"
+            formatX={clockSeconds}
+            formatY={(y) => `$${Math.round(y).toLocaleString('en-US')}`}
+            tooltip={(i) => ({
+              title: clockSeconds(points[i].x),
+              rows: [
+                { label: 'BTC', value: usd(points[i].y) },
+                {
+                  label: 'vs strike',
+                  value: strike ? signedPct((points[i].y - strike) / strike, 3) : '—',
+                },
+              ],
+            })}
+          />
+        </div>
+        <p className="mt-2 text-[11px] text-white/60">
+          The chart spans the whole window, open to close, with a line at the strike. Kalshi settles
+          on the CF Benchmarks index averaged over the last 60 seconds, so Coinbase is a close
+          guide, not the settlement price.
+        </p>
       </div>
     </section>
   );
@@ -996,6 +1125,7 @@ function Trades({
   const rows = trades.slice(0, TRADE_ROWS);
   const [open, setOpen] = useState<string | null>(null);
   const curve = useMemo(() => equityCurve(trades), [trades]);
+  const stats = useMemo(() => tradeStats(trades, now), [trades, now]);
   return (
     <section className="mt-10" aria-labelledby="trades-heading">
       <h2 id="trades-heading" className="text-sm uppercase tracking-[0.2em] text-white/60">
@@ -1026,6 +1156,45 @@ function Trades({
               : `${totals.roi >= 0 ? '+' : '−'}${pct(Math.abs(totals.roi), 1)}`
           }
           toneClass={tone(totals.roi)}
+        />
+      </div>
+      <div className="mt-3 grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        <Stat
+          label="Last 24 hours"
+          value={stats.day.wins + stats.day.losses ? signedDollars(stats.day.pnlCents) : '—'}
+          sub={`${stats.day.wins} won · ${stats.day.losses} lost`}
+          toneClass={tone(stats.day.wins + stats.day.losses ? stats.day.pnlCents : null)}
+        />
+        <Stat
+          label="Average win"
+          value={stats.avgWinCents == null ? '—' : signedDollars(Math.round(stats.avgWinCents))}
+          toneClass={tone(stats.avgWinCents)}
+        />
+        <Stat
+          label="Average loss"
+          value={stats.avgLossCents == null ? '—' : signedDollars(Math.round(stats.avgLossCents))}
+          toneClass={tone(stats.avgLossCents)}
+        />
+        <Stat
+          label="Biggest win"
+          value={stats.bestCents == null ? '—' : signedDollars(stats.bestCents)}
+          toneClass={tone(stats.bestCents)}
+        />
+        <Stat
+          label="Biggest loss"
+          value={stats.worstCents == null ? '—' : signedDollars(stats.worstCents)}
+          toneClass={tone(stats.worstCents)}
+        />
+        <Stat
+          label="Current run"
+          value={
+            stats.streak
+              ? `${stats.streak.count} ${stats.streak.won ? 'win' : 'loss'}${stats.streak.count === 1 ? '' : stats.streak.won ? 's' : 'es'}`
+              : '—'
+          }
+          toneClass={
+            stats.streak ? (stats.streak.won ? 'text-vitae-green' : 'text-vitae-red') : 'text-white'
+          }
         />
       </div>
       {sniper.trades > 0 && (
@@ -1090,17 +1259,19 @@ function Trades({
           <thead className="text-[10px] uppercase tracking-[0.15em] text-white/60">
             <tr>
               <Th>Bought</Th>
-              <Th right>P&amp;L</Th>
-              <Th>Result</Th>
+              <Th>Outcome</Th>
+              <Th right>Won or lost</Th>
+              <Th>Bet</Th>
+              <Th>Rule</Th>
               <Th>Window</Th>
-              <Th>Entry</Th>
+              <Th right>BTC vs strike</Th>
               <PredictionHeads />
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 && (
               <tr>
-                <td colSpan={8} className="px-4 py-6 text-center text-white/60">
+                <td colSpan={9} className="px-4 py-6 text-center text-white/60">
                   No trades yet.
                 </td>
               </tr>
@@ -1129,46 +1300,53 @@ function Trades({
                       </span>
                     )}
                   </Td>
-                  <Td right className={tone(t.pnlCents)}>
-                    {t.pnlCents == null ? '—' : signedDollars(t.pnlCents)}
-                    {t.pnlCents != null && t.costCents != null && t.costCents > 0 && (
-                      <span className="ml-1 text-[10px] text-white/60">
-                        {t.pnlCents >= 0 ? '+' : '−'}
-                        {pct(Math.abs(t.pnlCents) / (t.costCents + (t.feeCents ?? 0)), 0)}
-                      </span>
-                    )}
-                  </Td>
                   <Td>
                     {t.result ? (
-                      <ResultPill result={t.result} side={t.side} />
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${t.result === t.side ? 'border-vitae-green/50 text-vitae-green' : 'border-vitae-red/50 text-vitae-red'}`}
+                      >
+                        {t.result === t.side ? 'WON' : 'LOST'}
+                      </span>
                     ) : (
                       <span className="text-white/60">{pendingText(t.closeTime, now)}</span>
                     )}
                   </Td>
-                  <Td>
-                    <TickerLink ticker={t.ticker} />
-                    <span
-                      className={`ml-1.5 text-[10px] ${t.source === 'sniper' ? 'text-vitae-cyan' : 'text-white/60'}`}
-                    >
-                      {t.source === 'shadow'
-                        ? 'shadow'
-                        : t.slot === 'fav'
-                          ? 'early favourite'
-                          : t.slot === 'sharp'
-                            ? `${t.secondsToClose ?? '—'}s left`
-                            : t.slot === 'anytime'
-                              ? '9 min+'
-                              : t.slot === 'last90'
-                                ? 'last 90 s'
-                                : t.source}
-                    </span>
+                  <Td right className={tone(t.pnlCents)}>
+                    {t.pnlCents == null ? '—' : signedDollars(t.pnlCents)}
+                    {t.pnlCents != null && t.costCents != null && t.costCents > 0 && (
+                      <span className="block text-[10px] text-white/60">
+                        {t.pnlCents >= 0 ? '+' : '−'}
+                        {pct(Math.abs(t.pnlCents) / (t.costCents + (t.feeCents ?? 0)), 0)} of the
+                        stake
+                      </span>
+                    )}
                   </Td>
                   <EntryCell t={t} ticker={t.ticker} />
+                  <Td>
+                    {t.source === 'bot' ? SLOT_NAMES[t.slot] : t.source}
+                    {t.secondsToClose != null && (
+                      <span className="block text-[10px] text-white/60">
+                        {mmss(t.secondsToClose)} left
+                      </span>
+                    )}
+                  </Td>
+                  <Td>
+                    <TickerLink ticker={t.ticker} />
+                  </Td>
+                  <Td
+                    right
+                    className={tone(t.spot != null && t.strike ? t.spot - t.strike : null)}
+                    title={`BTC ${usd(t.spot)} · strike ${usd(t.strike)}`}
+                  >
+                    {t.spot != null && t.strike
+                      ? signedPct((t.spot - t.strike) / t.strike, 3)
+                      : '—'}
+                  </Td>
                   <PredictionCells t={t} />
                 </tr>
                 {open === t.id && (
                   <tr className="border-t border-white/5 bg-white/[0.03]">
-                    <td colSpan={8} className="px-3 py-4 sm:px-4">
+                    <td colSpan={9} className="px-3 py-4 sm:px-4">
                       <TradeDetail t={t} now={now} />
                     </td>
                   </tr>
