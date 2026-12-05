@@ -194,3 +194,20 @@ Three changes in `src/main.rs`:
 - Stake by edge. Stake is a quarter of the Kelly stake on the lower bound, `(p - price) / (1 - price)`, capped by the mode's stake. No edge gives no stake. The double stake for entries with more than 10 minutes left is gone.
 
 Known limit: the win rate is measured on quotes taken at the ask. A resting bid fills more often when price moves against it, so its true win rate is somewhat lower; the lower bound and the fee margin are the allowance for that.
+
+## Dec 5: buying earlier at 60c to 75c, and the chart call
+
+The owner asked whether the favourite can be predicted sooner and bought at 60c to 75c with the same win rate. Replay on the bot's 15-second quotes, 1,559 windows, Nov 2 to Dec 5, $5 stake, fills at +1c.
+
+Plain buying loses at every price and time. Win rate tracks price: 60-64c won 62.1%, 65-69c 66.3%, 70-75c 71.0%, each about 2.5 points under break-even. Of 1,544 sides first seen at 60c to 75c, 843 later reached 95c and won 96.0%; the 701 that never did won 24.8%. BTC's 1-minute, 5-minute and 1-hour move, volatility, UTC hour, the price's own move and the bot's blended model do not separate the two groups.
+
+One signal did: a driftless random walk on BTC, `P(up) = Φ(ln(spot/strike) / (σ√secs))`, with σ from one-minute moves over the prior hour. First tick in a window where a side asks 50c to 89c with 8 minutes or more left and that chance is 10c or more above the ask:
+
+| Fill | Trades | Wins | Price | Needs | Profit |
+|---|---|---|---|---|---|
+| At the tick | 175 | 77.7% | 68.0c | 70.5% | +$94.34 |
+| 15 seconds later | 175 | 77.7% | 68.9c | 71.4% | +$75.25 |
+
+All three thirds are ahead under both fills, 15 of 19 trading days are up, longest losing run 2, about 5 trades a day. Limits: with under 8 minutes left the same gap loses (58 trades, 62% wins); an 8c gap loses in the first third; a 12c gap holds (118 trades, 79.7%). The 8-minute floor and the 10c gap were picked on the data they are scored on, about 2.3 standard errors over break-even after roughly 60 cuts. It is not the 96% of the favourite: it is a 78% trade at 68c that pays about $0.50 a $5 trade if it holds.
+
+It is not a bot rule. The HUD shows it beside the timer as the chart call (`chartCall` in `lib/kalshirust.ts`). Next step is a paper rule for 200 trades.
