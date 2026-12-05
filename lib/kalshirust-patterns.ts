@@ -151,6 +151,7 @@ const HOUR_LABELS = ['12–6 am HST', '6 am–12 pm HST', '12–6 pm HST', '6 pm
 const SLOT_LABELS: Record<TradeSlot, string> = {
   fav: 'Early favourite',
   dip: 'Dip',
+  chart: 'Chart',
   sharp: 'Sharp rise',
   anytime: 'After 9 minutes',
   last90: 'Last 90 seconds',

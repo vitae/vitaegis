@@ -979,6 +979,7 @@ function Trades({
       )}
       {(totals.bySlot.fav.trades > 0 ||
         totals.bySlot.dip.trades > 0 ||
+        totals.bySlot.chart.trades > 0 ||
         totals.bySlot.anytime.trades > 0 ||
         totals.bySlot.sharp.trades > 0 ||
         totals.bySlot.last90.trades > 0) && (
@@ -988,6 +989,7 @@ function Trades({
           )}
           <SlotSummary label="Early favourite" totals={totals.bySlot.fav} />
           <SlotSummary label="Dip" totals={totals.bySlot.dip} />
+          <SlotSummary label="Chart" totals={totals.bySlot.chart} />
           <SlotSummary label="Sharp rise" totals={totals.bySlot.sharp} />
           <SlotSummary label="Last 90 s" totals={totals.bySlot.last90} />
         </div>
@@ -1127,6 +1129,7 @@ function Trades({
 const SLOT_NAMES: Record<Trade['slot'], string> = {
   fav: 'Early favourite',
   dip: 'Dip',
+  chart: 'Chart',
   sharp: 'Sharp rise',
   anytime: 'After 9 minutes',
   last90: 'Last 90 seconds',

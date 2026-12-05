@@ -8,7 +8,7 @@ It never invents a rule.
 
   journalctl -u kalshi-bot -o short-unix --since "-30 days" | python3 tuner.py DATA_DIR
 """
-import sys, re, json, math, time, collections, datetime as dt
+import sys, re, json, math, time, bisect, collections, datetime as dt
 
 DAYS = 30               # quotes scored
 STAKE = 5.0
@@ -19,6 +19,7 @@ LIVE_DAYS = 14          # live trades counted
 LIVE_MIN_FAV = 30
 LIVE_MIN_SHARP = 20
 LIVE_MIN_DIP = 15
+LIVE_MIN_CHART = 15
 SHARP_REMOVED = True    # the owner removed the sharp rise rule on Dec 5 2026; it is still scored for the record
 FAV_DEFAULT_OFF = {12}  # 12:00-18:00 UTC
 
@@ -31,18 +32,22 @@ def pnl(price_c, win):
     fee = math.ceil(0.07 * n * p * (1 - p) * 100 - 1e-9) / 100
     return (n * (1 - p) - fee) if win else (-n * p - fee)
 
+SPOTS = []              # (time, BTC spot) from every tick, for the chart rule's volatility
+
 def load_windows(lines, calib_path, now):
     W = {}
     for line in lines:
         m = RX.match(line)
         if not m: continue
         ts, tk, secs, spot, strike, yb, ya = m.groups()
-        if yb == '-' or ya == '-': continue
         ts = float(ts); secs = int(secs)
         if ts < now - DAYS * 86400: continue
-        w = W.setdefault(tk, {'close': round((ts + secs) / 900) * 900, 'ticks': []})
+        SPOTS.append((ts, float(spot)))
+        if yb == '-' or ya == '-': continue
+        w = W.setdefault(tk, {'close': round((ts + secs) / 900) * 900, 'ticks': [], 'full': []})
         w['strike'] = float(strike)
         w['ticks'].append((secs, int(yb), int(ya)))
+        w['full'].append((secs, int(yb), int(ya), float(spot), ts))
     out = {}
     try:
         for line in open(calib_path):
@@ -93,6 +98,38 @@ def dip_trades(L):
             break
     return tr
 
+def chart_trades(L):
+    """First tick with 8+ minutes left where a side asks 50c to 89c and the walk rates it 10c+ above the ask."""
+    sp = sorted(SPOTS); st = [s[0] for s in sp]
+    def spot_at(ts):
+        i = bisect.bisect_right(st, ts) - 1
+        return sp[i][1] if i >= 0 and ts - st[i] < 120 else None
+    cache = {}
+    def vol(ts):
+        k = int(ts // 30)
+        if k not in cache:
+            r, p = [], None
+            for j in range(60, 0, -1):
+                s = spot_at(ts - j * 60)
+                if s and p: r.append(math.log(s / p))
+                p = s
+            cache[k] = math.sqrt(sum(x * x for x in r) / len(r) / 60) if len(r) >= 30 else None
+        return cache[k]
+    tr = []
+    for w in L:
+        for secs, yb, ya, spot, ts in w.get('full', ()):
+            if secs < 480 or spot <= 0 or w['strike'] <= 0: continue
+            v = vol(ts)
+            if not v: continue
+            pu = 50 * (1 + math.erf(math.log(spot / w['strike']) / (v * math.sqrt(secs)) / math.sqrt(2)))
+            if 50 <= ya <= 89 and pu - ya >= 10: side, px = 'yes', ya
+            elif 50 <= 100 - yb <= 89 and yb - pu >= 10: side, px = 'no', 100 - yb
+            else: continue
+            win = w['yes'] if side == 'yes' else not w['yes']
+            tr.append({'win': win, 'pnl': pnl(px, win), 'pnl1': pnl(min(px + 1, 99), win)})
+            break
+    return tr
+
 def sharp_trades(L, byclose):
     def at(w, target):
         c = [t for t in w['ticks'] if target - 15 < t[0] <= target]
@@ -119,7 +156,7 @@ def sharp_trades(L, byclose):
     return tr
 
 def live_trades(path, now):
-    fav, sharp, dip = [], [], []
+    fav, sharp, dip, chart = [], [], [], []
     try:
         for line in open(path):
             try: t = json.loads(line)
@@ -130,8 +167,9 @@ def live_trades(path, now):
             if 'early favourite' in note: fav.append(t['pnl'])
             elif 'sharp-rise' in note: sharp.append(t['pnl'])
             elif 'dip rule' in note: dip.append(t['pnl'])
+            elif 'chart rule' in note: chart.append(t['pnl'])
     except OSError: pass
-    return fav, sharp, dip
+    return fav, sharp, dip, chart
 
 def wilson_lower(wins, n, z=1.645):
     """Lower bound of the win rate, 95% one-sided."""
@@ -143,7 +181,7 @@ def stat(tr):
     n = len(tr)
     return {'n': n, 'wins': sum(t['win'] for t in tr), 'pnl': round(sum(t['pnl'] for t in tr), 2), 'pnl1': round(sum(t['pnl1'] for t in tr), 2)}
 
-def decide(L, byclose, live_fav, live_sharp, live_dip=()):
+def decide(L, byclose, live_fav, live_sharp, live_dip=(), live_chart=()):
     reasons = []
     fav = fav_trades(L)
     skip, blocks = [], {}
@@ -177,21 +215,28 @@ def decide(L, byclose, live_fav, live_sharp, live_dip=()):
     if len(live_dip) >= LIVE_MIN_DIP and sum(live_dip) < 0:
         dip_on = False; reasons.append(f"dip off: {len(live_dip)} live trades in {LIVE_DAYS} days lost ${-sum(live_dip):.2f}")
     reasons.append(f"dip {'on' if dip_on else 'off'}: {dip['n']} replay trades, {dip['wins']} wins, ${dip['pnl1']:+.2f} paying 1c more")
-    return {'fav_enabled': fav_on, 'fav_n': kept['n'], 'fav_p_win': round(kept['wins'] / kept['n'], 4) if kept['n'] else None, 'fav_p_win_lower': round(fav_lower, 4), 'fav_skip_hours': sorted(skip), 'sharp_enabled': sharp_on, 'dip_enabled': dip_on, 'reasons': reasons,
-            'stats': {'windows': len(L), 'fav_blocks': blocks, 'fav_kept': kept, 'sharp': sharp, 'dip': dip, 'live_dip': {'n': len(live_dip), 'pnl': round(sum(live_dip), 2)},
+    chart = stat(chart_trades(L))
+    chart_on = True
+    if chart['n'] >= RULE_MIN_TRADES and chart['pnl1'] < 0:
+        chart_on = False
+    if len(live_chart) >= LIVE_MIN_CHART and sum(live_chart) < 0:
+        chart_on = False; reasons.append(f"chart off: {len(live_chart)} live trades in {LIVE_DAYS} days lost ${-sum(live_chart):.2f}")
+    reasons.append(f"chart {'on' if chart_on else 'off'}: {chart['n']} replay trades, {chart['wins']} wins, ${chart['pnl1']:+.2f} paying 1c more")
+    return {'fav_enabled': fav_on, 'fav_n': kept['n'], 'fav_p_win': round(kept['wins'] / kept['n'], 4) if kept['n'] else None, 'fav_p_win_lower': round(fav_lower, 4), 'fav_skip_hours': sorted(skip), 'sharp_enabled': sharp_on, 'dip_enabled': dip_on, 'chart_enabled': chart_on, 'reasons': reasons,
+            'stats': {'windows': len(L), 'fav_blocks': blocks, 'fav_kept': kept, 'sharp': sharp, 'dip': dip, 'chart': chart, 'live_chart': {'n': len(live_chart), 'pnl': round(sum(live_chart), 2)}, 'live_dip': {'n': len(live_dip), 'pnl': round(sum(live_dip), 2)},
                       'live_fav': {'n': len(live_fav), 'pnl': round(sum(live_fav), 2)}, 'live_sharp': {'n': len(live_sharp), 'pnl': round(sum(live_sharp), 2)}}}
 
 def main():
     d = sys.argv[1] if len(sys.argv) > 1 else '.'
     now = time.time()
     L, byclose = load_windows(sys.stdin, d + '/settle_calib.jsonl', now)
-    live_fav, live_sharp, live_dip = live_trades(d + '/trades.jsonl', now)
-    out = decide(L, byclose, live_fav, live_sharp, live_dip)
+    live_fav, live_sharp, live_dip, live_chart = live_trades(d + '/trades.jsonl', now)
+    out = decide(L, byclose, live_fav, live_sharp, live_dip, live_chart)
     out['generated_ts'] = int(now)
     tmp = d + '/adaptive.json.tmp'
     with open(tmp, 'w') as f: json.dump(out, f, indent=1)
     import os; os.replace(tmp, d + '/adaptive.json')
-    print(f"[TUNER] {len(L)} windows | favourite {'ON' if out['fav_enabled'] else 'OFF'}, skipping hours {out['fav_skip_hours']} | sharp rise {'ON' if out['sharp_enabled'] else 'OFF'} | dip {'ON' if out['dip_enabled'] else 'OFF'}")
+    print(f"[TUNER] {len(L)} windows | favourite {'ON' if out['fav_enabled'] else 'OFF'}, skipping hours {out['fav_skip_hours']} | sharp rise {'ON' if out['sharp_enabled'] else 'OFF'} | dip {'ON' if out['dip_enabled'] else 'OFF'} | chart {'ON' if out['chart_enabled'] else 'OFF'}")
     for r in out['reasons']: print("[TUNER]  ", r)
 
 if __name__ == '__main__':

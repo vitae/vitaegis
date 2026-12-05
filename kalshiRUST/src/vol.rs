@@ -7,6 +7,9 @@ use std::sync::{Arc, Mutex};
 
 const TICK_WINDOW_SECS: i64 = 30 * 60;
 const TICK_BAR_SECS: i64 = 5;
+/// One-minute closes kept for the chart rule, and the fewest one-minute moves it will price on.
+const MINUTE_KEEP: usize = 62;
+const MINUTE_MIN_RETURNS: usize = 30;
 
 #[derive(Default)]
 pub struct VolState {
@@ -16,6 +19,8 @@ pub struct VolState {
     tick_sigma_15m: Option<f64>,
     ticks: VecDeque<(i64, f64)>,
     last_bar: Option<(i64, f64)>,
+    /// (minute index, last price seen in it), oldest first.
+    minute_closes: VecDeque<(i64, f64)>,
 }
 
 pub type SharedVol = Arc<Mutex<VolState>>;
@@ -26,6 +31,7 @@ pub fn shared() -> SharedVol {
 
 impl VolState {
     pub fn push_tick(&mut self, ts: i64, price: f64) {
+        self.push_minute(ts, price);
         let bar = ts - ts.rem_euclid(TICK_BAR_SECS);
         match self.last_bar {
             Some((b, _)) if b == bar => self.last_bar = Some((bar, price)),
@@ -44,6 +50,40 @@ impl VolState {
             let sd = stdev(&rets);
             self.tick_sigma_15m = Some(sd * ((900.0 / TICK_BAR_SECS as f64).sqrt()));
         }
+    }
+
+    fn push_minute(&mut self, ts: i64, price: f64) {
+        let m = ts.div_euclid(60);
+        match self.minute_closes.back_mut() {
+            Some((last, p)) if *last == m => *p = price,
+            Some((last, _)) if *last > m => {}
+            _ => self.minute_closes.push_back((m, price)),
+        }
+        while self.minute_closes.len() > MINUTE_KEEP {
+            self.minute_closes.pop_front();
+        }
+    }
+
+    /// Fill the minutes before the bot's own ticks from Coinbase one-minute candles: (minute start, close).
+    pub fn seed_minutes(&mut self, rows: &[(i64, f64)]) {
+        let first_own = self.minute_closes.front().map(|(m, _)| *m);
+        let mut merged: Vec<(i64, f64)> = rows.iter().map(|(t, p)| (t.div_euclid(60), *p)).filter(|(m, _)| first_own.map_or(true, |f| *m < f)).collect();
+        merged.sort_by_key(|(m, _)| *m);
+        merged.extend(self.minute_closes.iter().copied());
+        let skip = merged.len().saturating_sub(MINUTE_KEEP);
+        self.minute_closes = merged.into_iter().skip(skip).collect();
+    }
+
+    /// Volatility per square-root second from the completed one-minute closes of the last hour, or None on
+    /// fewer than 30 one-minute moves.
+    pub fn sigma_per_sec(&self, now: i64) -> Option<f64> {
+        let cur = now.div_euclid(60);
+        let done: Vec<(i64, f64)> = self.minute_closes.iter().copied().filter(|(m, _)| *m < cur && *m >= cur - 60).collect();
+        let sq: Vec<f64> = done.windows(2).filter(|w| w[1].0 == w[0].0 + 1 && w[0].1 > 0.0 && w[1].1 > 0.0).map(|w| (w[1].1 / w[0].1).ln().powi(2)).collect();
+        if sq.len() < MINUTE_MIN_RETURNS {
+            return None;
+        }
+        Some((sq.iter().sum::<f64>() / sq.len() as f64 / 60.0).sqrt()).filter(|s| *s > 0.0)
     }
 
     pub fn set_candle_sigma(&mut self, sigma_15m: f64) {
@@ -108,9 +148,53 @@ pub async fn fetch_candle_sigma_15m(client: &reqwest::Client) -> Result<f64, Box
     Ok(stdev(&rets))
 }
 
+/// The last five hours of Coinbase one-minute candles as (minute start, close).
+pub async fn fetch_minute_closes(client: &reqwest::Client) -> Result<Vec<(i64, f64)>, Box<dyn std::error::Error>> {
+    let v: serde_json::Value = client
+        .get("https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=60")
+        .header("User-Agent", "kalshirust/0.1")
+        .send()
+        .await?
+        .json()
+        .await?;
+    let rows: Vec<(i64, f64)> = v
+        .as_array()
+        .ok_or("minute candles: not an array")?
+        .iter()
+        .filter_map(|c| Some((c.get(0)?.as_i64()?, c.get(4)?.as_f64()?)))
+        .collect();
+    if rows.len() < MINUTE_MIN_RETURNS {
+        return Err("minute candles: too few rows".into());
+    }
+    Ok(rows)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn minute_vol_reads_completed_one_minute_closes() {
+        let mut s = VolState::default();
+        assert!(s.sigma_per_sec(0).is_none());
+        for m in 0..40i64 {
+            s.push_tick(m * 60 + 5, 100.0);
+            s.push_tick(m * 60 + 55, if m % 2 == 0 { 100.0 } else { 100.1 });
+        }
+        let want = (100.1f64 / 100.0).ln() / 60f64.sqrt();
+        assert!((s.sigma_per_sec(40 * 60 + 1).unwrap() - want).abs() < 1e-12);
+        assert!(s.sigma_per_sec(20 * 60).is_none());
+    }
+
+    #[test]
+    fn minute_vol_is_seeded_from_candles_before_the_first_tick() {
+        let mut s = VolState::default();
+        s.push_tick(50 * 60 + 1, 100.0);
+        let rows: Vec<(i64, f64)> = (0..55i64).map(|m| (m * 60, if m % 2 == 0 { 100.0 } else { 100.1 })).collect();
+        s.seed_minutes(&rows);
+        assert_eq!(s.minute_closes.len(), 51);
+        assert!(s.sigma_per_sec(51 * 60).is_some());
+    }
 
     #[test]
     fn tick_vol_builds_after_enough_bars() {

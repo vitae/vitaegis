@@ -634,6 +634,7 @@ describe('tradeSlot', () => {
     expect(tradeSlot('sharp-KXBTC15M-1')).toBe('sharp');
     expect(tradeSlot('fav-KXBTC15M-1')).toBe('fav');
     expect(tradeSlot('dip-KXBTC15M-1')).toBe('dip');
+    expect(tradeSlot('chart-KXBTC15M-1')).toBe('chart');
     expect(tradeSlot('settle-KXBTC15M-1')).toBe('last90');
     expect(tradeSlot('sniper-KXBTC-1')).toBe('other');
     expect(tradeSlot(null)).toBe('other');
