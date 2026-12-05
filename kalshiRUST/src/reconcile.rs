@@ -409,13 +409,11 @@ mod tests {
     }
 
     #[test]
-    fn the_daily_stop_uses_the_worse_of_the_two_figures() {
+    fn the_daily_stop_ignores_losses_the_bot_did_not_make() {
         let path = std::env::temp_dir().join("kalshirust_reconcile_test_missing2.jsonl");
         let mut book = TradeBook::load(path.to_str().unwrap(), 10, 10);
         assert!(!book.daily_stopped(30.0));
         book.exchange_pnl_today = Some(-31.0);
-        assert!(book.daily_stopped(30.0));
-        book.exchange_pnl_today = Some(-5.0);
         assert!(!book.daily_stopped(30.0));
     }
 }

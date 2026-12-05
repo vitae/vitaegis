@@ -88,7 +88,9 @@ flat paying 1c more.
 days, at which the bot turns itself to paper: it posts "Live trading stopped: the live run lost $X, past
 the $30 limit" to the HUD, records only paper trades from then on, and stays paper across restarts
 because the check reads `trades.jsonl` at startup. Archiving `trades.jsonl` and restarting starts a fresh
-live run. The daily stop (`DAILY_LOSS_LIMIT_DOLLARS`) still pauses live trading until 00:00 UTC. One trade
+live run. The daily stop (`DAILY_LOSS_LIMIT_DOLLARS`, $50 on the VPS since Dec 5) still pauses live trading until 00:00 UTC;
+it counts the bot's own trades only, so bets placed by hand in the same account do not trip it. At $50 it sits
+above the $30 total loss stop, so the total stop is the one that acts first. One trade
 a window (`BETS_PER_WINDOW` defaults to 1), so the HUD shows one row per window with its P&L and return.
 
 **Dec 3 read: the hour-move cap.** The account sat empty from Nov 5 to Dec 3 (deposits went to manual bets),

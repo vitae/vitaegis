@@ -153,9 +153,9 @@ impl TradeBook {
         self.trades.iter().filter(|t| t.source == "bot" && t.live()).filter_map(|t| t.pnl).sum()
     }
 
+    /// The daily stop counts the bot's own live trades only: bets placed by hand in the same account do not trip it.
     pub fn daily_stopped(&self, limit: f64) -> bool {
-        let worst = self.exchange_pnl_today.map_or(self.live_pnl_today(), |x| x.min(self.live_pnl_today()));
-        limit > 0.0 && worst <= -limit
+        limit > 0.0 && self.live_pnl_today() <= -limit
     }
 
     pub fn settled_bot_count(&self) -> usize {
