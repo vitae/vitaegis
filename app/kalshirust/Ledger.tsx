@@ -27,10 +27,10 @@ const HEADS: { label: string; right?: boolean }[] = [
   { label: 'Market' },
   { label: 'Strike', right: true },
   { label: 'Settled', right: true },
+  { label: 'Side' },
   { label: 'Closed' },
   { label: 'Profit / loss', right: true },
   { label: 'Bought at' },
-  { label: 'Side' },
   { label: 'Bet', right: true },
   { label: 'Result' },
 ];
@@ -206,29 +206,31 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
                       usd(r.settled)
                     )}
                   </td>
-                  <td rowSpan={span} className={`${cell} ${edge} align-top`}>
-                    {r.outcome ? (
-                      <>
-                        <span
-                          className={`font-semibold ${r.outcome === 'UP' ? 'text-vitae-green' : 'text-vitae-red'}`}
-                        >
-                          {r.outcome === 'UP' ? '▲ UP' : '▼ DOWN'}
-                        </span>
-                        <span className="ml-2 text-[11px] text-white/60">
-                          {signedPct(r.move, 3)}
-                        </span>
-                      </>
-                    ) : (
-                      <span className="text-white/60">{r.open ? 'open' : '—'}</span>
-                    )}
-                  </td>
                 </>
+              );
+              const closedCell = (
+                <td rowSpan={span} className={`${cell} ${edge} align-top`}>
+                  {r.outcome ? (
+                    <>
+                      <span
+                        className={`font-semibold ${r.outcome === 'UP' ? 'text-vitae-green' : 'text-vitae-red'}`}
+                      >
+                        {r.outcome === 'UP' ? '▲ UP' : '▼ DOWN'}
+                      </span>
+                      <span className="ml-2 text-[11px] text-white/60">{signedPct(r.move, 3)}</span>
+                    </>
+                  ) : (
+                    <span className="text-white/60">{r.open ? 'open' : '—'}</span>
+                  )}
+                </td>
               );
               if (!traded) {
                 return (
                   <tr key={r.ticker} className="text-white/60">
                     {windowCells}
-                    <td colSpan={5} className={`${cell} ${edge} text-white/35`}>
+                    <td className={`${cell} ${edge} text-white/35`}>—</td>
+                    {closedCell}
+                    <td colSpan={4} className={`${cell} ${edge} text-white/35`}>
                       no trade
                     </td>
                   </tr>
@@ -241,6 +243,19 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
                 return (
                   <tr key={t.id} className="bg-vitae-magenta/10">
                     {i === 0 && windowCells}
+                    <td className={`${cell} ${line}`}>
+                      <span
+                        className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold ${t.side === 'yes' ? 'border-vitae-green/60 text-vitae-green' : 'border-vitae-red/60 text-vitae-red'}`}
+                      >
+                        {t.side === 'yes' ? '▲' : '▼'} {sideLabel(t.side, t.ticker)}
+                      </span>
+                      {!t.live && (
+                        <span className="ml-1.5 text-[9px] uppercase tracking-[0.15em] text-white/60">
+                          paper
+                        </span>
+                      )}
+                    </td>
+                    {i === 0 && closedCell}
                     <td
                       className={`${cell} ${line} text-right text-base font-semibold ${tone(t.pnlCents)}`}
                     >
@@ -255,18 +270,6 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
                           ? ''
                           : `${plusMmss(t.enteredAfterOpenSecs)} in · ${plusMmss(WINDOW_SECS - t.enteredAfterOpenSecs).slice(1)} left`}
                       </span>
-                    </td>
-                    <td className={`${cell} ${line}`}>
-                      <span
-                        className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold ${t.side === 'yes' ? 'border-vitae-green/60 text-vitae-green' : 'border-vitae-red/60 text-vitae-red'}`}
-                      >
-                        {t.side === 'yes' ? '▲' : '▼'} {sideLabel(t.side, t.ticker)}
-                      </span>
-                      {!t.live && (
-                        <span className="ml-1.5 text-[9px] uppercase tracking-[0.15em] text-white/60">
-                          paper
-                        </span>
-                      )}
                     </td>
                     <td
                       className={`${cell} ${line} text-right text-white/80`}
