@@ -71,6 +71,9 @@ const FAV_SKIP_UTC_HOURS: std::ops::Range<u32> = 12..18;
 /// The favourite trades only on a win rate the tuner measured over at least this many replay trades. Its
 /// lower confidence bound has to beat the resting price plus a taker fee, so with no measurement it does not trade.
 const FAV_MIN_SAMPLE: u64 = 100;
+/// The favourite is skipped when BTC is closer to the strike than this share of it: 7 such first quotes in the
+/// records lost 2, against 6 losses in the other 176. A small sample, kept because the filter only removes trades.
+const FAV_MIN_GAP: f64 = 0.0015;
 /// The share of the Kelly stake bet on the measured edge.
 const FAV_KELLY_FRACTION: f64 = 0.25;
 /// How long the favourite's resting bid stays on the book. Kalshi pushes its fills over the websocket and a
@@ -494,6 +497,11 @@ fn fav_entry(yes_bid: f64, yes_ask: f64, secs_left: f64, p_win: f64) -> Option<m
     };
     let cents = models::ev_cents(p_yes, side, price);
     (cents > 0.0).then_some(models::Edge { side, price, cents, p_yes })
+}
+
+/// Whether BTC is far enough from the strike for the favourite to trade.
+fn fav_gap_ok(spot: f64, strike: f64) -> bool {
+    strike > 0.0 && (spot - strike).abs() / strike >= FAV_MIN_GAP
 }
 
 /// Whether a resting favourite bid should be pulled: the quote now has no favourite, the other side, or only a lower price.
@@ -1420,7 +1428,7 @@ async fn run_window(
                 fav_paper = Some((edge, dollars, deadline, note));
             }
         }
-        if mode.sharp_slot && adaptive.fav_enabled && fav_paper.is_none() && !fav_filled.load(Ordering::Relaxed) && fav_attempts < FAV_MAX_ATTEMPTS && rem >= FAV_MIN_SECS_LEFT && fav_hour_ok(close_ts, &adaptive.fav_skip_hours) && now - last_fav_attempt >= FAV_RETRY_SECS {
+        if mode.sharp_slot && adaptive.fav_enabled && fav_gap_ok(spot, strike) && fav_paper.is_none() && !fav_filled.load(Ordering::Relaxed) && fav_attempts < FAV_MAX_ATTEMPTS && rem >= FAV_MIN_SECS_LEFT && fav_hour_ok(close_ts, &adaptive.fav_skip_hours) && now - last_fav_attempt >= FAV_RETRY_SECS {
             let quote = yes_bid.zip(yes_ask).and_then(|(bid, ask)| fav_quote(bid, ask, rem));
             let measured = adaptive.fav_p_win.zip(yes_bid.zip(yes_ask)).and_then(|(p, (bid, ask))| fav_entry(bid, ask, rem, p).map(|e| (p, e, false)));
             let probe = quote.filter(|_| probe_dollars > 0.0 && ctx.is_live()).map(|(side, price, _)| {
@@ -2223,6 +2231,14 @@ mod tests {
         assert!(early_signal(0.62, 0.63, 43_705.0, 43_700.0).is_none());
         assert!(early_signal(0.50, 0.51, 43_800.0, 43_700.0).is_none());
         assert!(early_signal(0.90, 0.91, 43_800.0, 43_700.0).is_none());
+    }
+
+    #[test]
+    fn the_favourite_is_skipped_when_btc_is_within_15_hundredths_of_a_percent_of_the_strike() {
+        assert!(fav_gap_ok(43_770.0, 43_700.0));
+        assert!(fav_gap_ok(43_630.0, 43_700.0));
+        assert!(!fav_gap_ok(43_740.0, 43_700.0));
+        assert!(!fav_gap_ok(43_700.0, 0.0));
     }
 
     #[test]
