@@ -135,9 +135,16 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
               {HEADS.map((h) => (
                 <th
                   key={h.label}
-                  className={`sticky top-0 z-10 border-b border-white/15 bg-black px-3 py-3 font-medium ${h.right ? 'text-right' : ''}`}
+                  className={`sticky top-0 z-10 whitespace-nowrap border-b border-white/15 bg-black px-3 py-3 font-medium ${h.right ? 'text-right' : ''}`}
                 >
-                  {h.label}
+                  {h.label === 'Profit / loss' ? (
+                    <>
+                      <span className="text-vitae-green">Profit</span> /{' '}
+                      <span className="text-vitae-red">loss</span>
+                    </>
+                  ) : (
+                    h.label
+                  )}
                 </th>
               ))}
             </tr>
