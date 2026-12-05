@@ -105,8 +105,8 @@ export function Stat({
   href,
   badge,
 }: {
-  label: string;
-  value: string;
+  label: React.ReactNode;
+  value: React.ReactNode;
   sub?: string;
   toneClass?: string;
   href?: string;
@@ -118,7 +118,7 @@ export function Stat({
       <p
         className={`mt-2 truncate text-2xl font-semibold ${toneClass}`}
         style={{ fontVariantNumeric: 'normal' }}
-        title={value}
+        title={typeof value === 'string' ? value : undefined}
       >
         {href ? <ExternalLink href={href}>{value}</ExternalLink> : value}
         {badge}

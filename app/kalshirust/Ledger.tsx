@@ -78,8 +78,18 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
         <Stat label="Closed UP / DOWN" value={`${stats.ups} / ${stats.downs}`} />
         <Stat label="Trades" value={String(stats.trades)} sub={`${stats.settled} settled`} />
         <Stat
-          label="Won / lost"
-          value={`${stats.wins} / ${stats.settled - stats.wins}`}
+          label={
+            <>
+              <span className="text-vitae-green">Won</span> /{' '}
+              <span className="text-vitae-red">lost</span>
+            </>
+          }
+          value={
+            <>
+              <span className="text-vitae-green">{stats.wins}</span> /{' '}
+              <span className="text-vitae-red">{stats.settled - stats.wins}</span>
+            </>
+          }
           sub={stats.settled ? `${Math.round((stats.wins / stats.settled) * 100)}% won` : undefined}
         />
         <Stat
