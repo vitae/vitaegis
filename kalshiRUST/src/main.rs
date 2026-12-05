@@ -71,6 +71,14 @@ const FAV_P_WIN: f64 = 0.99;
 const FAV_CUSHION: f64 = 0.01;
 const FAV_RETRY_SECS: i64 = 10;
 const FAV_MAX_ATTEMPTS: u32 = 3;
+/// An early favourite bought with more than this many seconds left gets FAV_DOUBLE_MULT times the stake: those
+/// entries won 34 of 34 in the Nov 5 to Dec 4 replay. 34 wins is not proof, the owner asked for it on Dec 5.
+const FAV_DOUBLE_SECS_LEFT: f64 = 600.0;
+const FAV_DOUBLE_MULT: f64 = 2.0;
+/// With more than FAV_DOUBLE_SECS_LEFT left the favourite is taken from this price up, at the single stake below
+/// FAV_MIN_PRICE: floor 93c took 102 replay trades, 101 wins, $15.79 at +1c against $9.88, both halves ahead.
+/// 92c added four losses, so this floor has no room under it.
+const FAV_EARLY_MIN_PRICE: f64 = 0.93;
 /// The Kalshi exchange KXBTC15M trades on (`exchange_index` on the market and the series).
 const BTC_EXCHANGE_INDEX: i64 = 2;
 /// A tuner file older than this is ignored, so a tuner that died cannot hold an old decision in place.
@@ -337,8 +345,9 @@ fn sharp_entry(moved: f64, yes_bid: f64, yes_ask: f64) -> Option<models::Edge> {
 
 
 /// What the early favourite slot would buy at this quote: the side asking 95c to 98c, or None.
-fn fav_entry(yes_bid: f64, yes_ask: f64) -> Option<models::Edge> {
-    let in_band = |p: f64| p >= FAV_MIN_PRICE - 1e-9 && p <= FAV_MAX_PRICE + 1e-9;
+fn fav_entry(yes_bid: f64, yes_ask: f64, secs_left: f64) -> Option<models::Edge> {
+    let floor = if secs_left > FAV_DOUBLE_SECS_LEFT { FAV_EARLY_MIN_PRICE } else { FAV_MIN_PRICE };
+    let in_band = |p: f64| p >= floor - 1e-9 && p <= FAV_MAX_PRICE + 1e-9;
     let (side, price) = if in_band(yes_ask) {
         (Side::Yes, yes_ask)
     } else if in_band(1.0 - yes_bid) {
@@ -391,6 +400,10 @@ fn load_adaptive(now: i64) -> Adaptive {
 }
 
 /// The most a live early favourite order pays: 1c over the ask, never past the top of the band.
+fn fav_stake_mult(secs_left: f64, price: f64) -> f64 {
+    if secs_left > FAV_DOUBLE_SECS_LEFT && price >= FAV_MIN_PRICE - 1e-9 { FAV_DOUBLE_MULT } else { 1.0 }
+}
+
 fn fav_limit(price: f64) -> f64 {
     ((price + FAV_CUSHION).min(FAV_MAX_PRICE) * 100.0).round() / 100.0
 }
@@ -1165,9 +1178,9 @@ async fn run_window(
 
         // ---- early favourite slot -----------------------------------------------------
         if mode.sharp_slot && adaptive.fav_enabled && fav_attempts < FAV_MAX_ATTEMPTS && rem >= FAV_MIN_SECS_LEFT && fav_hour_ok(close_ts, &adaptive.fav_skip_hours) && now - last_fav_attempt >= FAV_RETRY_SECS {
-            if let Some(edge) = yes_bid.zip(yes_ask).and_then(|(bid, ask)| fav_entry(bid, ask)) {
+            if let Some(edge) = yes_bid.zip(yes_ask).and_then(|(bid, ask)| fav_entry(bid, ask, rem)) {
                 let balance = *ctx.balance.lock().unwrap();
-                let dollars = live_stake(mode.max_order_dollars, ctx.is_live(), ctx.stake_fraction, balance);
+                let dollars = fav_stake_mult(rem, edge.price) * live_stake(mode.max_order_dollars, ctx.is_live(), ctx.stake_fraction, balance);
                 let allowed = { let b = ctx.book.lock().await; b.can_record("bot") && b.open_on(&ticker) < mode.bets_per_window && !(ctx.is_live() && b.daily_stopped(ctx.daily_loss_limit)) };
                 if (dollars / edge.price).floor() >= 1.0 && allowed {
                     last_fav_attempt = now;
@@ -1649,16 +1662,16 @@ mod tests {
 
     #[test]
     fn the_early_favourite_buys_the_side_asking_95_to_98c() {
-        let yes = fav_entry(0.95, 0.96).unwrap();
+        let yes = fav_entry(0.95, 0.96, 500.0).unwrap();
         assert!(matches!(yes.side, Side::Yes) && (yes.price - 0.96).abs() < 1e-9 && yes.cents > 0.0);
-        let no = fav_entry(0.03, 0.04).unwrap();
+        let no = fav_entry(0.03, 0.04, 500.0).unwrap();
         assert!(matches!(no.side, Side::No) && (no.price - 0.97).abs() < 1e-9);
-        assert!(fav_entry(0.93, 0.94).is_none());
-        assert!(fav_entry(0.98, 0.99).is_none());
-        assert!(fav_entry(0.00, 0.01).is_none());
-        assert!(fav_entry(0.50, 0.51).is_none());
-        assert!(fav_entry(0.97, 0.98).is_some());
-        assert!(fav_entry(0.05, 0.06).is_some());
+        assert!(fav_entry(0.93, 0.94, 500.0).is_none());
+        assert!(fav_entry(0.98, 0.99, 500.0).is_none());
+        assert!(fav_entry(0.00, 0.01, 500.0).is_none());
+        assert!(fav_entry(0.50, 0.51, 500.0).is_none());
+        assert!(fav_entry(0.97, 0.98, 500.0).is_some());
+        assert!(fav_entry(0.05, 0.06, 500.0).is_some());
     }
 
     #[test]
@@ -1681,6 +1694,18 @@ mod tests {
         assert!((spendable_balance(&json!({"balance_dollars": "24.9155"})) - 24.9155).abs() < 1e-9);
         assert!((spendable_balance(&json!({"balance": 2491})) - 24.91).abs() < 1e-9);
         assert_eq!(spendable_balance(&json!({})), 0.0);
+    }
+
+    #[test]
+    fn an_early_favourite_with_more_than_ten_minutes_left_gets_double_the_stake() {
+        assert_eq!(fav_stake_mult(601.0, 0.95), 2.0);
+        assert_eq!(fav_stake_mult(600.0, 0.95), 1.0);
+        assert_eq!(fav_stake_mult(480.0, 0.97), 1.0);
+        assert_eq!(fav_stake_mult(700.0, 0.94), 1.0);
+        assert!(fav_entry(0.92, 0.93, 601.0).is_some());
+        assert!(fav_entry(0.06, 0.07, 601.0).is_some());
+        assert!(fav_entry(0.91, 0.92, 601.0).is_none());
+        assert!(fav_entry(0.92, 0.93, 600.0).is_none());
     }
 
     #[test]

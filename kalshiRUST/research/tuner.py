@@ -65,8 +65,9 @@ def fav_trades(L):
         for secs, yb, ya in w['ticks']:
             if secs < 480: continue
             hit = None
-            if 95 <= ya <= 98: hit = ('yes', ya)
-            elif 95 <= 100 - yb <= 98: hit = ('no', 100 - yb)
+            lo = 93 if secs > 600 else 95
+            if lo <= ya <= 98: hit = ('yes', ya)
+            elif lo <= 100 - yb <= 98: hit = ('no', 100 - yb)
             if hit:
                 win = w['yes'] if hit[0] == 'yes' else not w['yes']
                 tr.append({'block': hour // 6 * 6, 'win': win, 'pnl': pnl(hit[1], win), 'pnl1': pnl(min(hit[1] + 1, 99), win)})

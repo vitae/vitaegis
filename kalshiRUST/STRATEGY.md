@@ -153,4 +153,20 @@ Kalshi keeps one balance per exchange. KXBTC15M trades on exchange 2. On Dec 5 t
 
 ## Dec 5: doubling the stake on the surest trades
 
-Tested on the 129 early favourite replay trades. No subset is proven safer. Entries with more than 10 minutes left won 34 of 34 in all hours, but 34 straight wins still allows a true rate near 92% and break-even is 97%. Distance from the strike does not help: two of the four losses were 0.6% away. One loss at a $10 stake costs about $9.70, or about 45 wins. Not adopted. Revisit after 100 live trades.
+Tested on the 129 early favourite replay trades. No subset is proven safer. Entries with more than 10 minutes left won 34 of 34 in all hours, but 34 straight wins still allows a true rate near 92% and break-even is 97%. Distance from the strike does not help: two of the four losses were 0.6% away. One loss at a $10 stake costs about $9.70, or about 45 wins. On Dec 5 the owner asked for it anyway: an early favourite bought with more than 10 minutes left gets twice the stake (`FAV_DOUBLE_SECS_LEFT`, `FAV_DOUBLE_MULT`). Revisit after 100 live trades.
+
+Kalshi will not fund a BTC order from the exchange 0 balance. API orders spend the balance of the market's own exchange and fail with `insufficient_shard_balance` otherwise. Only app and web orders move funds between exchanges automatically.
+
+## Dec 5: a wider price range while more than 10 minutes remain
+
+The owner asked for a slightly riskier range that still breaks even. Replay outside 12-18 UTC, $5 stake, fills at +1c:
+
+| Rule | Trades | Wins | Needs | Profit |
+|---|---|---|---|---|
+| 95-98c, 8+ min | 95 | 98.9% | 96.7% | +$9.88 |
+| 93-98c, 8+ min | 143 | 95.8% | 95.0% | +$5.39 |
+| 90-98c, 8+ min | 254 | 92.5% | 92.3% | +$1.96 |
+| 93c floor above 10 min, 95c from 10 to 8 min | 102 | 99.0% | 95.8% | +$15.79 |
+| 92c floor above 10 min, 95c from 10 to 8 min | 112 | 95.5% | 95.0% | +$2.29 |
+
+Lowering the floor everywhere cuts profit. Adopted: 93c floor while more than 10 minutes remain (`FAV_EARLY_MIN_PRICE`), single stake below 95c, double at 95c and up. The drop at 92c says this is fragile.
