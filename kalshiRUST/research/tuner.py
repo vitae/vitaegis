@@ -17,6 +17,7 @@ RULE_MIN_TRADES = 30    # replay trades a rule needs before it can be switched o
 LIVE_DAYS = 14          # live trades counted
 LIVE_MIN_FAV = 30
 LIVE_MIN_SHARP = 20
+LIVE_MIN_DIP = 15
 FAV_DEFAULT_OFF = {12}  # 12:00-18:00 UTC
 
 RX = re.compile(r'^(\d+\.\d+) \S+ \S+ \[TICK\] (\S+) \| (\d+)s left \| spot ([\d.]+) vs strike ([\d.]+) .*? \| yes (\S+)c/(\S+)c')
@@ -74,6 +75,22 @@ def fav_trades(L):
                 break
     return tr
 
+def dip_trades(L):
+    tr = []
+    for w in L:
+        tks = sorted(w['ticks'], reverse=True)
+        for i, (secs, yb, ya) in enumerate(tks):
+            if secs < 180: break
+            if 70 <= ya <= 75: side, px = 'yes', ya
+            elif 70 <= 100 - yb <= 75: side, px = 'no', 100 - yb
+            else: continue
+            prev = [(a2 if side == 'yes' else 100 - b2) for s2, b2, a2 in tks[:i] if 45 <= s2 - secs <= 90]
+            if prev and prev[-1] - px >= 1:
+                win = w['yes'] if side == 'yes' else not w['yes']
+                tr.append({'win': win, 'pnl': pnl(px, win), 'pnl1': pnl(min(px + 1, 99), win)})
+            break
+    return tr
+
 def sharp_trades(L, byclose):
     def at(w, target):
         c = [t for t in w['ticks'] if target - 15 < t[0] <= target]
@@ -100,7 +117,7 @@ def sharp_trades(L, byclose):
     return tr
 
 def live_trades(path, now):
-    fav, sharp = [], []
+    fav, sharp, dip = [], [], []
     try:
         for line in open(path):
             try: t = json.loads(line)
@@ -110,14 +127,15 @@ def live_trades(path, now):
             note = t.get('note', '')
             if 'early favourite' in note: fav.append(t['pnl'])
             elif 'sharp-rise' in note: sharp.append(t['pnl'])
+            elif 'dip rule' in note: dip.append(t['pnl'])
     except OSError: pass
-    return fav, sharp
+    return fav, sharp, dip
 
 def stat(tr):
     n = len(tr)
     return {'n': n, 'wins': sum(t['win'] for t in tr), 'pnl': round(sum(t['pnl'] for t in tr), 2), 'pnl1': round(sum(t['pnl1'] for t in tr), 2)}
 
-def decide(L, byclose, live_fav, live_sharp):
+def decide(L, byclose, live_fav, live_sharp, live_dip=()):
     reasons = []
     fav = fav_trades(L)
     skip, blocks = [], {}
@@ -141,21 +159,28 @@ def decide(L, byclose, live_fav, live_sharp):
     if len(live_sharp) >= LIVE_MIN_SHARP and sum(live_sharp) < 0:
         sharp_on = False; reasons.append(f"sharp rise off: {len(live_sharp)} live trades in {LIVE_DAYS} days lost ${-sum(live_sharp):.2f}")
     reasons.append(f"sharp rise {'on' if sharp_on else 'off'}: {sharp['n']} replay trades, {sharp['wins']} wins, ${sharp['pnl1']:+.2f} paying 1c more")
-    return {'fav_enabled': fav_on, 'fav_skip_hours': sorted(skip), 'sharp_enabled': sharp_on, 'reasons': reasons,
-            'stats': {'windows': len(L), 'fav_blocks': blocks, 'fav_kept': kept, 'sharp': sharp,
+    dip = stat(dip_trades(L))
+    dip_on = True
+    if dip['n'] >= RULE_MIN_TRADES and dip['pnl1'] < 0:
+        dip_on = False
+    if len(live_dip) >= LIVE_MIN_DIP and sum(live_dip) < 0:
+        dip_on = False; reasons.append(f"dip off: {len(live_dip)} live trades in {LIVE_DAYS} days lost ${-sum(live_dip):.2f}")
+    reasons.append(f"dip {'on' if dip_on else 'off'}: {dip['n']} replay trades, {dip['wins']} wins, ${dip['pnl1']:+.2f} paying 1c more")
+    return {'fav_enabled': fav_on, 'fav_skip_hours': sorted(skip), 'sharp_enabled': sharp_on, 'dip_enabled': dip_on, 'reasons': reasons,
+            'stats': {'windows': len(L), 'fav_blocks': blocks, 'fav_kept': kept, 'sharp': sharp, 'dip': dip, 'live_dip': {'n': len(live_dip), 'pnl': round(sum(live_dip), 2)},
                       'live_fav': {'n': len(live_fav), 'pnl': round(sum(live_fav), 2)}, 'live_sharp': {'n': len(live_sharp), 'pnl': round(sum(live_sharp), 2)}}}
 
 def main():
     d = sys.argv[1] if len(sys.argv) > 1 else '.'
     now = time.time()
     L, byclose = load_windows(sys.stdin, d + '/settle_calib.jsonl', now)
-    live_fav, live_sharp = live_trades(d + '/trades.jsonl', now)
-    out = decide(L, byclose, live_fav, live_sharp)
+    live_fav, live_sharp, live_dip = live_trades(d + '/trades.jsonl', now)
+    out = decide(L, byclose, live_fav, live_sharp, live_dip)
     out['generated_ts'] = int(now)
     tmp = d + '/adaptive.json.tmp'
     with open(tmp, 'w') as f: json.dump(out, f, indent=1)
     import os; os.replace(tmp, d + '/adaptive.json')
-    print(f"[TUNER] {len(L)} windows | favourite {'ON' if out['fav_enabled'] else 'OFF'}, skipping hours {out['fav_skip_hours']} | sharp rise {'ON' if out['sharp_enabled'] else 'OFF'}")
+    print(f"[TUNER] {len(L)} windows | favourite {'ON' if out['fav_enabled'] else 'OFF'}, skipping hours {out['fav_skip_hours']} | sharp rise {'ON' if out['sharp_enabled'] else 'OFF'} | dip {'ON' if out['dip_enabled'] else 'OFF'}")
     for r in out['reasons']: print("[TUNER]  ", r)
 
 if __name__ == '__main__':

@@ -170,3 +170,11 @@ The owner asked for a slightly riskier range that still breaks even. Replay outs
 | 92c floor above 10 min, 95c from 10 to 8 min | 112 | 95.5% | 95.0% | +$2.29 |
 
 Lowering the floor everywhere cuts profit. Adopted: 93c floor while more than 10 minutes remain (`FAV_EARLY_MIN_PRICE`), single stake below 95c, double at 95c and up. The drop at 92c says this is fragile.
+
+## Dec 5: the dip rule, live
+
+The owner asked whether 70c to 75c can be traded. Replay of 1,289 windows, $5 stake, fills at +1c: buying a side there loses in every time slot (71.9% wins against 74.3% needed, about -$15 a day), with or against the hour trend, and worst after a 10c jump (69.6%).
+
+One cut was ahead: the first time in a window a side is at 70c to 75c with 3 or more minutes left, buy it if the same side cost more 45 to 90 seconds earlier. 65 trades, 83.1% wins against 75.2% needed, +$2.28 a day, ahead in all four quarters. It is one of 14 cuts tried, so luck is a real possibility.
+
+The advice was to paper it for 100 trades. The owner put it live on Dec 5 instead (`DIP_*` in `src/main.rs`, order tag `dip`, limit 1c over the ask, single stake). The tuner replays it hourly and switches it off when 30 or more replay trades lose at +1c, or when 15 or more live trades in 14 days are net negative.

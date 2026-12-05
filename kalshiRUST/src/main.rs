@@ -79,6 +79,17 @@ const FAV_DOUBLE_MULT: f64 = 2.0;
 /// FAV_MIN_PRICE: floor 93c took 102 replay trades, 101 wins, $15.79 at +1c against $9.88, both halves ahead.
 /// 92c added four losses, so this floor has no room under it.
 const FAV_EARLY_MIN_PRICE: f64 = 0.93;
+/// The dip rule: the first time in a window a side is offered at 70c to 75c with 3 or more minutes left, it is
+/// bought if that same side cost more 45 to 90 seconds earlier. Replay Nov 4 to Dec 5: 65 trades, 83.1% wins
+/// against 75.2% needed, ahead in all four quarters. It is one of 14 cuts of a band that loses overall, so the
+/// owner put it live on Dec 5 against the advice to paper it first; the tuner switches it off if it loses.
+const DIP_MIN_PRICE: f64 = 0.70;
+const DIP_MAX_PRICE: f64 = 0.75;
+const DIP_MIN_SECS_LEFT: f64 = 180.0;
+const DIP_LOOKBACK_MIN_SECS: i64 = 45;
+const DIP_LOOKBACK_MAX_SECS: i64 = 90;
+const DIP_P_WIN: f64 = 0.80;
+const DIP_CUSHION: f64 = 0.01;
 /// The Kalshi exchange KXBTC15M trades on (`exchange_index` on the market and the series).
 const BTC_EXCHANGE_INDEX: i64 = 2;
 /// A tuner file older than this is ignored, so a tuner that died cannot hold an old decision in place.
@@ -376,11 +387,12 @@ struct Adaptive {
     fav_enabled: bool,
     fav_skip_hours: Vec<u32>,
     sharp_enabled: bool,
+    dip_enabled: bool,
 }
 
 impl Default for Adaptive {
     fn default() -> Self {
-        Self { fav_enabled: true, fav_skip_hours: FAV_SKIP_UTC_HOURS.collect(), sharp_enabled: true }
+        Self { fav_enabled: true, fav_skip_hours: FAV_SKIP_UTC_HOURS.collect(), sharp_enabled: true, dip_enabled: true }
     }
 }
 
@@ -390,7 +402,7 @@ fn adaptive_from_json(txt: &str, now: i64) -> Adaptive {
     let fresh = v["generated_ts"].as_i64().map_or(false, |t| now - t <= ADAPTIVE_MAX_AGE_SECS && t <= now + 60);
     let hours = v["fav_skip_hours"].as_array().map(|a| a.iter().filter_map(|h| h.as_u64()).filter(|h| *h < 24).map(|h| h as u32).collect::<Vec<_>>());
     match (fresh, v["fav_enabled"].as_bool(), hours, v["sharp_enabled"].as_bool()) {
-        (true, Some(fav_enabled), Some(fav_skip_hours), Some(sharp_enabled)) => Adaptive { fav_enabled, fav_skip_hours, sharp_enabled },
+        (true, Some(fav_enabled), Some(fav_skip_hours), Some(sharp_enabled)) => Adaptive { fav_enabled, fav_skip_hours, sharp_enabled, dip_enabled: v["dip_enabled"].as_bool().unwrap_or(true) },
         _ => Adaptive::default(),
     }
 }
@@ -399,11 +411,50 @@ fn load_adaptive(now: i64) -> Adaptive {
     std::fs::read_to_string("adaptive.json").map_or_else(|_| Adaptive::default(), |t| adaptive_from_json(&t, now))
 }
 
-/// The most a live early favourite order pays: 1c over the ask, never past the top of the band.
+/// The side offered inside the dip band, if any: (side, its ask).
+fn dip_side(yes_bid: f64, yes_ask: f64) -> Option<(Side, f64)> {
+    let in_band = |p: f64| p >= DIP_MIN_PRICE - 1e-9 && p <= DIP_MAX_PRICE + 1e-9;
+    if in_band(yes_ask) {
+        Some((Side::Yes, yes_ask))
+    } else if in_band(1.0 - yes_bid) {
+        Some((Side::No, 1.0 - yes_bid))
+    } else {
+        None
+    }
+}
+
+/// The quote the dip rule compares with: the newest (time, YES bid, YES ask) sample 45 to 90 seconds old.
+fn dip_reference(samples: &VecDeque<(i64, f64, f64)>, now: i64) -> Option<(f64, f64)> {
+    samples.iter().rev().find(|(t, _, _)| now - *t >= DIP_LOOKBACK_MIN_SECS && now - *t <= DIP_LOOKBACK_MAX_SECS).map(|&(_, bid, ask)| (bid, ask))
+}
+
+/// What the dip rule buys: the side in the band, when it cost at least 1c more at the reference quote.
+fn dip_entry(yes_bid: f64, yes_ask: f64, then_bid: f64, then_ask: f64) -> Option<models::Edge> {
+    let (side, price) = dip_side(yes_bid, yes_ask)?;
+    let then = match side {
+        Side::Yes => then_ask,
+        Side::No => 1.0 - then_bid,
+    };
+    if then - price < 0.01 - 1e-9 {
+        return None;
+    }
+    let p_yes = match side {
+        Side::Yes => DIP_P_WIN,
+        Side::No => 1.0 - DIP_P_WIN,
+    };
+    let cents = models::ev_cents(p_yes, side, price);
+    (cents > 0.0).then_some(models::Edge { side, price, cents, p_yes })
+}
+
+fn dip_limit(price: f64) -> f64 {
+    ((price + DIP_CUSHION) * 100.0).round() / 100.0
+}
+
 fn fav_stake_mult(secs_left: f64, price: f64) -> f64 {
     if secs_left > FAV_DOUBLE_SECS_LEFT && price >= FAV_MIN_PRICE - 1e-9 { FAV_DOUBLE_MULT } else { 1.0 }
 }
 
+/// The most a live early favourite order pays: 1c over the ask, never past the top of the band.
 fn fav_limit(price: f64) -> f64 {
     ((price + FAV_CUSHION).min(FAV_MAX_PRICE) * 100.0).round() / 100.0
 }
@@ -1107,9 +1158,11 @@ async fn run_window(
     let mut veto_logged = false;
     let mut sharp_next = 0usize;
     let mut fav_attempts = 0u32;
+    let mut dip_done = false;
+    let mut quote_samples: VecDeque<(i64, f64, f64)> = VecDeque::new();
     let adaptive = load_adaptive(chrono::Utc::now().timestamp());
     if adaptive != Adaptive::default() {
-        println!("[ADAPT] {} | tuner settings: early favourite {}, skipping UTC hours {:?} | sharp rise {}", ticker, if adaptive.fav_enabled { "on" } else { "off" }, adaptive.fav_skip_hours, if adaptive.sharp_enabled { "on" } else { "off" });
+        println!("[ADAPT] {} | tuner settings: early favourite {}, skipping UTC hours {:?} | sharp rise {} | dip {}", ticker, if adaptive.fav_enabled { "on" } else { "off" }, adaptive.fav_skip_hours, if adaptive.sharp_enabled { "on" } else { "off" }, if adaptive.dip_enabled { "on" } else { "off" });
     }
     let mut last_fav_attempt = 0i64;
     let mut mid_samples: VecDeque<(i64, f64)> = VecDeque::new();
@@ -1171,6 +1224,10 @@ async fn run_window(
 
         if let (Some(bid), Some(ask)) = (yes_bid, yes_ask) {
             mid_samples.push_back((now, (bid + ask) / 2.0));
+            quote_samples.push_back((now, bid, ask));
+            while quote_samples.front().map_or(false, |(t, _, _)| *t < now - DIP_LOOKBACK_MAX_SECS) {
+                quote_samples.pop_front();
+            }
             while mid_samples.front().map_or(false, |(t, _)| *t < now - SHARP_LOOKBACK_SECS - SHARP_SLACK_SECS) {
                 mid_samples.pop_front();
             }
@@ -1189,6 +1246,32 @@ async fn run_window(
                     if enter(ctx, &ticker, strike, close_ts, spot, edge.p_yes, edge.p_yes, 0.0, edge, dollars, "BTC 15 min (early favourite)", "fav", &note).await {
                         window_side = Some(edge.side.as_str());
                         fav_attempts = FAV_MAX_ATTEMPTS;
+                    }
+                }
+            }
+        }
+
+        // ---- dip slot -----------------------------------------------------------------
+        if mode.sharp_slot && adaptive.dip_enabled && !dip_done && rem >= DIP_MIN_SECS_LEFT {
+            if let Some((bid, ask)) = yes_bid.zip(yes_ask).filter(|(b, a)| dip_side(*b, *a).is_some()) {
+                // The rule looks once a window, the first time a side is in the band.
+                dip_done = true;
+                let entry = dip_reference(&quote_samples, now).and_then(|(then_bid, then_ask)| dip_entry(bid, ask, then_bid, then_ask));
+                match entry {
+                    None => println!("[DIP] {} | {:.0}s left | a side is at {:.0}c to {:.0}c but it did not dip in the last minute, no trade", ticker, rem, DIP_MIN_PRICE * 100.0, DIP_MAX_PRICE * 100.0),
+                    Some(edge) if window_side.map_or(false, |w| w != edge.side.as_str()) => {
+                        println!("[DIP] {} | {:.0}s left | {} @ {:.1}c is against the trade already made, skipped", ticker, rem, edge.side.as_str().to_uppercase(), edge.price * 100.0);
+                    }
+                    Some(edge) => {
+                        let balance = *ctx.balance.lock().unwrap();
+                        let dollars = live_stake(mode.max_order_dollars, ctx.is_live(), ctx.stake_fraction, balance);
+                        let allowed = { let b = ctx.book.lock().await; b.can_record("bot") && b.open_on(&ticker) < mode.bets_per_window && !(ctx.is_live() && b.daily_stopped(ctx.daily_loss_limit)) };
+                        if (dollars / edge.price).floor() >= 1.0 && allowed {
+                            let note = format!("dip rule | {:.0}s left | side at {:.0}c to {:.0}c after a dip in the last minute | assumed win rate {:.0}%", rem, DIP_MIN_PRICE * 100.0, DIP_MAX_PRICE * 100.0, DIP_P_WIN * 100.0);
+                            if enter(ctx, &ticker, strike, close_ts, spot, edge.p_yes, edge.p_yes, 0.0, edge, dollars, "BTC 15 min (dip)", "dip", &note).await {
+                                window_side = Some(edge.side.as_str());
+                            }
+                        }
                     }
                 }
             }
@@ -1509,7 +1592,7 @@ async fn enter(
     note: &str,
 ) -> bool {
     let now = chrono::Utc::now().timestamp();
-    let limit = if !ctx.is_live() { edge.price } else if tag == "fav" { fav_limit(edge.price) } else { ioc_limit(edge.price) };
+    let limit = if !ctx.is_live() { edge.price } else if tag == "fav" { fav_limit(edge.price) } else if tag == "dip" { dip_limit(edge.price) } else { ioc_limit(edge.price) };
     let mut count = (dollars / limit).floor() as u32;
     let mut price = edge.price;
     let mut fee = taker_fee(edge.price) * count as f64;
@@ -1697,6 +1780,31 @@ mod tests {
     }
 
     #[test]
+    fn the_dip_rule_buys_a_side_at_70_to_75c_only_after_it_fell() {
+        let up = dip_entry(0.71, 0.72, 0.77, 0.78).unwrap();
+        assert_eq!(up.side.as_str(), "yes");
+        assert!((up.price - 0.72).abs() < 1e-9);
+        let down = dip_entry(0.26, 0.27, 0.20, 0.21).unwrap();
+        assert_eq!(down.side.as_str(), "no");
+        assert!((down.price - 0.74).abs() < 1e-9);
+        assert!(dip_entry(0.71, 0.72, 0.71, 0.72).is_none());
+        assert!(dip_entry(0.71, 0.72, 0.60, 0.61).is_none());
+        assert!(dip_entry(0.75, 0.76, 0.80, 0.81).is_none());
+        assert!((dip_limit(0.75) - 0.76).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_dip_rule_compares_with_a_quote_45_to_90_seconds_old() {
+        let mut s: VecDeque<(i64, f64, f64)> = VecDeque::new();
+        s.push_back((900, 0.80, 0.81));
+        s.push_back((940, 0.77, 0.78));
+        s.push_back((980, 0.73, 0.74));
+        assert_eq!(dip_reference(&s, 1000), Some((0.77, 0.78)));
+        assert_eq!(dip_reference(&s, 1030), Some((0.73, 0.74)));
+        assert_eq!(dip_reference(&s, 1100), None);
+    }
+
+    #[test]
     fn an_early_favourite_with_more_than_ten_minutes_left_gets_double_the_stake() {
         assert_eq!(fav_stake_mult(601.0, 0.95), 2.0);
         assert_eq!(fav_stake_mult(600.0, 0.95), 1.0);
@@ -1713,7 +1821,9 @@ mod tests {
         let now = 1_796_300_000;
         let txt = |ts: i64| format!(r#"{{"generated_ts":{},"fav_enabled":true,"fav_skip_hours":[0,1,12],"sharp_enabled":false}}"#, ts);
         let a = adaptive_from_json(&txt(now - 3600), now);
-        assert_eq!(a, Adaptive { fav_enabled: true, fav_skip_hours: vec![0, 1, 12], sharp_enabled: false });
+        assert_eq!(a, Adaptive { fav_enabled: true, fav_skip_hours: vec![0, 1, 12], sharp_enabled: false, dip_enabled: true });
+        let off = adaptive_from_json(&txt(1000).replace("}", ",\"dip_enabled\":false}"), 1000);
+        assert!(!off.dip_enabled);
         assert_eq!(adaptive_from_json(&txt(now - ADAPTIVE_MAX_AGE_SECS - 1), now), Adaptive::default());
         assert_eq!(adaptive_from_json(&txt(now + 3600), now), Adaptive::default());
         assert_eq!(adaptive_from_json("not json", now), Adaptive::default());
