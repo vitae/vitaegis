@@ -68,6 +68,7 @@ const EMPTY_CONFIG: Config = {
 };
 
 const POLL_MS = 2_000;
+const TARGET_YELLOW = '#ffd60a';
 const TRADE_ROWS = 16;
 const WINDOW_ROWS = 12;
 
@@ -516,6 +517,7 @@ function NowPanel({
   const strike = status?.strike ?? null;
   const dist = spot != null && strike != null && strike !== 0 ? (spot - strike) / strike : null;
   const yesAsk = status?.yes_ask_cents ?? null;
+  const yesBid = status?.yes_bid_cents ?? null;
   const prob = status?.model_prob ?? null;
   const distText =
     dist == null ? '' : `${dist >= 0 ? '+' : '−'}${(Math.abs(dist) * 100).toFixed(3)}% vs strike`;
@@ -533,8 +535,16 @@ function NowPanel({
       },
       { label: 'BTC spot', value: usd(spot), sub: distText || undefined, toneClass: tone(dist) },
       { label: 'Strike', value: usd(strike) },
-      { label: 'Model P(UP)', value: pct(prob, 1) },
-      { label: 'YES ask', value: cents(yesAsk), sub: 'market P(UP)' },
+      {
+        label: 'Model',
+        value: prob == null ? '—' : `UP ${pct(prob, 1)}`,
+        sub: prob == null ? undefined : `DOWN ${pct(1 - prob, 1)}`,
+      },
+      {
+        label: 'Market odds',
+        value: yesAsk == null ? '—' : `UP ${yesAsk.toFixed(0)}%`,
+        sub: yesBid == null ? undefined : `DOWN ${(100 - yesBid).toFixed(0)}%`,
+      },
       {
         label: 'Edge',
         value:
@@ -658,7 +668,8 @@ function BtcWindow({ status, now }: { status: Summary['status']; now: number }) 
             </p>
           )}
           <p className="text-sm text-white/60">
-            UP {cents(upCents)} · DOWN {cents(downCents)}
+            UP {upCents == null ? '—' : `${upCents.toFixed(0)}%`} · DOWN{' '}
+            {downCents == null ? '—' : `${downCents.toFixed(0)}%`}
             {left != null && <> · closes in {mmss(left)}</>}
           </p>
         </div>
@@ -666,6 +677,7 @@ function BtcWindow({ status, now }: { status: Summary['status']; now: number }) 
           <LineChart
             points={points}
             baseline={strike ?? undefined}
+            baselineColor={TARGET_YELLOW}
             xDomain={Number.isFinite(openMs) ? [openMs, closeMs] : undefined}
             height={260}
             color={up === false ? '#ff5c5c' : '#00ff00'}
@@ -685,9 +697,9 @@ function BtcWindow({ status, now }: { status: Summary['status']; now: number }) 
           />
         </div>
         <p className="mt-2 text-[11px] text-white/60">
-          The chart spans the whole window, open to close, with a line at the strike. Kalshi settles
-          on the CF Benchmarks index averaged over the last 60 seconds, so Coinbase is a close
-          guide, not the settlement price.
+          The chart spans the whole window, open to close. The yellow line is the target price:
+          above it UP wins, below it DOWN wins. Kalshi settles on the CF Benchmarks index averaged
+          over the last 60 seconds, so Coinbase is a close guide, not the settlement price.
         </p>
       </div>
     </section>
@@ -786,8 +798,13 @@ function PerWindow({ windows, mode }: { windows: Windows; mode: RustMode }) {
                           : 'text-white/60'
                     }
                   >
-                    {w.outcome ?? '—'}
+                    {w.outcome == null ? '—' : w.outcome === 'YES' ? 'UP' : 'DOWN'}
                   </span>
+                  {w.settled != null && w.strike ? (
+                    <span className="ml-1.5 text-[10px] text-white/60">
+                      {signedPct((w.settled - w.strike) / w.strike, 3)}
+                    </span>
+                  ) : null}
                 </Td>
                 <Td right>{w.trades}</Td>
                 <Td>
@@ -993,7 +1010,7 @@ function Charts({ history }: { history: Summary['history'] }) {
   return (
     <section className="mt-10 grid gap-4 lg:grid-cols-2" aria-label="Model against market">
       <div className="glass-panel rounded-2xl p-4">
-        <p className="text-xs uppercase tracking-[0.2em] text-white/60">Model P(UP)</p>
+        <p className="text-xs uppercase tracking-[0.2em] text-white/60">Model chance of UP</p>
         <div className="mt-3">
           <LineChart
             points={model}
@@ -1006,27 +1023,33 @@ function Charts({ history }: { history: Summary['history'] }) {
               title: hst(modelRows[i].t, true),
               rows: [
                 { label: 'model', value: pct(modelRows[i].modelProb, 1) },
-                { label: 'YES ask', value: cents(modelRows[i].yesAskCents) },
+                {
+                  label: 'market UP',
+                  value: modelRows[i].yesAskCents == null ? '—' : `${modelRows[i].yesAskCents}%`,
+                },
               ],
             })}
           />
         </div>
       </div>
       <div className="glass-panel rounded-2xl p-4">
-        <p className="text-xs uppercase tracking-[0.2em] text-white/60">Market YES ask</p>
+        <p className="text-xs uppercase tracking-[0.2em] text-white/60">Market chance of UP</p>
         <div className="mt-3">
           <LineChart
             points={market}
             yDomain={[0, 100]}
             height={200}
             color="#ffffff"
-            ariaLabel="YES ask over recent heartbeats"
+            ariaLabel="Market chance of UP over recent heartbeats"
             formatX={clock}
-            formatY={(y) => `${y}¢`}
+            formatY={(y) => `${y}%`}
             tooltip={(i) => ({
               title: hst(marketRows[i].t, true),
               rows: [
-                { label: 'YES ask', value: cents(marketRows[i].yesAskCents) },
+                {
+                  label: 'market UP',
+                  value: marketRows[i].yesAskCents == null ? '—' : `${marketRows[i].yesAskCents}%`,
+                },
                 { label: 'model', value: pct(marketRows[i].modelProb, 1) },
               ],
             })}
@@ -1594,11 +1617,12 @@ function TradeDetail({ t, now }: { t: Trade; now: number }) {
           {btcRows.length > 1 && (
             <div>
               <p className="text-[10px] uppercase tracking-[0.15em] text-white/60">
-                Bitcoin through the window · line at the {usd(strike)} strike
+                Bitcoin through the window · yellow line at the {usd(strike)} target
               </p>
               <LineChart
                 points={btcRows.map((p) => ({ x: p.t, y: p.spot as number }))}
                 baseline={strike ?? undefined}
+                baselineColor={TARGET_YELLOW}
                 height={180}
                 color="#ffffff"
                 ariaLabel="Bitcoin price against the strike through the window"
@@ -1668,7 +1692,7 @@ const ResultPill = ({ result, side }: { result: 'yes' | 'no'; side: 'yes' | 'no'
   <span
     className={`rounded-full border px-1.5 py-0.5 text-[10px] ${result === side ? 'border-vitae-green/50 text-vitae-green' : 'border-vitae-red/50 text-vitae-red'}`}
   >
-    {result.toUpperCase()}
+    {result === 'yes' ? 'UP' : 'DOWN'}
   </span>
 );
 
@@ -1798,7 +1822,7 @@ function Backtest({ backtest }: { backtest: BacktestSummary }) {
                     <Td>
                       <TickerLink ticker={t.ticker} />
                     </Td>
-                    <EntryCell t={t} />
+                    <EntryCell t={t} ticker="KXBTC15M" />
                     <PredictionCells t={t} />
                     <Td>
                       {t.result ? (

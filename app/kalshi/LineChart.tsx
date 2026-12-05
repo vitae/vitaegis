@@ -22,6 +22,8 @@ interface Props {
   xDomain?: [number, number];
   /** Draws a stronger hairline at this value (0 for a P&L curve). */
   baseline?: number;
+  /** Draws the baseline as a bold dashed line in this colour, for a target the line is measured against. */
+  baselineColor?: string;
   color?: string;
   /** Ring every point, not only the last; for sparse series like one dot per trade. */
   markers?: boolean;
@@ -50,6 +52,7 @@ export default function LineChart({
   yDomain,
   xDomain,
   baseline,
+  baselineColor,
   color = '#00ff00',
   markers = false,
   height = 240,
@@ -165,7 +168,7 @@ export default function LineChart({
           </g>
         ))}
         {baseline !== undefined &&
-          !view.ticks.includes(baseline) &&
+          (baselineColor !== undefined || !view.ticks.includes(baseline)) &&
           baseline >= view.lo &&
           baseline <= view.hi && (
             <line
@@ -173,8 +176,10 @@ export default function LineChart({
               x2={W - PAD.right}
               y1={view.y(baseline)}
               y2={view.y(baseline)}
-              stroke="#ffffff"
-              strokeOpacity="0.3"
+              stroke={baselineColor ?? '#ffffff'}
+              strokeOpacity={baselineColor ? 0.95 : 0.3}
+              strokeWidth={baselineColor ? 1.5 : 1}
+              strokeDasharray={baselineColor ? '6 4' : undefined}
               vectorEffect="non-scaling-stroke"
             />
           )}
