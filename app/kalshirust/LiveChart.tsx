@@ -385,7 +385,7 @@ export default function LiveChart({
           className={`rounded-lg border px-3 py-2 lg:w-56 ${call?.action === 'buy' ? (call.side === 'yes' ? 'border-vitae-green/60 bg-vitae-green/10' : 'border-vitae-red/60 bg-vitae-red/10') : 'border-white/10'}`}
           aria-live="polite"
         >
-          <p className="text-[11px] uppercase tracking-[0.2em] text-white/60">Chart call</p>
+          <p className="text-[11px] uppercase tracking-[0.2em] text-white/60">Chart call, paper test</p>
           {!call ? (
             <p className="mt-1 text-sm text-white/60">
               Waiting for the strike and an hour of prices

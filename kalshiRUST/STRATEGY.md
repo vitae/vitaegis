@@ -210,4 +210,19 @@ One signal did: a driftless random walk on BTC, `P(up) = Î¦(ln(spot/strike) / (Ï
 
 All three thirds are ahead under both fills, 15 of 19 trading days are up, longest losing run 2, about 5 trades a day. Limits: with under 8 minutes left the same gap loses (58 trades, 62% wins); an 8c gap loses in the first third; a 12c gap holds (118 trades, 79.7%). The 8-minute floor and the 10c gap were picked on the data they are scored on, about 2.3 standard errors over break-even after roughly 60 cuts. It is not the 96% of the favourite: it is a 78% trade at 68c that pays about $0.50 a $5 trade if it holds.
 
-It is not a bot rule. The HUD shows it beside the timer as the chart call (`chartCall` in `lib/kalshirust.ts`). Next step is a paper rule for 200 trades.
+The HUD shows it beside the timer as the chart call (`chartCall` in `lib/kalshirust.ts`).
+
+**It failed out of sample, and it is a paper rule.** The owner put it live on Dec 5 (`CHART_*` in `src/main.rs`, order tag `chart`). The same evening it was tested on Coinbase one-minute candles for Sep 28 to Nov 2, weeks it was not chosen on, with Kalshi's own one-minute quotes:
+
+| Test | Trades | Won | Avg ask | Needed | Profit at +1c, $5 |
+|---|---|---|---|---|---|
+| Sep 28 to Nov 2, gap 10c or more | 201 | 65.2% | 65.5c | 68.1% | -$25.22 |
+| Nov 2 to Dec 5 on the same candles | 109 | 68.8% | about 68c | about 70.5% | -$4.84 |
+| Sep 28 to Nov 2, gap 12c or more | | | | | about +$6 |
+| Sep 28 to Nov 2, gap 15c or more | 46 | | | | +$15 |
+| Sep 28 to Nov 2, asks 76c to 89c only | | | | | -$43.90 |
+| Sep 28 to Nov 2, asks 50c to 59c only | | | | | +$26.52 |
+
+All three thirds of the earlier period lost. The candle test also does not reproduce the tick result on the same weeks, so some of the 77.7% came from the choice of limits and some from second-by-second quotes the candle test cannot see. No live chart trade was placed. `CHART_LIVE` is false: the bot records each chart call as a paper trade (source `shadow`, rule `chart`) and the tuner scores it hourly. Bar to go live: 200 paper trades profitable at +1c.
+
+Open research, in order: Kalshi's implied volatility against a HAR forecast of realised volatility; the settlement is a 60-second average of BRTI, so the walk overstates the chance of a late cross; an empirical fat-tailed distribution in place of the normal; the Coinbase to BRTI basis. Each is expected to shrink the chart gap, not widen it.

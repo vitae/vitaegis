@@ -865,6 +865,8 @@ export function tradesSince(
  * the last hour, set against Kalshi's ask. Replay on the bot's quotes, Nov 2 to Dec 5 2026: buying a side
  * at 50c to 89c with 8 minutes or more left when the chart rated it 10c or more above its ask won 77.7%
  * of 175 trades at 68c, where 70.5% breaks even paying 1c more. Under 8 minutes left the same gap lost.
+ * On one-minute candles for Sep 28 to Nov 2 the same rule won 65.2% of 201 trades and lost money, so the
+ * bot records it as a paper trade only.
  */
 export const CALL_MIN_EDGE_CENTS = 10;
 export const CALL_MIN_SECS_LEFT = 480;

@@ -139,8 +139,11 @@ const DIP_CUSHION: f64 = 0.01;
 /// (distance to the strike over the last hour's one-minute volatility) rates it 10c or more above its ask.
 /// Replay Nov 2 to Dec 5 on 1,559 windows: 175 trades, 77.7% wins at 68c against 70.5% needed paying 1c more,
 /// all three thirds ahead, the same with a fill 15 seconds late. Under 8 minutes the same gap lost and an 8c
-/// gap lost in the first third, so both limits were picked on the data they are scored on. The owner put it
-/// live on Dec 5 without a paper record; the tuner switches it off if it loses.
+/// gap lost in the first third, so both limits were picked on the data they are scored on. It went live on
+/// Dec 5 and back to paper within the hour: on one-minute candles from Sep 28 to Nov 2, weeks the rule was not
+/// chosen on, it took 201 trades, won 65.2% at 65.5c against 68.1% needed and lost $25. It now records paper
+/// trades only (source "shadow", rule "chart"); CHART_LIVE turns real orders back on.
+const CHART_LIVE: bool = false;
 const CHART_MIN_PRICE: f64 = 0.50;
 const CHART_MAX_PRICE: f64 = 0.89;
 const CHART_MIN_SECS_LEFT: f64 = 480.0;
@@ -1577,7 +1580,9 @@ async fn run_window(
                 // One look a window: the first quote the chart beats by the gap.
                 chart_done = true;
                 let p_side = match edge.side { Side::Yes => edge.p_yes, Side::No => 1.0 - edge.p_yes };
-                if window_side.map_or(false, |w| w != edge.side.as_str()) {
+                if !CHART_LIVE {
+                    shadow(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "chart", &format!("paper chart rule | {:.0}s left | chart {:.0}% against an ask of {:.0}c | BTC {:+.3}% from the strike", rem, p_side * 100.0, edge.price * 100.0, (spot / strike - 1.0) * 100.0)).await;
+                } else if window_side.map_or(false, |w| w != edge.side.as_str()) {
                     println!("[CHART] {} | {:.0}s left | {} @ {:.1}c is against the trade already made, skipped", ticker, rem, edge.side.as_str().to_uppercase(), edge.price * 100.0);
                 } else {
                     let balance = *ctx.balance.lock().unwrap();
