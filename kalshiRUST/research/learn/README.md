@@ -1,0 +1,32 @@
+# Comeback study (Dec 6 2026): the harness for testing any 15-minute BTC idea
+
+Data (all in this folder):
+- `quotes.csv`: 113,933 Kalshi quotes the bot logged every 15 s, Nov 2 to Dec 6: ticker, time, seconds to
+  close, yes bid, yes ask, no ask, Coinbase spot, strike. `closes.csv`: the 1,591 settled windows (spot vs
+  strike at close). `candles.csv`: Coinbase BTC-USD one-minute candles from Oct 1 (`node fetch-candles.js
+  candles.csv 2026-10-01T00:00:00Z` refreshes it; public API, no key).
+
+Scripts (Node 18+, no packages):
+- `backtest.js dump`: builds chart features for every quote from the completed candles before it
+  (returns over 1 to 60 min, 15 and 60 min realized vol, z-score to the strike, range position, streak,
+  VWAP, EMA, hour) and scores every rule in `rules.json` at $5 a trade with the Kalshi fee, trained on
+  windows before Nov 24 and tested after. Writes `features.json`. Add ideas to `rules.json` as JS
+  expressions over `q` returning 'yes', 'no' or null.
+- `vol-grid.js`, `vol-grid2.js`, `compare.js`: the grid that found the comeback idea and its ask band.
+- `improve.js`: filters and take-profit exits on the comeback entries. `combo.js`: the tuning grid.
+- `freq.js`: how often the tuned idea fires, by day and UTC hour.
+
+Findings so far: every classic chart pattern (momentum, breakouts, streaks, VWAP, trend, range fades)
+lost on both halves; the Kalshi quote already prices them. The trailing side at 10c to 49c, 2 to 10 min
+left, rated 10c+ above its ask by a random walk at the last 15 minutes' vol, once BTC turns its way,
+not in 22-23 UTC: 468 entries 34% +$700 train, 206 entries 35% +$851 test. Take-profit exits lose at
+every level. Read ../../STRATEGY.md for the whole record before testing anything.
+
+## The hourly loop (added Dec 6, evening)
+- `refresh.js`: appends the bot's newest quotes (from its journal), settled windows (from its calibration log) and Coinbase
+  candles to the CSVs. `learn.js` runs it first; it is safe to rerun.
+- `learn.js`: refresh, rebuild `features.json`, re-score every rule in `rules.json` on train / test / last 7 days, measure every
+  live and paper rule in the bot's trade log against its own win estimate, scan the comeback constants against their neighbours,
+  and write `REPORT.md`. Cron runs it at :07 every hour as the `hermes` user; `learn.log` keeps one line per run.
+- `backtest.js --rules f.json` scores any rules file against the cached features (seconds, not minutes). This is what
+  `ssh <vps> score` runs.

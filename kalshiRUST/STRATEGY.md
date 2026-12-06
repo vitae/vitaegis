@@ -282,3 +282,23 @@ Repeats inside a window are the same bet taken several times, not independent be
 window goes against the idea every entry loses together. So the health check for any repeating
 idea is the daily table on /kalshirust: realized wins should track the wins the chart expected.
 When that gap stays open for several days, cut the cadence first, before touching the rule.
+
+## Dec 6, evening: the learn loop on the VPS, and Hermes's door
+
+The research harness that found the comeback idea now lives on the VPS and rebuilds itself every hour (`research/learn/` in
+this repo is the versioned copy; the live copy runs as the unprivileged `hermes` user in its home, under
+`kalshirust/research/comeback_study/`). Each run appends the bot's newest quotes (from its journal), settled windows (from
+`settle_calib.jsonl`) and Coinbase candles, rebuilds the chart features, re-scores every rule in `rules.json` on train / test /
+last 7 days, tallies every live and paper rule in `trades.jsonl` against its own win estimate (z-score of wins against the sum
+of the estimates), scans the comeback constants against their neighbours, and writes `REPORT.md`.
+
+Hermes reaches it over SSH with one subcommand a connection (`report`, `score` with a rules JSON on stdin, `data`, `pull`,
+`export`, `log`); its key is forced to `~ubuntu/hermes/export.sh`, which hands off to `/home/hermes/bin/hermes-dispatch`
+as `hermes`: no sudo, no shell, nothing writable outside its home. `HERMES.md` in `research/learn/` is its brief. Hermes
+itself does not run on the box (909 MB RAM beside a money bot); it reads online, writes rules, scores them here, and hands
+the owner paper rules.
+
+First report (21:15 UTC): the live comeback row reproduces (468t 34% +$700 train, 206t 35% +$851 test). Its neighbour at
+edge >= 8c with asks capped at 39c beats it on every cut: 653t 31% +$1,194 train, 302t 30% +$1,009 test, 294t +$897 over
+the last 7 days, 14 of 20 days positive, +$2.31 an entry against +$2.30. Lower win rate, more entries, more money; a
+candidate for a second paper rule, not a swap, until the two have been compared live.

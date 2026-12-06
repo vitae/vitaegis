@@ -1,0 +1,24 @@
+#!/bin/bash
+# Hermes's door into the VPS. Its SSH key is forced to /home/ubuntu/hermes/export.sh, which hands the connection to this
+# script as the unprivileged hermes user: no sudo, no shell, nothing writable outside /home/hermes. One subcommand a connection.
+set -euo pipefail
+W=/home/hermes/kalshirust; R=$W/research/comeback_study
+cmd=${1:-export}; cmd=${cmd%% *}
+case "$cmd" in
+  export)
+    T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+    journalctl -u kalshi-bot -o short-unix --since '2026-11-02' --no-pager 2>/dev/null | grep -F '[TICK]' | gzip > "$T/ticks.log.gz"
+    cp /var/lib/kalshirust/trades.jsonl /var/lib/kalshirust/settle_calib.jsonl /var/lib/kalshirust/adaptive.json /var/lib/kalshirust/lag_log.jsonl "$T/"
+    tar czf - -C "$T" . ;;
+  report) cat "$R/REPORT.md" ;;
+  log) tail -n 200 "$R/learn.log" 2>/dev/null || echo "no runs logged yet; cron runs at :07" ;;
+  data) tar czf - -C "$R" quotes.csv closes.csv candles.csv ;;
+  pull) tar czf - -C "$W" --exclude='*.csv' --exclude='features.json' --exclude='*.log' --exclude='*.gz' --exclude='data' HERMES.md STRATEGY.md Cargo.toml Cargo.lock src research ;;
+  score)
+    T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+    head -c 262144 > "$T/rules.json"
+    node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));if(!Array.isArray(r)||!r.length||!r.every(x=>typeof x.name==="string"&&typeof x.expr==="string")){console.error("rules must be a JSON array of {name, expr}");process.exit(2)}' "$T/rules.json"
+    ulimit -t 900 -u 64
+    cd "$R" && nice -n 19 timeout 900 node --max-old-space-size=300 backtest.js --rules "$T/rules.json" ;;
+  *) echo "usage: report | score (rules JSON on stdin) | data | pull | export | log" >&2; exit 64 ;;
+esac
