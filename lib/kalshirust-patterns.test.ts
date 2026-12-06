@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { Trade, WindowRow } from './kalshirust';
 import {
   paperIdeas,
+  paperByLead,
+  leadSetupRecord,
+  topPaperTrades,
   breakdowns,
   cellSignal,
   edgeMath,
@@ -201,6 +204,45 @@ describe('ledgerRows', () => {
     expect(rows[1]).toMatchObject({ outcome: 'UP', pnlCents: -477 });
     expect(rows[1].trades).toHaveLength(1);
     expect(rows[1].paper.map((t) => t.pnlCents)).toEqual([306, -480]);
+  });
+});
+
+describe('paper trade tracking', () => {
+  const paper = (over: Partial<Trade> = {}) =>
+    trade({
+      source: 'shadow',
+      live: false,
+      slot: 'other',
+      priceCents: 65,
+      note: 'paper lead | 800s left',
+      ...over,
+    });
+  const set = [
+    // side NO on a 44,000 strike: 43,900 is 0.227% ahead, 43,950 is 0.114%, 44,050 is behind.
+    paper({ spot: 43_900, pnlCents: 200 }),
+    paper({ spot: 43_900, pnlCents: 200, at: new Date(CLOSE - 500_000).toISOString() }),
+    paper({ spot: 44_050, pnlCents: -480, result: 'yes', ticker: 'KXBTC15M-26DEC050600-00' }),
+    paper({ spot: 43_950, pnlCents: 300, ticker: 'KXBTC15M-26DEC050615-15' }),
+    paper({ spot: 43_900, pnlCents: 100, secondsToClose: 120, ticker: 'KXBTC15M-26DEC050630-30' }),
+    paper({ spot: 43_900, pnlCents: null, result: null, ticker: 'KXBTC15M-26DEC050645-45' }),
+  ];
+
+  it('ranks the paper trades that made the most', () => {
+    expect(topPaperTrades(set).map((t) => t.pnlCents)).toEqual([300, 200, 200, 100, -480]);
+    expect(topPaperTrades(set, 2)).toHaveLength(2);
+  });
+
+  it('buckets the first paper trade a window and side by how far BTC led the strike', () => {
+    const by = Object.fromEntries(paperByLead(set).map((r) => [r.key, r]));
+    expect(by['0.20%+ ahead']).toMatchObject({ trades: 1, wins: 1, pnlCents: 200 });
+    expect(by['behind the strike']).toMatchObject({ trades: 1, wins: 0, pnlCents: -480 });
+    expect(by['0.06–0.12% ahead']).toMatchObject({ trades: 1, wins: 1, pnlCents: 300 });
+    expect(by['0–0.06% ahead'].trades).toBe(0);
+  });
+
+  it('scores the lead setup alone: 55–80c with BTC 0.12% or more past the strike', () => {
+    expect(leadSetupRecord(set)).toEqual({ trades: 1, wins: 1, pnlCents: 200 });
+    expect(leadSetupRecord([paper({ spot: 43_900, priceCents: 92, pnlCents: 30 })]).trades).toBe(0);
   });
 });
 

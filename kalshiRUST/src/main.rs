@@ -94,6 +94,11 @@ const EARLY_MIN_SECS_LEFT: f64 = 300.0;
 const EARLY_MIN_PRICE: f64 = 0.55;
 const EARLY_MAX_PRICE: f64 = 0.80;
 const EARLY_MOVE: f64 = 0.0005;
+/// The lead idea on paper: the side asking 55c to 80c whose way BTC already sits, by LEAD_MIN of the strike or more,
+/// with 5 minutes or more left. Built Dec 6 from what the winning paper trades shared: the first paper trade a window
+/// and side went 15 of 15 (+$36.90) when BTC led by 0.12% or more, 4 of 13 (-$25) under that. Chosen on the data it
+/// is scored on, so judge it on what it does from here.
+const LEAD_MIN: f64 = 0.0012;
 
 /// Whether the early paper idea fires: the leading side and its ask, when BTC moved its way over the last minute.
 fn early_signal(yes_bid: f64, yes_ask: f64, spot: f64, spot_then: f64) -> Option<(Side, f64)> {
@@ -110,6 +115,23 @@ fn early_signal(yes_bid: f64, yes_ask: f64, spot: f64, spot_then: f64) -> Option
     }
     let moved = (spot - spot_then) / spot_then * dir;
     if moved >= EARLY_MOVE { Some((side, ask)) } else { None }
+}
+
+/// Whether the lead paper idea fires: the leading side, its ask, and BTC's lead past the strike its way as a fraction.
+fn lead_signal(yes_bid: f64, yes_ask: f64, spot: f64, strike: f64) -> Option<(Side, f64, f64)> {
+    if strike <= 0.0 || spot <= 0.0 {
+        return None;
+    }
+    let in_band = |p: f64| p >= EARLY_MIN_PRICE - 1e-9 && p <= EARLY_MAX_PRICE + 1e-9;
+    let (side, ask, dir) = if in_band(yes_ask) {
+        (Side::Yes, yes_ask, 1.0)
+    } else if in_band(1.0 - yes_bid) {
+        (Side::No, 1.0 - yes_bid, -1.0)
+    } else {
+        return None;
+    };
+    let lead = (spot - strike) / strike * dir;
+    if lead >= LEAD_MIN { Some((side, ask, lead)) } else { None }
 }
 const FAV_RETRY_SECS: i64 = 10;
 const FAV_MAX_ATTEMPTS: u32 = 3;
@@ -1536,6 +1558,11 @@ async fn run_window(
                     shadow(ctx, &ticker, strike, close_ts, spot, side, ask, None, "early-with", &format!("paper early leader with BTC momentum | {:.0}s left | bought at {:.0}c | BTC {:+.0}$ over the last minute", rem, ask * 100.0, spot - then.unwrap_or(spot))).await;
                 }
             }
+            if let Some((side, ask, lead)) = yes_bid.zip(yes_ask).and_then(|(bid, ask)| lead_signal(bid, ask, spot, strike)) {
+                if shadow_done.insert("lead") {
+                    shadow(ctx, &ticker, strike, close_ts, spot, side, ask, None, "lead", &format!("paper lead | {:.0}s left | bought at {:.0}c | BTC {:.2}% past the strike its way", rem, ask * 100.0, lead * 100.0)).await;
+                }
+            }
         }
 
         // ---- dip slot -----------------------------------------------------------------
@@ -2399,6 +2426,18 @@ mod tests {
         assert!(early_signal(0.62, 0.63, 43_705.0, 43_700.0).is_none());
         assert!(early_signal(0.50, 0.51, 43_800.0, 43_700.0).is_none());
         assert!(early_signal(0.90, 0.91, 43_800.0, 43_700.0).is_none());
+    }
+
+    #[test]
+    fn the_lead_idea_buys_the_leader_once_btc_is_12_hundredths_past_the_strike() {
+        let (side, ask, lead) = lead_signal(0.62, 0.63, 43_760.0, 43_700.0).unwrap();
+        assert!(matches!(side, Side::Yes) && (ask - 0.63).abs() < 1e-9 && lead > LEAD_MIN);
+        let (side, ask, _) = lead_signal(0.30, 0.31, 43_640.0, 43_700.0).unwrap();
+        assert!(matches!(side, Side::No) && (ask - 0.70).abs() < 1e-9);
+        assert!(lead_signal(0.62, 0.63, 43_740.0, 43_700.0).is_none(), "0.09% is not enough");
+        assert!(lead_signal(0.62, 0.63, 43_640.0, 43_700.0).is_none(), "the leader is behind");
+        assert!(lead_signal(0.90, 0.91, 43_900.0, 43_700.0).is_none(), "out of the price band");
+        assert!(lead_signal(0.62, 0.63, 43_760.0, 0.0).is_none());
     }
 
     #[test]

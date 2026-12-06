@@ -4,18 +4,23 @@
 // and what the market's own record says about every price and time pocket.
 
 import { useEffect, useMemo, useState } from 'react';
-import { signedDollars, type Trade } from '@/lib/kalshirust';
+import { sideLabel, signedDollars, type Trade } from '@/lib/kalshirust';
 import {
   breakdowns,
   CALIBRATION_MIN_SAMPLE,
   cellSignal,
   edgeMath,
   findings,
+  leadFraction,
+  leadSetupRecord,
+  paperByLead,
+  paperIdeaLabel,
   paperIdeas,
+  topPaperTrades,
   type Bucket,
   type CalibrationCell,
 } from '@/lib/kalshirust-patterns';
-import { hst, pct, Stat, SubHead, tone } from './ui';
+import { cents, hst, mmss, pct, signedPct, Stat, SubHead, tone } from './ui';
 
 interface Calibration {
   cells: CalibrationCell[];
@@ -197,6 +202,9 @@ export default function PatternLab({ trades }: { trades: Trade[] }) {
   const edge = useMemo(() => edgeMath(own), [own]);
   const cuts = useMemo(() => breakdowns(own), [own]);
   const paper = useMemo(() => paperIdeas(trades), [trades]);
+  const topPaper = useMemo(() => topPaperTrades(trades), [trades]);
+  const byLead = useMemo(() => paperByLead(trades), [trades]);
+  const lead = useMemo(() => leadSetupRecord(trades), [trades]);
   const notes = useMemo(
     () => findings(edge, cuts, calibration?.cells ?? []),
     [edge, cuts, calibration],
@@ -316,6 +324,77 @@ export default function PatternLab({ trades }: { trades: Trade[] }) {
         “Needs” is the win rate that pays for the price and fee in that row. Red means the row is
         winning less often than it needs to.
       </p>
+
+      <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
+        <div className="glass-panel rounded-2xl p-4">
+          <SubHead>Top paper trades, after fees</SubHead>
+          {topPaper.length === 0 ? (
+            <p className="mt-3 text-sm text-white/60">No settled paper trades yet.</p>
+          ) : (
+            <table className="mt-2 w-full text-left text-sm">
+              <thead className="text-[10px] uppercase tracking-[0.15em] text-white/60">
+                <tr>
+                  <th className="py-1.5 text-right font-medium">Made</th>
+                  <th className="py-1.5 pl-3 font-medium">Idea</th>
+                  <th className="py-1.5 pl-3 font-medium">Side</th>
+                  <th className="py-1.5 pl-3 text-right font-medium">Bought at</th>
+                  <th className="py-1.5 pl-3 text-right font-medium">BTC lead</th>
+                  <th className="py-1.5 pl-3 text-right font-medium">Left</th>
+                  <th className="py-1.5 pl-3 font-medium">When</th>
+                </tr>
+              </thead>
+              <tbody>
+                {topPaper.map((t) => (
+                  <tr key={t.id} className="border-t border-white/10 text-white/80">
+                    <td className={`py-1.5 text-right font-semibold ${tone(t.pnlCents)}`}>
+                      {signedDollars(t.pnlCents)}
+                    </td>
+                    <td className="py-1.5 pl-3">{paperIdeaLabel(t.note)}</td>
+                    <td
+                      className={`py-1.5 pl-3 font-semibold ${t.side === 'yes' ? 'text-vitae-green' : 'text-vitae-red'}`}
+                    >
+                      {sideLabel(t.side, t.ticker)}
+                    </td>
+                    <td className="py-1.5 pl-3 text-right">{cents(t.priceCents)}</td>
+                    <td className={`py-1.5 pl-3 text-right ${tone(leadFraction(t))}`}>
+                      {signedPct(leadFraction(t), 2)}
+                    </td>
+                    <td className="py-1.5 pl-3 text-right text-white/60">
+                      {t.secondsToClose == null ? '—' : mmss(t.secondsToClose)}
+                    </td>
+                    <td className="py-1.5 pl-3 text-white/60">{hst(t.at)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          <p className="mt-3 text-[11px] text-white/60">
+            BTC lead is how far BTC sat past the strike in the trade’s direction when it was bought.
+          </p>
+        </div>
+        <div className="space-y-4">
+          <BucketTable title="Paper trades by BTC lead at entry" rows={byLead} />
+          <div className="glass-panel rounded-2xl p-4 text-sm leading-relaxed text-white/80">
+            <SubHead>What the winners share</SubHead>
+            <p className="mt-3">
+              The big paper wins bought the leading side at 55–80¢ with 8 to 14 minutes left while
+              BTC already sat 0.12% or more past the strike its way. The idea that fired mattered
+              less than the lead: with it, the first paper trade a window and side went 15 of 15 on
+              Dec 5–6; under it, 4 of 13.
+            </p>
+            <p className="mt-2">
+              Lead setup so far:{' '}
+              <span className="font-semibold text-white">
+                {lead.trades
+                  ? `${lead.wins} of ${lead.trades} won, ${signedDollars(lead.pnlCents)}`
+                  : 'no trades yet'}
+              </span>
+              . The bot runs it as the “lead” paper idea from Dec 6, one a window, so the record
+              grows on its own.
+            </p>
+          </div>
+        </div>
+      </div>
 
       {calibration ? (
         <Grid calibration={calibration} />

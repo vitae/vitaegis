@@ -210,6 +210,7 @@ const PAPER_IDEAS = [
   { key: 'paper favourite resting bid', label: 'Favourite, resting bid filled' },
   { key: 'paper settlement idea', label: 'Settlement engine, 45 seconds left (retired Dec 6)' },
   { key: 'paper jump', label: 'BTC jump, bought before the quote moved' },
+  { key: 'paper lead', label: 'Leader 55–80¢ with BTC 0.12%+ past the strike (from Dec 6)' },
   { key: 'paper early leader with BTC momentum', label: 'Early leader 55–80¢, BTC moving its way' },
   {
     key: 'paper early leader after a pullback',
@@ -217,14 +218,92 @@ const PAPER_IDEAS = [
   },
 ];
 
+const paperTrades = (trades: Trade[]) =>
+  trades.filter((t) => t.source === 'shadow' && t.ticker?.startsWith(BTC_WINDOW));
+
+/** The idea a paper trade tested, from the bot's note, or the note's first clause. */
+export function paperIdeaLabel(note: string | null): string {
+  const idea = PAPER_IDEAS.find((i) => note?.startsWith(i.key));
+  return idea ? idea.label.replace(/ \(.*\)$/, '') : (note?.split('|')[0].trim() ?? 'paper trade');
+}
+
 /** The bot's paper-only trades on 15-minute BTC windows, by the idea each one tests. Profit is after the taker fee. */
 export function paperIdeas(trades: Trade[]): Bucket[] {
-  const paper = trades.filter((t) => t.source === 'shadow' && t.ticker?.startsWith(BTC_WINDOW));
   return bucketize(
-    paper,
+    paperTrades(trades),
     PAPER_IDEAS,
     (t) => PAPER_IDEAS.find((i) => t.note?.startsWith(i.key))?.key ?? null,
   );
+}
+
+/** The paper trades that made the most after fees, best first. */
+export function topPaperTrades(trades: Trade[], n = 10): Trade[] {
+  return paperTrades(trades)
+    .filter(isSettled)
+    .sort((a, b) => (b.pnlCents as number) - (a.pnlCents as number))
+    .slice(0, n);
+}
+
+/** How far BTC sat past the strike in the trade's direction when it was bought, as a fraction of the strike; negative when behind. */
+export function leadFraction(t: Trade): number | null {
+  if (t.spot == null || !t.strike || !t.side) return null;
+  return ((t.spot - t.strike) / t.strike) * (t.side === 'yes' ? 1 : -1);
+}
+
+/** The lead the bot's paper idea needs: BTC 0.12% past the strike the trade's way. */
+export const LEAD_MIN = 0.0012;
+const LEAD_LABELS = [
+  'behind the strike',
+  '0–0.06% ahead',
+  '0.06–0.12% ahead',
+  '0.12–0.20% ahead',
+  '0.20%+ ahead',
+];
+
+/** Paper trades with 5+ minutes left, the first one a window and side, so ideas firing together on one window count once. */
+function firstPaperPerSide(trades: Trade[]): Trade[] {
+  const first = new Map<string, Trade>();
+  for (const t of paperTrades(trades)) {
+    if (t.secondsToClose == null || t.secondsToClose < 300) continue;
+    const key = `${t.ticker}:${t.side}`;
+    const have = first.get(key);
+    if (!have || Date.parse(t.at) < Date.parse(have.at)) first.set(key, t);
+  }
+  return [...first.values()];
+}
+
+/** Paper trades by how far BTC led the strike their way at entry: the trait the winners share. */
+export function paperByLead(trades: Trade[]): Bucket[] {
+  return bucketize(firstPaperPerSide(trades), asBands(LEAD_LABELS), (t) =>
+    band([0, 0.0006, LEAD_MIN, 0.002], LEAD_LABELS, leadFraction(t)),
+  );
+}
+
+export interface LeadRecord {
+  trades: number;
+  wins: number;
+  pnlCents: number;
+}
+
+/** The lead setup's paper record: the leader at 55–80¢, bought with BTC 0.12% or more past the strike its way. */
+export function leadSetupRecord(trades: Trade[]): LeadRecord {
+  const rows = firstPaperPerSide(trades)
+    .filter(isSettled)
+    .filter((t) => {
+      const lead = leadFraction(t);
+      return (
+        lead != null &&
+        lead >= LEAD_MIN &&
+        t.priceCents != null &&
+        t.priceCents >= 55 &&
+        t.priceCents <= 80
+      );
+    });
+  return {
+    trades: rows.length,
+    wins: rows.filter(won).length,
+    pnlCents: rows.reduce((a, t) => a + (t.pnlCents as number), 0),
+  };
 }
 
 export interface LedgerRow {
