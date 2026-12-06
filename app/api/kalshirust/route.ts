@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 import {
+  onRecord,
   summarize,
   summarizeBacktest,
   WINDOWS_PER_DAY,
@@ -63,7 +64,7 @@ export async function GET() {
         hostSeenAt: cfg?.host_seen_at ?? null,
         botStartedAt: cfg?.bot_started_at ?? null,
       },
-      ...summarize([...live.values()]),
+      ...summarize(onRecord([...live.values()])),
       backtest: summarizeBacktest(
         (btSignals.data ?? []) as KalshirustEvent[],
         (btSettles.data ?? []) as KalshirustEvent[],

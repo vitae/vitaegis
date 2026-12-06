@@ -37,9 +37,12 @@ interface Sample {
 const Q = WINDOW_SECS * 1000;
 const TICKS = 1500;
 const RANGES = [
+  { label: 'LIVE', minutes: 1 },
+  { label: '5M', minutes: 5 },
+  { label: '15M', minutes: 15 },
   { label: '30M', minutes: 30 },
-  { label: '1H', minutes: 60 },
-  { label: '3H', minutes: 180 },
+  { label: '1 HR', minutes: 60 },
+  { label: '3 HR', minutes: 180 },
 ];
 const CANDLES = 'https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=60';
 
@@ -131,19 +134,36 @@ export default function LiveChart({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [now]);
 
-  const x1 = Math.ceil((now + 1) / Q) * Q;
-  const x0 = x1 - minutes * 60_000;
+  const windowClose = Math.ceil((now + 1) / Q) * Q;
+  const span = minutes * 60_000;
+  // Ranges shorter than a window follow the live price; longer ones end at the window close.
+  const x1 = span < Q ? now : windowClose;
+  const x0 = x1 - span;
   const statusClose = status?.close_time ? windowCloseMs(Date.parse(status.close_time)) : null;
-  const liveStatus = statusClose === x1 ? status : null;
+  const liveStatus = statusClose === windowClose ? status : null;
 
   const windows = useMemo(() => {
     const byClose = new Map(ledger.map((r) => [r.closeMs, r]));
-    const out: { openMs: number; closeMs: number; row: LedgerRow | null; current: boolean }[] = [];
-    for (let c = x0 + Q; c <= x1; c += Q) {
-      out.push({ openMs: c - Q, closeMs: c, row: byClose.get(c) ?? null, current: c === x1 });
+    const out: {
+      openMs: number;
+      closeMs: number;
+      fromMs: number;
+      toMs: number;
+      row: LedgerRow | null;
+      current: boolean;
+    }[] = [];
+    for (let c = Math.floor(x0 / Q) * Q + Q; c - Q < x1; c += Q) {
+      out.push({
+        openMs: c - Q,
+        closeMs: c,
+        fromMs: Math.max(c - Q, x0),
+        toMs: Math.min(c, x1),
+        row: byClose.get(c) ?? null,
+        current: c === windowClose,
+      });
     }
     return out;
-  }, [ledger, x0, x1]);
+  }, [ledger, x0, x1, windowClose]);
 
   const currentTicker = liveStatus?.ticker ?? null;
   const tickers = windows
@@ -204,7 +224,7 @@ export default function LiveChart({
   const strike = liveStatus?.strike ?? null;
   const gap = shown != null && strike ? shown - strike : null;
   const up = gap == null ? null : gap >= 0;
-  const left = Math.max(0, Math.round((x1 - now) / 1000));
+  const left = Math.max(0, Math.round((windowClose - now) / 1000));
   const upCents = liveStatus?.yes_ask_cents ?? null;
   const downCents = liveStatus?.yes_bid_cents == null ? null : 100 - liveStatus.yes_bid_cents;
   const model = liveStatus?.model_prob ?? null;
@@ -270,7 +290,6 @@ export default function LiveChart({
     return { sample, win, quote, winStrike, trade };
   }, [hover, view, series, windows, quoteRows, strike, marks, x0, x1]);
 
-  const bandWidth = (RIGHT - LEFT) / windows.length;
   const last = series[series.length - 1] ?? null;
   const lineColor = up === false ? '#ff3b3b' : '#00ff00';
 
@@ -397,7 +416,8 @@ export default function LiveChart({
             </defs>
 
             {windows.map((w, i) => {
-              const bx = view.x(w.openMs);
+              const bx = view.x(w.fromMs);
+              const bandWidth = view.x(w.toMs) - bx;
               const traded = (w.row?.trades.length ?? 0) > 0;
               const outcome = w.row?.outcome ?? null;
               const label = w.current ? 'LIVE' : (outcome ?? (w.row ? '—' : ''));
@@ -488,8 +508,8 @@ export default function LiveChart({
               return (
                 <line
                   key={w.closeMs}
-                  x1={view.x(w.openMs)}
-                  x2={view.x(w.closeMs)}
+                  x1={view.x(w.fromMs)}
+                  x2={view.x(w.toMs)}
                   y1={view.y(s)}
                   y2={view.y(s)}
                   stroke={TARGET_YELLOW}
@@ -548,38 +568,40 @@ export default function LiveChart({
             >
               0¢
             </text>
-            {quoteRows.map((rows, i) => {
-              const pts = rows
-                .filter((p) => p.yesAskCents != null)
-                .map((p) => ({
-                  x: view.x(Math.min(p.t, windows[i].closeMs)),
-                  y: view.yq(p.yesAskCents as number),
-                }));
-              return pts.length > 1 ? (
-                <path
-                  key={windows[i].closeMs}
-                  d={path(pts)}
-                  fill="none"
-                  stroke="#ffffff"
-                  strokeOpacity="0.85"
-                  strokeWidth="1.5"
-                  strokeLinejoin="round"
-                  vectorEffect="non-scaling-stroke"
-                />
-              ) : null;
-            })}
+            <g clipPath={`url(#${id}-plot)`}>
+              {quoteRows.map((rows, i) => {
+                const pts = rows
+                  .filter((p) => p.yesAskCents != null)
+                  .map((p) => ({
+                    x: view.x(Math.min(p.t, windows[i].closeMs)),
+                    y: view.yq(p.yesAskCents as number),
+                  }));
+                return pts.length > 1 ? (
+                  <path
+                    key={windows[i].closeMs}
+                    d={path(pts)}
+                    fill="none"
+                    stroke="#ffffff"
+                    strokeOpacity="0.85"
+                    strokeWidth="1.5"
+                    strokeLinejoin="round"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                ) : null;
+              })}
+            </g>
 
             {windows.map((w) => (
               <text
                 key={w.closeMs}
-                x={view.x(w.closeMs)}
+                x={view.x(w.toMs)}
                 y={H - 8}
                 fontSize="11"
-                textAnchor={w.current ? 'end' : 'middle'}
+                textAnchor={w.toMs === x1 ? 'end' : 'middle'}
                 fill="#ffffff"
                 fillOpacity="0.45"
               >
-                {clock(w.closeMs)}
+                {clock(w.toMs)}
               </text>
             ))}
 

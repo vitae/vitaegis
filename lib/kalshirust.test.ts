@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  onRecord,
+  RECORD_START,
   hostLabel,
   hostOnline,
   hostState,
@@ -1065,5 +1067,21 @@ describe('shortTicker', () => {
   });
   it('leaves other tickers alone', () => {
     expect(shortTicker('KXUFCFIGHT-26NOV14GANHOK-HOK')).toBe('KXUFCFIGHT-26NOV14GANHOK-HOK');
+  });
+});
+
+describe('onRecord', () => {
+  it('drops signals and settles from before RECORD_START and keeps everything else', () => {
+    const before = new Date(Date.parse(RECORD_START) - 1000).toISOString();
+    const kept = onRecord([
+      ev({ kind: 'signal', created_at: before, client_order_id: 'old' }),
+      ev({ kind: 'settle', created_at: before, client_order_id: 'old' }),
+      ev({ kind: 'status', created_at: before }),
+      ev({ kind: 'signal', created_at: RECORD_START, client_order_id: 'new' }),
+    ]);
+    expect(kept.map((e) => `${e.kind}:${e.client_order_id ?? ''}`)).toEqual([
+      'status:',
+      'signal:new',
+    ]);
   });
 });

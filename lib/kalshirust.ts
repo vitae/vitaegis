@@ -402,6 +402,19 @@ export const WATCH_WINDOW_MS = 10 * 60_000;
 export const WATCH_LIMIT = 15;
 export const WINDOW_SECS = 15 * 60;
 export const WINDOWS_PER_DAY = 96;
+/**
+ * When the record starts. The bot's rules changed after its two live losses on 5 December 2026
+ * (the 04:30 and 10:45 UTC windows), so trades before the next window do not count.
+ */
+export const RECORD_START = '2026-12-05T10:45:00Z';
+
+/** Drops the trade events (signals and settles) from before RECORD_START; everything else stays. */
+export function onRecord<T extends Pick<KalshirustEvent, 'kind' | 'created_at'>>(events: T[]): T[] {
+  const start = Date.parse(RECORD_START);
+  return events.filter(
+    (e) => (e.kind !== 'signal' && e.kind !== 'settle') || Date.parse(e.created_at) >= start,
+  );
+}
 /** The goal: at least $1 per window in NORMAL, $3 in RISK. */
 /** The goal for average profit per settled trade. */
 export const TRADE_TARGET_CENTS = { normalCents: 20, riskCents: 300 };
