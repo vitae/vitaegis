@@ -405,8 +405,17 @@ export default function PatternLab({ trades }: { trades: Trade[] }) {
               minutes gives the 10–49¢ side 10¢ or more above its ask, with 2 to 10 minutes left,
               buying it at $5 a trade went 719 entries, 30% won, +$518 through Nov 23 and 298
               entries, 29% won, +$574 after, 13 of 20 days positive, both sides in profit. It wins
-              three times in ten and pays four to one when it does. It buys again every 30 seconds
-              while the gap holds, at most six times a side a window.
+              three times in ten and pays four to one when it does.
+            </p>
+            <p className="mt-2">
+              Tuned the same evening on the same split: it waits for BTC to turn back toward the
+              strike over the last minute (with BTC still running away the trailing side won 26% and
+              made a sixth of the money), and it sits out 22:00 to 23:59 UTC, which lost on both
+              halves. With that it buys again every 15 seconds while the gap holds, at most eight
+              times a side: 468 entries, 34% won, +$700 through Nov 23 and 206 entries, 35% won,
+              +$851 after. Selling early to lift the win rate was tested and rejected: every
+              take-profit level turned a profit into a loss through the second fee and the
+              four-to-one payout given up.
             </p>
           </div>
         </div>

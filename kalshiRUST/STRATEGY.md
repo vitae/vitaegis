@@ -249,3 +249,18 @@ same gap made +$21 over the whole month and is left to the chart rule.
 Constants: COMEBACK_* in main.rs; the sigma comes from VolState::sigma_per_sec_over(now, 15, 12).
 Paper only (source "shadow", rule "comeback"). Depth at a 15c ask is the open question before any
 real order: $5 is 33 contracts there, and the backtest assumes the quoted ask fills.
+
+## Dec 6, later: the comeback idea tuned
+
+On the same train/test split, two filters held on both halves and were added. BTC must have turned
+back toward the strike over the last minute (VolState::momentum(60) pointing the side's way): with
+BTC still running away the trailing side won 26% and made a sixth of the money. The 22:00 to 23:59
+UTC hours are skipped (16% and 8% won, -$143 and -$84). With the turn filter the cadence tightens to
+every 15 s and the cap to 8 a side: 468 entries 34% won +$700 train, 206 entries 35% won +$851 test,
+13 of 20 days positive. Tighter still (turn over 1 and 3 minutes) reaches 37% to 39% won but gives
+back a third of the money, so it was not taken.
+
+Selling before the close was tested as a way to lift the win rate and rejected. Take-profit exits
+at +5c to +40c lift the win rate to 46% to 64% and lose money at every level on the training half,
+because the second fee and the surrendered four-to-one payout cost more than the extra wins; adding
+a stop-loss makes it worse. The idea holds to settlement.
