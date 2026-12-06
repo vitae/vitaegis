@@ -269,3 +269,16 @@ COMEBACK_LIVE is on: with LIVE_TRADING=true the comeback idea places real orders
 holds $5 (the balance is read every window), through enter() with the window bet limit, the daily stop
 and the no-bet-against-a-held-side rule; until then it keeps logging paper trades. The HUD section
 "Comeback idea and the daily book" lists its entries as they land and tallies each day.
+
+## Principle: repeat entries multiply the edge per entry, whatever its sign
+
+Firing several times a window raises profit only when each entry has positive expectancy on its
+own. The comeback idea re-enters every 15 s at a fresh quote while the gap to the chart holds, so
+each repeat carries the first entry's edge: one entry a window made +$185 on the test half, the
+15-second cadence +$851 at the same win rate, and nothing more past 8 a side. The lead idea's
+repeats did the opposite because its edge per entry was negative (-$258 in twelve hours).
+
+Repeats inside a window are the same bet taken several times, not independent bets: when the
+window goes against the idea every entry loses together. So the health check for any repeating
+idea is the daily table on /kalshirust: realized wins should track the wins the chart expected.
+When that gap stays open for several days, cut the cadence first, before touching the rule.

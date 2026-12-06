@@ -58,6 +58,25 @@ export default function Comeback({ trades }: { trades: Trade[] }) {
         />
       </div>
 
+      <div className="glass-panel rounded-2xl p-4 text-sm leading-relaxed text-white/80">
+        <SubHead>Why it fires more than once a window</SubHead>
+        <p className="mt-3">
+          Each re-entry comes 15 seconds later at a fresh quote, so while the trailing side’s ask is
+          still 10¢ or more under the chart’s number, the second and third buys carry the same edge
+          as the first. In the backtest the 15-second cadence took the test half from +$185 with one
+          entry a window to +$851 at the same win rate: the repeats added profit without diluting
+          it, and 8 a side is where they stopped adding anything.
+        </p>
+        <p className="mt-2">
+          The caveat is that repeats inside one window are the same bet taken several times, not
+          independent bets: when the window goes against it, every entry loses together. Repeats
+          multiply the edge per entry, so they helped here (positive edge) and hurt the retired lead
+          idea (negative edge). The check is the daily table below: “Comeback won” should stay close
+          to “Chart expected”. If that gap opens for several days, the cadence is the first dial to
+          turn down.
+        </p>
+      </div>
+
       <div>
         <SubHead>Comeback trades, newest first</SubHead>
         {list.length === 0 ? (
