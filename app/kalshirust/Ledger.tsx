@@ -4,7 +4,7 @@
 // magenta, with one line per trade: when it bought, which way, what it paid and what it made.
 
 import { useMemo, useState } from 'react';
-import { dollars, sideLabel, signedDollars, WINDOW_SECS } from '@/lib/kalshirust';
+import { dollars, sideLabel, signedDollars, WINDOW_SECS, type Trade } from '@/lib/kalshirust';
 import type { LedgerRow } from '@/lib/kalshirust-patterns';
 import {
   cents,
@@ -36,6 +36,38 @@ const HEADS: { label: string; right?: boolean }[] = [
 ];
 
 const cell = 'whitespace-nowrap px-3 py-2';
+
+/** The window's total after fees over its settled trades, or null before any settled. */
+function windowTotal(trades: Trade[]): number | null {
+  const settled = trades.filter((t) => t.pnlCents != null);
+  return settled.length ? settled.reduce((a, t) => a + (t.pnlCents as number), 0) : null;
+}
+
+/** Profit or loss for one window in a box: green when it made money, red when it lost. */
+function TotalBox({ pnlCents, paper }: { pnlCents: number; paper?: boolean }) {
+  const won = pnlCents > 0;
+  const even = pnlCents === 0;
+  const look = even
+    ? 'border-white/30 bg-white/5 text-white/70'
+    : won
+      ? 'border-vitae-green/60 bg-vitae-green/10 text-vitae-green'
+      : 'border-vitae-red/60 bg-vitae-red/10 text-vitae-red';
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${look} ${paper ? 'opacity-80' : ''}`}
+      title={
+        paper
+          ? 'what this window’s paper trades would have made together, not real money'
+          : 'this window’s trades together, after fees'
+      }
+    >
+      {even ? 'Even' : won ? 'Profit' : 'Loss'} {signedDollars(pnlCents)}
+      {paper && (
+        <span className="text-[9px] font-normal uppercase tracking-[0.15em] opacity-80">paper</span>
+      )}
+    </span>
+  );
+}
 
 export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }) {
   const [filter, setFilter] = useState<Filter>('all');
@@ -142,7 +174,8 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
         <p className="flex items-center gap-2 text-xs text-white/60">
           <span className="inline-block h-3 w-3 rounded-sm bg-vitae-magenta" aria-hidden />
           Magenta rows are windows the bot traded. Rows marked paper trade are ideas the bot scored
-          without money.
+          without money. The box under a window is its total after fees, green for profit and red
+          for loss; a paper box adds up its paper trades.
         </p>
         <div
           className="flex rounded-lg border border-white/15 text-xs"
@@ -210,6 +243,8 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
                 ...r.paper.map((t) => ({ t, paper: true })),
               ];
               const span = Math.max(1, lines.length);
+              const realTotal = windowTotal(r.trades);
+              const paperTotal = windowTotal(r.paper);
               const edge = 'border-t border-white/10';
               const windowCells = (
                 <>
@@ -222,6 +257,12 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
                       {clock(r.openMs)} – {clock(r.closeMs)}
                     </span>
                     <span className="ml-2 text-[11px] text-white/60">{day(r.closeMs)}</span>
+                    {(realTotal != null || paperTotal != null) && (
+                      <div className="mt-1.5 flex flex-wrap gap-1.5">
+                        {realTotal != null && <TotalBox pnlCents={realTotal} />}
+                        {paperTotal != null && <TotalBox pnlCents={paperTotal} paper />}
+                      </div>
+                    )}
                   </td>
                   <td rowSpan={span} className={`${cell} ${edge} align-top`}>
                     <TickerLink ticker={r.ticker} />

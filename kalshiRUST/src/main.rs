@@ -115,6 +115,11 @@ fn lead_due(last: Option<i64>, held: bool, now: i64) -> bool {
     }
 }
 
+/// What the bot says while a live account waits for its deposit.
+fn waiting_message(balance: f64) -> String {
+    format!("LIVE_TRADING=true but the Kalshi balance is ${:.2}: waiting for a deposit of ${:.0} or more, checked every window; paper ideas keep scoring meanwhile", balance, MIN_LIVE_BALANCE)
+}
+
 /// Whether the lead paper idea fires: the leading side, its ask, and BTC's lead past the strike its way as a fraction.
 fn lead_signal(yes_bid: f64, yes_ask: f64, spot: f64, strike: f64) -> Option<(Side, f64, f64)> {
     if strike <= 0.0 || spot <= 0.0 {
@@ -906,6 +911,10 @@ impl Ctx {
     fn is_live(&self) -> bool {
         self.live.load(Ordering::Relaxed)
     }
+    /// Whether a real order may go out: paper always, live once the account holds MIN_LIVE_BALANCE.
+    fn funded(&self) -> bool {
+        !self.is_live() || *self.balance.lock().unwrap() >= MIN_LIVE_BALANCE
+    }
     fn mode_label(&self) -> String {
         format!("{}-{}", if self.is_live() { "LIVE" } else { "PAPER" }, self.mode().name)
     }
@@ -974,28 +983,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let mut balance = 0.0;
     if live {
-        // An empty account waits for its deposit; it never falls back to paper, which the HUD would read as live.
-        loop {
-            match kalshi_balance(&client, rest_base, &api_key_id, &pem_path).await {
-                Ok(bal) if bal >= MIN_LIVE_BALANCE => {
-                    println!(
-                        "[LIVE] Kalshi balance ${:.2} | daily loss stop ${:.0} | total loss stop ${:.0} (${:+.2} so far) | stake {:.0}% of the balance, ${:.2} max",
-                        bal, daily_loss_limit, total_loss_limit, book.live_pnl_total(), stake_fraction * 100.0, mode_params(&env::var("MODE").unwrap_or_else(|_| "NORMAL".into()).to_uppercase()).max_order_dollars
-                    );
-                    bankroll = bankroll.min(bal);
-                    balance = bal;
-                    break;
-                }
-                Ok(bal) => {
-                    let msg = format!("LIVE_TRADING=true but the Kalshi balance is ${:.2}: waiting for a deposit of ${:.0} or more, checking every 60 s", bal, MIN_LIVE_BALANCE);
-                    println!("[LIVE] {}", msg);
-                    if let Some(s) = &supa {
-                        s.event(json!({ "kind": "status", "source": "bot", "mode": "NORMAL", "live": true, "seconds_to_close": 0, "message": msg }));
-                    }
-                }
-                Err(e) => eprintln!("[!] Could not read the Kalshi balance ({}): trying again in 60 s", e),
+        // An empty account never falls back to paper, which the HUD would read as live. The engine still runs and
+        // scores the paper ideas; no real order goes out until the balance reads MIN_LIVE_BALANCE (Ctx::funded),
+        // checked again at every window.
+        match kalshi_balance(&client, rest_base, &api_key_id, &pem_path).await {
+            Ok(bal) if bal >= MIN_LIVE_BALANCE => {
+                println!(
+                    "[LIVE] Kalshi balance ${:.2} | daily loss stop ${:.0} | total loss stop ${:.0} (${:+.2} so far) | stake {:.0}% of the balance, ${:.2} max",
+                    bal, daily_loss_limit, total_loss_limit, book.live_pnl_total(), stake_fraction * 100.0, mode_params(&env::var("MODE").unwrap_or_else(|_| "NORMAL".into()).to_uppercase()).max_order_dollars
+                );
+                bankroll = bankroll.min(bal);
+                balance = bal;
             }
-            sleep(Duration::from_secs(60)).await;
+            Ok(bal) => {
+                balance = bal;
+                let msg = waiting_message(bal);
+                println!("[LIVE] {}", msg);
+                if let Some(s) = &supa {
+                    s.event(json!({ "kind": "status", "source": "bot", "mode": "NORMAL", "live": true, "seconds_to_close": 0, "message": msg }));
+                }
+            }
+            Err(e) => eprintln!("[!] Could not read the Kalshi balance ({}): no live order until it reads ${:.0} or more", e, MIN_LIVE_BALANCE),
         }
     }
     let initial_mode = env::var("MODE").unwrap_or_else(|_| "NORMAL".into()).to_uppercase();
@@ -1265,7 +1273,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ctx.strikes.lock().unwrap().push(close_ts, strike);
                 if ctx.is_live() {
                     match kalshi_balance(&ctx.client, ctx.rest_base, &ctx.api_key_id, &ctx.pem_path).await {
-                        Ok(bal) => *ctx.balance.lock().unwrap() = bal,
+                        Ok(bal) => {
+                            *ctx.balance.lock().unwrap() = bal;
+                            if bal < MIN_LIVE_BALANCE {
+                                let msg = waiting_message(bal);
+                                println!("[LIVE] {}", msg);
+                                if let Some(s) = &ctx.supa {
+                                    s.event(json!({ "kind": "status", "source": "bot", "mode": ctx.mode_label(), "live": true, "seconds_to_close": 0, "message": msg }));
+                                }
+                            }
+                        }
                         Err(e) => println!("[LIVE] Could not refresh the balance ({}); sizing on ${:.2}", e, *ctx.balance.lock().unwrap()),
                     }
                     let b = ctx.book.lock().await;
@@ -1916,6 +1933,10 @@ async fn enter(
     note: &str,
 ) -> bool {
     let now = chrono::Utc::now().timestamp();
+    if !ctx.funded() {
+        println!("[LIVE] {} {} signal skipped: {}", ticker, tag, waiting_message(*ctx.balance.lock().unwrap()));
+        return false;
+    }
     let limit = if !ctx.is_live() { edge.price } else if tag == "dip" || tag == "chart" { dip_limit(edge.price) } else { ioc_limit(edge.price) };
     let mut count = (dollars / limit).floor() as u32;
     let mut price = edge.price;
@@ -2147,6 +2168,10 @@ async fn shadow(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, spot: 
 /// order also expires on the exchange in case the bot stops.
 #[allow(clippy::too_many_arguments)]
 async fn rest_fav(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, spot: f64, edge: models::Edge, dollars: f64, note: &str, filled_flag: Arc<AtomicBool>, wake: Arc<tokio::sync::Notify>) -> bool {
+    if !ctx.funded() {
+        println!("[LIVE] {} fav bid skipped: {}", ticker, waiting_message(*ctx.balance.lock().unwrap()));
+        return false;
+    }
     let placed_ts = chrono::Utc::now().timestamp();
     let count = (dollars / edge.price).floor() as u32;
     let client_order_id = format!("fav-{}-{}", ticker, chrono::Utc::now().timestamp_millis());
@@ -2282,6 +2307,9 @@ struct Fill {
 /// available at `cost` or better and the rest is cancelled. With one it is post-only and rests at `cost`
 /// until that Unix second; `rest_fav` is the only caller that rests, and it records what fills.
 async fn place_order(ctx: &Ctx, ticker: &str, side: Side, cost: f64, count: u32, client_order_id: &str, rest_until: Option<i64>) -> Result<Fill, Box<dyn std::error::Error>> {
+    if !ctx.funded() {
+        return Err(waiting_message(*ctx.balance.lock().unwrap()).into());
+    }
     let path = "/trade-api/v2/portfolio/events/orders";
     let ts = chrono::Utc::now().timestamp_millis().to_string();
     let signature = sign_message(&ctx.pem_path, &format!("{}POST{}", ts, path))?;
