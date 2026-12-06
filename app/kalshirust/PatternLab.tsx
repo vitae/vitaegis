@@ -389,8 +389,9 @@ export default function PatternLab({ trades }: { trades: Trade[] }) {
                   ? `${lead.wins} of ${lead.trades} won, ${signedDollars(lead.pnlCents)}`
                   : 'no trades yet'}
               </span>
-              . The bot runs it as the “lead” paper idea from Dec 6, one a window, so the record
-              grows on its own.
+              . From Dec 6 the bot runs only this setup on paper, as the “lead” idea, one a window.
+              The jump and momentum ideas, which mostly fired under a 0.12% lead and lost, were
+              retired the same day.
             </p>
           </div>
         </div>

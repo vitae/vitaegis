@@ -209,9 +209,12 @@ const PAPER_IDEAS = [
   { key: 'paper favourite at the ask', label: 'Favourite, bought at the ask' },
   { key: 'paper favourite resting bid', label: 'Favourite, resting bid filled' },
   { key: 'paper settlement idea', label: 'Settlement engine, 45 seconds left (retired Dec 6)' },
-  { key: 'paper jump', label: 'BTC jump, bought before the quote moved' },
+  { key: 'paper jump', label: 'BTC jump, bought before the quote moved (retired Dec 6)' },
   { key: 'paper lead', label: 'Leader 55–80¢ with BTC 0.12%+ past the strike (from Dec 6)' },
-  { key: 'paper early leader with BTC momentum', label: 'Early leader 55–80¢, BTC moving its way' },
+  {
+    key: 'paper early leader with BTC momentum',
+    label: 'Early leader 55–80¢, BTC moving its way (retired Dec 6)',
+  },
   {
     key: 'paper early leader after a pullback',
     label: 'Early leader 55–80¢, after a pullback (retired Dec 6)',
