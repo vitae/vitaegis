@@ -87,17 +87,16 @@ const PROBE_DOLLARS_DEFAULT: f64 = 1.0;
 /// Paper trades (source "shadow") record what each idea would have made after the taker fee, at this stake.
 /// They take no room in a window and never reach Kalshi.
 const SHADOW_DOLLARS: f64 = 5.0;
-/// The settlement idea on paper: 40 to 50 seconds left, the engine's side at least this far above its ask after the fee.
-const SHADOW_SETTLE_MIN_EDGE_CENTS: f64 = 10.0;
-/// The early ideas on paper: with 5 minutes or more left and the leading side asking 55c to 80c, buy it when
-/// Coinbase BTC moved its way by EARLY_MOVE of the price over the last minute ("with"), or against it ("dip").
+/// The early idea on paper: with 5 minutes or more left and the leading side asking 55c to 80c, buy it when
+/// Coinbase BTC moved its way by EARLY_MOVE of the price over the last minute. (Its twin, the leader after a
+/// pullback, and the settlement idea at 45 s were retired Dec 6: 16 of 25 and 0 of 6 on paper, both losing money.)
 const EARLY_MIN_SECS_LEFT: f64 = 300.0;
 const EARLY_MIN_PRICE: f64 = 0.55;
 const EARLY_MAX_PRICE: f64 = 0.80;
 const EARLY_MOVE: f64 = 0.0005;
 
-/// Which early paper idea fires, if any: the leading side, its ask, and whether BTC moved with it over the last minute.
-fn early_signal(yes_bid: f64, yes_ask: f64, spot: f64, spot_then: f64) -> Option<(Side, f64, bool)> {
+/// Whether the early paper idea fires: the leading side and its ask, when BTC moved its way over the last minute.
+fn early_signal(yes_bid: f64, yes_ask: f64, spot: f64, spot_then: f64) -> Option<(Side, f64)> {
     let in_band = |p: f64| p >= EARLY_MIN_PRICE - 1e-9 && p <= EARLY_MAX_PRICE + 1e-9;
     let (side, ask, dir) = if in_band(yes_ask) {
         (Side::Yes, yes_ask, 1.0)
@@ -110,13 +109,7 @@ fn early_signal(yes_bid: f64, yes_ask: f64, spot: f64, spot_then: f64) -> Option
         return None;
     }
     let moved = (spot - spot_then) / spot_then * dir;
-    if moved >= EARLY_MOVE {
-        Some((side, ask, true))
-    } else if moved <= -EARLY_MOVE {
-        Some((side, ask, false))
-    } else {
-        None
-    }
+    if moved >= EARLY_MOVE { Some((side, ask)) } else { None }
 }
 const FAV_RETRY_SECS: i64 = 10;
 const FAV_MAX_ATTEMPTS: u32 = 3;
@@ -1538,11 +1531,9 @@ async fn run_window(
         }
         if rem >= EARLY_MIN_SECS_LEFT {
             let then = spot_hist.iter().find(|(t, _)| now - *t >= 55).map(|(_, s)| *s);
-            if let Some((side, ask, with)) = yes_bid.zip(yes_ask).zip(then).and_then(|((bid, ask), then)| early_signal(bid, ask, spot, then)) {
-                let rule = if with { "early-with" } else { "early-dip" };
-                if shadow_done.insert(rule) {
-                    let what = if with { "paper early leader with BTC momentum" } else { "paper early leader after a pullback" };
-                    shadow(ctx, &ticker, strike, close_ts, spot, side, ask, None, rule, &format!("{} | {:.0}s left | bought at {:.0}c | BTC {:+.0}$ over the last minute", what, rem, ask * 100.0, spot - then.unwrap_or(spot))).await;
+            if let Some((side, ask)) = yes_bid.zip(yes_ask).zip(then).and_then(|((bid, ask), then)| early_signal(bid, ask, spot, then)) {
+                if shadow_done.insert("early-with") {
+                    shadow(ctx, &ticker, strike, close_ts, spot, side, ask, None, "early-with", &format!("paper early leader with BTC momentum | {:.0}s left | bought at {:.0}c | BTC {:+.0}$ over the last minute", rem, ask * 100.0, spot - then.unwrap_or(spot))).await;
                 }
             }
         }
@@ -1692,12 +1683,6 @@ async fn run_window(
             }
             let anchor_label = anchor.map_or("-".to_string(), |a| if a.from_coinbase { format!("coinbase+basis {:.2} ({:.1}s old)", a.price, a.age) } else { format!("brti print {:.2} ({:.1}s old)", a.price, a.age) });
             if let Some(est) = est {
-                if rem <= 50.0 && rem > 40.0 && !shadow_done.contains("settle-45") {
-                    if let Some(e) = best_edge(est.p_yes, yes_ask, no_ask).filter(|e| e.cents >= SHADOW_SETTLE_MIN_EDGE_CENTS) {
-                        shadow_done.insert("settle-45");
-                        shadow(ctx, &ticker, strike, close_ts, spot, e.side, e.price, Some(match e.side { Side::Yes => est.p_yes, Side::No => 1.0 - est.p_yes }), "settle-45", &format!("paper settlement idea | {:.0}s left | engine {:.0}% against an ask of {:.0}c", rem, match e.side { Side::Yes => est.p_yes, Side::No => 1.0 - est.p_yes } * 100.0, e.price * 100.0)).await;
-                    }
-                }
                 if let Some(mark) = calib_marks.first().copied() {
                     if rem <= mark as f64 {
                         calib.push((rem as i64, est.mean, est.sd, est.p_yes, a_p));
@@ -2404,13 +2389,13 @@ mod tests {
     }
 
     #[test]
-    fn the_early_ideas_buy_the_leader_when_btc_moved_with_it_or_against_it() {
-        let (side, ask, with) = early_signal(0.62, 0.63, 43_730.0, 43_700.0).unwrap();
-        assert!(matches!(side, Side::Yes) && (ask - 0.63).abs() < 1e-9 && with);
-        let (_, _, with) = early_signal(0.62, 0.63, 43_670.0, 43_700.0).unwrap();
-        assert!(!with);
-        let (side, ask, with) = early_signal(0.30, 0.31, 43_670.0, 43_700.0).unwrap();
-        assert!(matches!(side, Side::No) && (ask - 0.70).abs() < 1e-9 && with);
+    fn the_early_idea_buys_the_leader_only_when_btc_moved_with_it() {
+        let (side, ask) = early_signal(0.62, 0.63, 43_730.0, 43_700.0).unwrap();
+        assert!(matches!(side, Side::Yes) && (ask - 0.63).abs() < 1e-9);
+        // The pullback twin is retired: BTC moving against the leader fires nothing.
+        assert!(early_signal(0.62, 0.63, 43_670.0, 43_700.0).is_none());
+        let (side, ask) = early_signal(0.30, 0.31, 43_670.0, 43_700.0).unwrap();
+        assert!(matches!(side, Side::No) && (ask - 0.70).abs() < 1e-9);
         assert!(early_signal(0.62, 0.63, 43_705.0, 43_700.0).is_none());
         assert!(early_signal(0.50, 0.51, 43_800.0, 43_700.0).is_none());
         assert!(early_signal(0.90, 0.91, 43_800.0, 43_700.0).is_none());

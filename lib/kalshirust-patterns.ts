@@ -208,10 +208,13 @@ export function breakdowns(trades: Trade[]): Breakdowns {
 const PAPER_IDEAS = [
   { key: 'paper favourite at the ask', label: 'Favourite, bought at the ask' },
   { key: 'paper favourite resting bid', label: 'Favourite, resting bid filled' },
-  { key: 'paper settlement idea', label: 'Settlement engine, 45 seconds left' },
+  { key: 'paper settlement idea', label: 'Settlement engine, 45 seconds left (retired Dec 6)' },
   { key: 'paper jump', label: 'BTC jump, bought before the quote moved' },
   { key: 'paper early leader with BTC momentum', label: 'Early leader 55–80¢, BTC moving its way' },
-  { key: 'paper early leader after a pullback', label: 'Early leader 55–80¢, after a pullback' },
+  {
+    key: 'paper early leader after a pullback',
+    label: 'Early leader 55–80¢, after a pullback (retired Dec 6)',
+  },
 ];
 
 /** The bot's paper-only trades on 15-minute BTC windows, by the idea each one tests. Profit is after the taker fee. */
