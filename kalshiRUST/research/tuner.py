@@ -20,6 +20,8 @@ LIVE_MIN_FAV = 30
 LIVE_MIN_SHARP = 20
 LIVE_MIN_DIP = 15
 LIVE_MIN_CHART = 15
+COMEBACK_MIN_RECORDED = 60  # live and paper comeback entries in LIVE_DAYS before their sum can switch it off
+SCORE_MIN_WINDOWS = 50      # windows a recorded rule needs before it can count as proven
 SHARP_REMOVED = True    # the owner removed the sharp rise rule on Dec 5 2026; it is still scored for the record
 FAV_DEFAULT_OFF = {12}  # 12:00-18:00 UTC
 
@@ -130,6 +132,44 @@ def chart_trades(L):
             break
     return tr
 
+def minute_closes():
+    m = {}
+    for ts, spot in sorted(SPOTS): m[int(ts // 60)] = spot
+    return m
+
+def comeback_trades(L):
+    """The comeback idea replayed: the trailing side asking 10c to 49c with 2 to 10 minutes left, outside 22-23 UTC,
+    when the walk at the last 15 minutes' volatility rates it 10c or more above its ask and BTC turned its way over
+    the last minute. Every 15 s while that holds, at most 8 a side."""
+    mc = minute_closes(); sp = sorted(SPOTS); st = [s[0] for s in sp]
+    def spot_at(ts):
+        i = bisect.bisect_right(st, ts) - 1
+        return sp[i][1] if i >= 0 and ts - st[i] < 30 else None
+    def sigma(ts):
+        cur = int(ts // 60)
+        px = [mc.get(k) for k in range(cur - 15, cur)]
+        r = [math.log(b / a) for a, b in zip(px, px[1:]) if a and b]
+        return math.sqrt(sum(x * x for x in r) / len(r) / 60) if len(r) >= 12 else None
+    tr = []
+    for w in L:
+        last, n = None, {'yes': 0, 'no': 0}
+        for secs, yb, ya, spot, ts in sorted(w.get('full', ()), key=lambda t: t[4]):
+            if not 120 <= secs <= 600 or spot <= 0 or w['strike'] <= 0: continue
+            if dt.datetime.fromtimestamp(ts, dt.timezone.utc).hour in (22, 23): continue
+            if last is not None and ts - last < 15: continue
+            s, then = sigma(ts), spot_at(ts - 60)
+            if not s or not then: continue
+            turn = math.log(spot / then)
+            pu = 50 * (1 + math.erf(math.log(spot / w['strike']) / (s * math.sqrt(secs)) / math.sqrt(2)))
+            if 10 <= ya <= 49 and pu - ya >= 10 and turn > 0: side, px = 'yes', ya
+            elif 10 <= 100 - yb <= 49 and yb - pu >= 10 and turn < 0: side, px = 'no', 100 - yb
+            else: continue
+            if n[side] >= 8: continue
+            n[side] += 1; last = ts
+            win = w['yes'] if side == 'yes' else not w['yes']
+            tr.append({'win': win, 'pnl': pnl(px, win), 'pnl1': pnl(min(px + 1, 99), win)})
+    return tr
+
 def sharp_trades(L, byclose):
     def at(w, target):
         c = [t for t in w['ticks'] if target - 15 < t[0] <= target]
@@ -154,6 +194,49 @@ def sharp_trades(L, byclose):
                 tr.append({'win': win, 'pnl': pnl(ask, win), 'pnl1': pnl(min(ask + 1, 99), win)}); done = True; break
             if done: break
     return tr
+
+def recorded(path, now):
+    """Every settled trade of the last LIVE_DAYS in trades.jsonl, live and paper."""
+    out = []
+    try:
+        for line in open(path):
+            try: t = json.loads(line)
+            except Exception: continue
+            if t.get('pnl') is None or t.get('placed_ts', 0) < now - LIVE_DAYS * 86400: continue
+            out.append(t)
+    except OSError: pass
+    return out
+
+def rule_of(t):
+    title = str(t.get('title', ''))
+    if '(paper: ' in title: return title.split('(paper: ', 1)[1].rstrip(')')
+    if '(' in title: return title.rsplit('(', 1)[1].rstrip(')')
+    return 'other'
+
+def scoreboard(trades):
+    """Each rule's record, live and paper apart, with repeats in a window counted as one bet: the window's net is
+    the unit, so the confidence bound is not inflated by entries that win or lose together. A rule is proven when
+    it has SCORE_MIN_WINDOWS windows and the 95% one-sided lower bound of its mean window net is above zero; its
+    suggested stake is a quarter of the Kelly stake on the Wilson lower bound of its entry win rate."""
+    groups = collections.defaultdict(list)
+    for t in trades:
+        groups[(rule_of(t), 'paper' if t.get('source') == 'shadow' else 'live')].append(t)
+    board = []
+    for (rule, kind), ts in sorted(groups.items()):
+        wins = sum(1 for t in ts if t['pnl'] > 0)
+        price = sum(t.get('price', 0) for t in ts) / len(ts)
+        per = collections.defaultdict(float)
+        for t in ts: per[t.get('ticker')] += t['pnl']
+        nets = list(per.values()); m = sum(nets) / len(nets)
+        sd = math.sqrt(sum((x - m) ** 2 for x in nets) / (len(nets) - 1)) if len(nets) > 1 else 0.0
+        lower = m - 1.645 * sd / math.sqrt(len(nets)) if len(nets) > 1 else float('-inf')
+        p_low = wilson_lower(wins, len(ts))
+        proven = len(nets) >= SCORE_MIN_WINDOWS and lower > 0
+        kelly = max(0.0, (p_low - price) / (1 - price)) * 0.25 if proven and 0 < price < 1 else 0.0
+        board.append({'rule': rule, 'kind': kind, 'entries': len(ts), 'windows': len(nets), 'win_rate': round(wins / len(ts), 4), 'avg_price': round(price, 4),
+                      'pnl': round(sum(nets), 2), 'window_net_lower': round(lower, 2) if lower != float('-inf') else None, 'proven': proven, 'kelly_quarter': round(kelly, 4)})
+    board.sort(key=lambda b: (b['proven'], b['window_net_lower'] if b['window_net_lower'] is not None else -1e9), reverse=True)
+    return board
 
 def live_trades(path, now):
     fav, sharp, dip, chart = [], [], [], []
@@ -181,7 +264,7 @@ def stat(tr):
     n = len(tr)
     return {'n': n, 'wins': sum(t['win'] for t in tr), 'pnl': round(sum(t['pnl'] for t in tr), 2), 'pnl1': round(sum(t['pnl1'] for t in tr), 2)}
 
-def decide(L, byclose, live_fav, live_sharp, live_dip=(), live_chart=()):
+def decide(L, byclose, live_fav, live_sharp, live_dip=(), live_chart=(), trades=()):
     reasons = []
     fav = fav_trades(L)
     skip, blocks = [], {}
@@ -222,8 +305,19 @@ def decide(L, byclose, live_fav, live_sharp, live_dip=(), live_chart=()):
     if len(live_chart) >= LIVE_MIN_CHART and sum(live_chart) < 0:
         chart_on = False; reasons.append(f"chart off: {len(live_chart)} live trades in {LIVE_DAYS} days lost ${-sum(live_chart):.2f}")
     reasons.append(f"chart {'on' if chart_on else 'off'}: {chart['n']} replay trades, {chart['wins']} wins, ${chart['pnl1']:+.2f} paying 1c more")
-    return {'fav_enabled': fav_on, 'fav_n': kept['n'], 'fav_p_win': round(kept['wins'] / kept['n'], 4) if kept['n'] else None, 'fav_p_win_lower': round(fav_lower, 4), 'fav_skip_hours': sorted(skip), 'sharp_enabled': sharp_on, 'dip_enabled': dip_on, 'chart_enabled': chart_on, 'reasons': reasons,
-            'stats': {'windows': len(L), 'fav_blocks': blocks, 'fav_kept': kept, 'sharp': sharp, 'dip': dip, 'chart': chart, 'live_chart': {'n': len(live_chart), 'pnl': round(sum(live_chart), 2)}, 'live_dip': {'n': len(live_dip), 'pnl': round(sum(live_dip), 2)},
+    comeback = stat(comeback_trades(L))
+    cb_rec = [t['pnl'] for t in trades if 'comeback' in str(t.get('note', '')) or rule_of(t) == 'comeback']
+    comeback_on = True
+    if comeback['n'] >= RULE_MIN_TRADES and comeback['pnl1'] < 0:
+        comeback_on = False; reasons.append(f"comeback off: {comeback['n']} replay entries lost ${-comeback['pnl1']:.2f} paying 1c more")
+    if len(cb_rec) >= COMEBACK_MIN_RECORDED and sum(cb_rec) < 0:
+        comeback_on = False; reasons.append(f"comeback off: {len(cb_rec)} recorded entries (live and paper) in {LIVE_DAYS} days lost ${-sum(cb_rec):.2f}")
+    reasons.append(f"comeback {'on' if comeback_on else 'off'}: {comeback['n']} replay entries, {comeback['wins']} wins, ${comeback['pnl1']:+.2f} paying 1c more; {len(cb_rec)} recorded, ${sum(cb_rec):+.2f}")
+    board = scoreboard(trades)
+    for b in board:
+        reasons.append(f"score {b['rule']} ({b['kind']}): {b['entries']} entries in {b['windows']} windows, {b['win_rate'] * 100:.1f}% won at {b['avg_price'] * 100:.0f}c, ${b['pnl']:+.2f}, window net lower bound {b['window_net_lower']}, {'PROVEN, quarter Kelly ' + format(b['kelly_quarter'] * 100, '.1f') + '% of bankroll' if b['proven'] else 'not proven'}")
+    return {'comeback_enabled': comeback_on, 'rule_scores': board, 'fav_enabled': fav_on, 'fav_n': kept['n'], 'fav_p_win': round(kept['wins'] / kept['n'], 4) if kept['n'] else None, 'fav_p_win_lower': round(fav_lower, 4), 'fav_skip_hours': sorted(skip), 'sharp_enabled': sharp_on, 'dip_enabled': dip_on, 'chart_enabled': chart_on, 'reasons': reasons,
+            'stats': {'windows': len(L), 'comeback': comeback, 'comeback_recorded': {'n': len(cb_rec), 'pnl': round(sum(cb_rec), 2)}, 'fav_blocks': blocks, 'fav_kept': kept, 'sharp': sharp, 'dip': dip, 'chart': chart, 'live_chart': {'n': len(live_chart), 'pnl': round(sum(live_chart), 2)}, 'live_dip': {'n': len(live_dip), 'pnl': round(sum(live_dip), 2)},
                       'live_fav': {'n': len(live_fav), 'pnl': round(sum(live_fav), 2)}, 'live_sharp': {'n': len(live_sharp), 'pnl': round(sum(live_sharp), 2)}}}
 
 def main():
@@ -231,12 +325,12 @@ def main():
     now = time.time()
     L, byclose = load_windows(sys.stdin, d + '/settle_calib.jsonl', now)
     live_fav, live_sharp, live_dip, live_chart = live_trades(d + '/trades.jsonl', now)
-    out = decide(L, byclose, live_fav, live_sharp, live_dip, live_chart)
+    out = decide(L, byclose, live_fav, live_sharp, live_dip, live_chart, recorded(d + '/trades.jsonl', now))
     out['generated_ts'] = int(now)
     tmp = d + '/adaptive.json.tmp'
     with open(tmp, 'w') as f: json.dump(out, f, indent=1)
     import os; os.replace(tmp, d + '/adaptive.json')
-    print(f"[TUNER] {len(L)} windows | favourite {'ON' if out['fav_enabled'] else 'OFF'}, skipping hours {out['fav_skip_hours']} | sharp rise {'ON' if out['sharp_enabled'] else 'OFF'} | dip {'ON' if out['dip_enabled'] else 'OFF'} | chart {'ON' if out['chart_enabled'] else 'OFF'}")
+    print(f"[TUNER] {len(L)} windows | favourite {'ON' if out['fav_enabled'] else 'OFF'}, skipping hours {out['fav_skip_hours']} | sharp rise {'ON' if out['sharp_enabled'] else 'OFF'} | dip {'ON' if out['dip_enabled'] else 'OFF'} | chart {'ON' if out['chart_enabled'] else 'OFF'} | comeback {'ON' if out['comeback_enabled'] else 'OFF'} | proven rules {[b['rule'] for b in out['rule_scores'] if b['proven']]}")
     for r in out['reasons']: print("[TUNER]  ", r)
 
 if __name__ == '__main__':

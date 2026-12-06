@@ -157,6 +157,38 @@ const COMEBACK_QUIET_HOURS_UTC: [u32; 2] = [22, 23];
 /// every window); until then, and in paper mode, it logs paper trades. Real entries respect the window's bet
 /// limit and the daily stop, and never bet against a side already held in the window.
 const COMEBACK_LIVE: bool = true;
+/// Three paper ideas from the Dec 6 study of 896 leader entries (Supabase quotes Nov 2 to Dec 6, picked on Nov 2-20,
+/// scored on Nov 20-Dec 6, $5 at the ask plus 1c, after fees). The leader is the side asking 55c to 80c with BTC
+/// 0.12% or more past the strike its way and 5 to 14.5 minutes left.
+/// - pullback: the leader while BTC sits below the top tenth of its 15-minute range on the leader's side. Buying at
+///   the 15-minute extreme lost on both halves (-$47 on 234, -$120 on 238); off it, +$33 on 166 and +$19 on 258.
+/// - onecross: the leader once BTC has crossed the strike exactly once this window. +$34 on 77, +$20 on 75; one of
+///   about 20 cuts, so it may be luck.
+/// - late: the leader asking up to 98c with 75 s to 4 minutes left and BTC 2 or more 15-minute sigmas past the
+///   strike for the time left. 99.5% of 2,547 won, about +3c a $5 trade; one loss costs about 170 wins.
+/// The first buy of each fires on the rule alone, as tested. A repeat needs the walk (`norm_cdf(z)`) to give the
+/// current ask IDEA_REPEAT_MIN_EV_CENTS or more a contract after the fee, at least IDEA_REPEAT_SECS after the last
+/// buy, and stops at IDEA_WINDOW_DOLLARS of cost per idea per window, so a reversal against all three costs at most
+/// $45, inside the $50 daily stop. Paper only (source "shadow").
+const LEADER_MIN_PRICE: f64 = 0.55;
+const LEADER_MAX_PRICE: f64 = 0.80;
+const LEADER_MIN_LEAD: f64 = 0.0012;
+const LEADER_MIN_SECS_LEFT: f64 = 300.0;
+const LEADER_MAX_SECS_LEFT: f64 = 870.0;
+const PULLBACK_RANGE_MINUTES: i64 = 15;
+const PULLBACK_MIN_CLOSES: usize = 10;
+const PULLBACK_MAX_POS: f64 = 0.9;
+/// A strike cross counts once BTC is this far past the strike on the other side, so jitter at the strike is not a cross.
+const CROSS_BAND: f64 = 0.0002;
+const LATE_MIN_SECS_LEFT: f64 = 75.0;
+const LATE_MAX_SECS_LEFT: f64 = 240.0;
+const LATE_MIN_Z: f64 = 2.0;
+const LATE_MAX_ASK: f64 = 0.98;
+const IDEA_VOL_MINUTES: i64 = 15;
+const IDEA_MIN_RETURNS: usize = 12;
+const IDEA_REPEAT_SECS: i64 = 15;
+const IDEA_REPEAT_MIN_EV_CENTS: f64 = 1.0;
+const IDEA_WINDOW_DOLLARS: f64 = 15.0;
 /// The Kalshi exchange KXBTC15M trades on (`exchange_index` on the market and the series).
 const BTC_EXCHANGE_INDEX: i64 = 2;
 /// A tuner file older than this is ignored, so a tuner that died cannot hold an old decision in place.
@@ -558,11 +590,12 @@ struct Adaptive {
     sharp_enabled: bool,
     dip_enabled: bool,
     chart_enabled: bool,
+    comeback_enabled: bool,
 }
 
 impl Default for Adaptive {
     fn default() -> Self {
-        Self { fav_enabled: true, fav_p_win: None, fav_skip_hours: FAV_SKIP_UTC_HOURS.collect(), sharp_enabled: true, dip_enabled: true, chart_enabled: true }
+        Self { fav_enabled: true, fav_p_win: None, fav_skip_hours: FAV_SKIP_UTC_HOURS.collect(), sharp_enabled: true, dip_enabled: true, chart_enabled: true, comeback_enabled: true }
     }
 }
 
@@ -573,7 +606,7 @@ fn adaptive_from_json(txt: &str, now: i64) -> Adaptive {
     let hours = v["fav_skip_hours"].as_array().map(|a| a.iter().filter_map(|h| h.as_u64()).filter(|h| *h < 24).map(|h| h as u32).collect::<Vec<_>>());
     let fav_p_win = v["fav_p_win_lower"].as_f64().filter(|p| *p > 0.0 && *p < 1.0 && v["fav_n"].as_u64().map_or(false, |n| n >= FAV_MIN_SAMPLE));
     match (fresh, v["fav_enabled"].as_bool(), hours, v["sharp_enabled"].as_bool()) {
-        (true, Some(fav_enabled), Some(fav_skip_hours), Some(sharp_enabled)) => Adaptive { fav_enabled, fav_p_win, fav_skip_hours, sharp_enabled, dip_enabled: v["dip_enabled"].as_bool().unwrap_or(true), chart_enabled: v["chart_enabled"].as_bool().unwrap_or(true) },
+        (true, Some(fav_enabled), Some(fav_skip_hours), Some(sharp_enabled)) => Adaptive { fav_enabled, fav_p_win, fav_skip_hours, sharp_enabled, dip_enabled: v["dip_enabled"].as_bool().unwrap_or(true), chart_enabled: v["chart_enabled"].as_bool().unwrap_or(true), comeback_enabled: v["comeback_enabled"].as_bool().unwrap_or(true) },
         _ => Adaptive::default(),
     }
 }
@@ -658,6 +691,82 @@ fn comeback_entry(yes_bid: f64, yes_ask: f64, spot: f64, strike: f64, secs_left:
         return None;
     };
     Some(models::Edge { side, price, cents: models::ev_cents(p_up, side, price), p_yes: p_up })
+}
+
+/// The leader the pullback and one-cross ideas buy: the side asking 55c to 80c with BTC 0.12% or more past the strike
+/// its way, and 5 to 14.5 minutes left.
+fn leader(yes_bid: f64, yes_ask: f64, spot: f64, strike: f64, secs_left: f64) -> Option<(Side, f64)> {
+    if !(spot > 0.0 && strike > 0.0) || secs_left < LEADER_MIN_SECS_LEFT || secs_left > LEADER_MAX_SECS_LEFT {
+        return None;
+    }
+    let in_band = |p: f64| p >= LEADER_MIN_PRICE - 1e-9 && p <= LEADER_MAX_PRICE + 1e-9;
+    let lead = spot / strike - 1.0;
+    if in_band(yes_ask) && lead >= LEADER_MIN_LEAD - 1e-12 {
+        Some((Side::Yes, yes_ask))
+    } else if in_band(1.0 - yes_bid) && -lead >= LEADER_MIN_LEAD - 1e-12 {
+        Some((Side::No, 1.0 - yes_bid))
+    } else {
+        None
+    }
+}
+
+/// Where BTC sits in its recent range measured from the leader's side: 1 at the high for YES (the low for NO).
+fn range_position(side: Side, spot: f64, lo: f64, hi: f64) -> Option<f64> {
+    let (lo, hi) = (lo.min(spot), hi.max(spot));
+    if hi - lo <= 0.0 {
+        return None;
+    }
+    Some(match side { Side::Yes => (spot - lo) / (hi - lo), Side::No => (hi - spot) / (hi - lo) })
+}
+
+/// The late idea: the leader asking up to 98c with 75 s to 4 minutes left and BTC LATE_MIN_Z sigmas or more past
+/// the strike its way for the time left. `sigma` is per square-root second.
+fn late_entry(yes_bid: f64, yes_ask: f64, spot: f64, strike: f64, secs_left: f64, sigma: f64) -> Option<(Side, f64)> {
+    if !(spot > 0.0 && strike > 0.0 && sigma > 0.0) || secs_left < LATE_MIN_SECS_LEFT || secs_left > LATE_MAX_SECS_LEFT {
+        return None;
+    }
+    let z = (spot / strike).ln() / (sigma * secs_left.sqrt());
+    if z >= LATE_MIN_Z && yes_ask >= 0.5 && yes_ask <= LATE_MAX_ASK + 1e-9 {
+        Some((Side::Yes, yes_ask))
+    } else if -z >= LATE_MIN_Z && 1.0 - yes_bid >= 0.5 && 1.0 - yes_bid <= LATE_MAX_ASK + 1e-9 {
+        Some((Side::No, 1.0 - yes_bid))
+    } else {
+        None
+    }
+}
+
+/// The walk's chance that YES wins, from BTC's distance to the strike, its volatility per square-root second and
+/// the time left.
+fn walk_p_yes(spot: f64, strike: f64, secs_left: f64, sigma: f64) -> Option<f64> {
+    (spot > 0.0 && strike > 0.0 && sigma > 0.0 && secs_left > 0.0).then(|| models::norm_cdf((spot / strike).ln() / (sigma * secs_left.sqrt())))
+}
+
+/// Whether a paper idea may buy again: past the window's cost limit never; the first buy on the rule alone; a repeat
+/// only IDEA_REPEAT_SECS after the last and when the walk gives the current ask IDEA_REPEAT_MIN_EV_CENTS or more.
+fn idea_due(last: Option<i64>, spent: f64, price: f64, ev_cents: Option<f64>, now: i64) -> bool {
+    let cost = (SHADOW_DOLLARS / price).floor().max(1.0) * price;
+    if spent + cost > IDEA_WINDOW_DOLLARS + 1e-9 {
+        return false;
+    }
+    match last {
+        None => true,
+        Some(t) => now - t >= IDEA_REPEAT_SECS && ev_cents.map_or(false, |e| e >= IDEA_REPEAT_MIN_EV_CENTS),
+    }
+}
+
+/// Strike crosses so far this window: the side BTC was last clearly on, and the count. A cross counts once BTC is
+/// CROSS_BAND past the strike on the other side.
+fn track_cross(state: (Option<bool>, u32), spot: f64, strike: f64) -> (Option<bool>, u32) {
+    if !(spot > 0.0 && strike > 0.0) {
+        return state;
+    }
+    let lead = spot / strike - 1.0;
+    let now_above = if lead >= CROSS_BAND { Some(true) } else if lead <= -CROSS_BAND { Some(false) } else { None };
+    match (state.0, now_above) {
+        (Some(was), Some(is)) if was != is => (Some(is), state.1 + 1),
+        (None, Some(is)) => (Some(is), state.1),
+        _ => state,
+    }
 }
 
 fn rule_entry(rules: &[(f64, f64, f64)], moved: f64, yes_bid: f64, yes_ask: f64) -> Option<models::Edge> {
@@ -1395,7 +1504,7 @@ async fn run_window(
     let mut quote_samples: VecDeque<(i64, f64, f64)> = VecDeque::new();
     let adaptive = load_adaptive(chrono::Utc::now().timestamp());
     if adaptive != Adaptive::default() {
-        println!("[ADAPT] {} | tuner settings: early favourite {}, {}, skipping UTC hours {:?} | sharp rise {} | dip {} | chart {}", ticker, if adaptive.fav_enabled { "on" } else { "off" }, adaptive.fav_p_win.map_or("no measured win rate so it does not trade".to_string(), |p| format!("measured win rate at least {:.1}%", p * 100.0)), adaptive.fav_skip_hours, if adaptive.sharp_enabled { "on" } else { "off" }, if adaptive.dip_enabled { "on" } else { "off" }, if adaptive.chart_enabled { "on" } else { "off" });
+        println!("[ADAPT] {} | tuner settings: early favourite {}, {}, skipping UTC hours {:?} | sharp rise {} | dip {} | chart {} | comeback {}", ticker, if adaptive.fav_enabled { "on" } else { "off" }, adaptive.fav_p_win.map_or("no measured win rate so it does not trade".to_string(), |p| format!("measured win rate at least {:.1}%", p * 100.0)), adaptive.fav_skip_hours, if adaptive.sharp_enabled { "on" } else { "off" }, if adaptive.dip_enabled { "on" } else { "off" }, if adaptive.chart_enabled { "on" } else { "off" }, if adaptive.comeback_enabled { "on" } else { "off" });
     }
     let mut last_fav_attempt = 0i64;
     let fav_filled = Arc::new(AtomicBool::new(false));
@@ -1406,6 +1515,8 @@ async fn run_window(
     let mut shadow_done: std::collections::HashSet<&'static str> = std::collections::HashSet::new();
     let mut comeback_last: Option<i64> = None;
     let mut comeback_n: (u32, u32) = (0, 0);
+    let mut crosses: (Option<bool>, u32) = (None, 0);
+    let mut ideas: std::collections::HashMap<&'static str, (Option<i64>, f64, u32)> = std::collections::HashMap::new();
     let mut shadow_bid: Option<(Side, f64, i64)> = None;
     let mut fav_paper: Option<(models::Edge, f64, i64, String)> = None;
     let mut mid_samples: VecDeque<(i64, f64)> = VecDeque::new();
@@ -1564,7 +1675,7 @@ async fn run_window(
 
         // ---- the comeback idea on paper: the trailing side the chart still gives a real chance -------
         let comeback_hour = chrono::Timelike::hour(&chrono::Utc::now());
-        if rem >= COMEBACK_MIN_SECS_LEFT && rem <= COMEBACK_MAX_SECS_LEFT && !COMEBACK_QUIET_HOURS_UTC.contains(&comeback_hour) && comeback_last.map_or(true, |t| now - t >= COMEBACK_REPEAT_SECS) {
+        if adaptive.comeback_enabled && rem >= COMEBACK_MIN_SECS_LEFT && rem <= COMEBACK_MAX_SECS_LEFT && !COMEBACK_QUIET_HOURS_UTC.contains(&comeback_hour) && comeback_last.map_or(true, |t| now - t >= COMEBACK_REPEAT_SECS) {
             let (sigma, turn) = { let v = ctx.vol.lock().unwrap(); (v.sigma_per_sec_over(now, COMEBACK_VOL_MINUTES, COMEBACK_MIN_RETURNS), v.momentum(COMEBACK_TURN_SECS)) };
             if let Some(edge) = yes_bid.zip(yes_ask).zip(sigma).zip(turn).and_then(|(((bid, ask), s), m)| comeback_entry(bid, ask, spot, strike, rem, s, m)) {
                 let n = match edge.side { Side::Yes => &mut comeback_n.0, Side::No => &mut comeback_n.1 };
@@ -1590,6 +1701,31 @@ async fn run_window(
                         }
                     }
                 }
+            }
+        }
+
+        // ---- paper ideas from the Dec 6 study: pullback, one cross, late -----------------
+        crosses = track_cross(crosses, spot, strike);
+        if let Some((bid, ask)) = yes_bid.zip(yes_ask) {
+            let (sigma, range) = { let v = ctx.vol.lock().unwrap(); (v.sigma_per_sec_over(now, IDEA_VOL_MINUTES, IDEA_MIN_RETURNS), v.range_over(now, PULLBACK_RANGE_MINUTES, PULLBACK_MIN_CLOSES)) };
+            let lead = leader(bid, ask, spot, strike, rem);
+            let pullback = lead.and_then(|(side, price)| range.and_then(|(lo, hi)| range_position(side, spot, lo, hi)).filter(|p| *p < PULLBACK_MAX_POS).map(|p| (side, price, format!("{:.0}% up its 15-minute range", p * 100.0))));
+            let onecross = lead.filter(|_| crosses.1 == 1).map(|(side, price)| (side, price, "BTC crossed the strike once this window".to_string()));
+            let late = sigma.and_then(|s| late_entry(bid, ask, spot, strike, rem, s)).map(|(side, price)| (side, price, "BTC 2+ sigmas past the strike".to_string()));
+            let p_yes = sigma.and_then(|s| walk_p_yes(spot, strike, rem, s));
+            for (rule, hit) in [("pullback", pullback), ("onecross", onecross), ("late", late)] {
+                let Some((side, price, why)) = hit else { continue };
+                let ev = p_yes.map(|p| models::ev_cents(p, side, price));
+                let st = ideas.entry(rule).or_insert((None, 0.0, 0));
+                if !idea_due(st.0, st.1, price, ev, now) {
+                    continue;
+                }
+                st.0 = Some(now);
+                st.1 += (SHADOW_DOLLARS / price).floor().max(1.0) * price;
+                st.2 += 1;
+                let p_side = p_yes.map(|p| match side { Side::Yes => p, Side::No => 1.0 - p });
+                let detail = format!("{:.0}s left | bought at {:.0}c | {} | BTC {:+.3}% from the strike | walk {} | EV {} | entry {} this window", rem, price * 100.0, why, (spot / strike - 1.0) * 100.0, p_side.map_or("n/a".to_string(), |p| format!("{:.0}%", p * 100.0)), ev.map_or("n/a".to_string(), |e| format!("{:+.1}c", e)), st.2);
+                shadow(ctx, &ticker, strike, close_ts, spot, side, price, p_side, rule, &format!("paper {} | {}", rule, detail)).await;
             }
         }
 
@@ -2628,7 +2764,7 @@ mod tests {
         let now = 1_796_300_000;
         let txt = |ts: i64| format!(r#"{{"generated_ts":{},"fav_enabled":true,"fav_skip_hours":[0,1,12],"sharp_enabled":false}}"#, ts);
         let a = adaptive_from_json(&txt(now - 3600), now);
-        assert_eq!(a, Adaptive { fav_enabled: true, fav_p_win: None, fav_skip_hours: vec![0, 1, 12], sharp_enabled: false, dip_enabled: true, chart_enabled: true });
+        assert_eq!(a, Adaptive { fav_enabled: true, fav_p_win: None, fav_skip_hours: vec![0, 1, 12], sharp_enabled: false, dip_enabled: true, chart_enabled: true, comeback_enabled: true });
         let measured = |n: u64| adaptive_from_json(&txt(now - 3600).replace("}", &format!(",\"fav_p_win_lower\":0.911,\"fav_n\":{}}}", n)), now).fav_p_win;
         assert_eq!(measured(253), Some(0.911));
         assert_eq!(measured(FAV_MIN_SAMPLE - 1), None);
@@ -2636,6 +2772,8 @@ mod tests {
         let off = adaptive_from_json(&txt(1000).replace("}", ",\"dip_enabled\":false}"), 1000);
         assert!(!off.dip_enabled);
         assert!(!adaptive_from_json(&txt(1000).replace("}", ",\"chart_enabled\":false}"), 1000).chart_enabled);
+        assert!(!adaptive_from_json(&txt(1000).replace("}", ",\"comeback_enabled\":false}"), 1000).comeback_enabled);
+        assert!(adaptive_from_json(&txt(1000), 1000).comeback_enabled, "an older tuner file leaves the comeback idea on");
         assert_eq!(adaptive_from_json(&txt(now - ADAPTIVE_MAX_AGE_SECS - 1), now), Adaptive::default());
         assert_eq!(adaptive_from_json(&txt(now + 3600), now), Adaptive::default());
         assert_eq!(adaptive_from_json("not json", now), Adaptive::default());
@@ -2833,5 +2971,63 @@ mod tests {
     #[test]
     fn normal_keeps_the_early_engine_off() {
         assert!(!mode_params("NORMAL").early_engine);
+    }
+
+    #[test]
+    fn the_leader_is_the_55_to_80c_side_btc_already_sits_past_the_strike_for() {
+        assert!(matches!(leader(0.62, 0.63, 50_070.0, 50_000.0, 600.0), Some((Side::Yes, p)) if (p - 0.63).abs() < 1e-9));
+        assert!(matches!(leader(0.30, 0.31, 49_930.0, 50_000.0, 600.0), Some((Side::No, p)) if (p - 0.70).abs() < 1e-9));
+        assert!(leader(0.62, 0.63, 50_040.0, 50_000.0, 600.0).is_none(), "0.08% is not a lead");
+        assert!(leader(0.62, 0.63, 50_070.0, 50_000.0, 200.0).is_none(), "under 5 minutes");
+        assert!(leader(0.62, 0.63, 50_070.0, 50_000.0, 890.0).is_none(), "the first 30 seconds");
+        assert!(leader(0.85, 0.86, 50_070.0, 50_000.0, 600.0).is_none(), "over 80c");
+    }
+
+    #[test]
+    fn the_pullback_reads_the_range_from_the_leaders_side() {
+        assert!((range_position(Side::Yes, 100.0, 90.0, 100.0).unwrap() - 1.0).abs() < 1e-9);
+        assert!((range_position(Side::No, 92.0, 90.0, 100.0).unwrap() - 0.8).abs() < 1e-9);
+        assert!((range_position(Side::Yes, 105.0, 90.0, 100.0).unwrap() - 1.0).abs() < 1e-9, "a fresh high is the top");
+        assert!(range_position(Side::Yes, 100.0, 100.0, 100.0).is_none());
+    }
+
+    #[test]
+    fn the_late_idea_needs_two_sigmas_and_an_ask_it_can_still_profit_on() {
+        let sigma = 0.0004 / 60f64.sqrt();
+        assert!(matches!(late_entry(0.96, 0.97, 50_200.0, 50_000.0, 180.0, sigma), Some((Side::Yes, _))));
+        assert!(matches!(late_entry(0.03, 0.04, 49_800.0, 50_000.0, 180.0, sigma), Some((Side::No, _))));
+        assert!(late_entry(0.98, 0.99, 50_200.0, 50_000.0, 180.0, sigma).is_none(), "a 99c ask leaves nothing after the extra cent");
+        assert!(late_entry(0.96, 0.97, 50_020.0, 50_000.0, 180.0, sigma).is_none(), "under 2 sigmas");
+        assert!(late_entry(0.96, 0.97, 50_200.0, 50_000.0, 400.0, sigma).is_none(), "too early");
+        assert!(late_entry(0.96, 0.97, 50_200.0, 50_000.0, 60.0, sigma).is_none(), "too late");
+    }
+
+    #[test]
+    fn a_paper_idea_repeats_only_on_fresh_edge_and_within_its_window_limit() {
+        assert!(idea_due(None, 0.0, 0.70, None, 1_000), "the first buy is the rule alone");
+        assert!(!idea_due(Some(990), 4.9, 0.70, Some(5.0), 1_000), "too soon");
+        assert!(idea_due(Some(985), 4.9, 0.70, Some(5.0), 1_000));
+        assert!(!idea_due(Some(985), 4.9, 0.70, Some(0.5), 1_000), "the walk no longer pays at this ask");
+        assert!(!idea_due(Some(985), 4.9, 0.70, None, 1_000), "no volatility, no repeat");
+        assert!(!idea_due(Some(985), 10.5, 0.70, Some(5.0), 1_000), "a third $4.90 would pass $15");
+        assert!(!idea_due(None, 14.0, 0.97, None, 1_000));
+    }
+
+    #[test]
+    fn a_strike_cross_counts_once_btc_is_clearly_on_the_other_side() {
+        let k = 50_000.0;
+        let mut s = (None, 0);
+        for spot in [50_001.0, 49_999.0, 50_020.0, 50_005.0, 49_995.0, 49_985.0, 50_000.0, 49_980.0, 50_011.0] {
+            s = track_cross(s, spot, k);
+        }
+        assert_eq!(s, (Some(true), 2));
+        assert_eq!(track_cross((None, 0), 49_980.0, k), (Some(false), 0), "the first clear side is not a cross");
+    }
+
+    #[test]
+    fn the_walk_rates_a_spot_on_the_strike_at_even_money() {
+        assert!((walk_p_yes(50_000.0, 50_000.0, 300.0, 0.0001).unwrap() - 0.5).abs() < 1e-9);
+        assert!(walk_p_yes(50_100.0, 50_000.0, 300.0, 0.00005).unwrap() > 0.9);
+        assert!(walk_p_yes(50_000.0, 50_000.0, 300.0, 0.0).is_none());
     }
 }

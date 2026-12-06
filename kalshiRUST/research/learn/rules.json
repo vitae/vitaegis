@@ -29,5 +29,8 @@
  {"name":"LATE |z|>=1.5 <=180s ask<=90","expr":"q.rem<=180 && q.rem>=20 && (q.z>=1.5&&q.ya<=90 ? 'yes' : q.z<=-1.5&&q.na<=90 ? 'no' : null)"},
  {"name":"QUIET vol15<0.03 & |d|>=0.1, leader<=90, >=300s","expr":"q.rem>=300 && q.vol15<0.03 && (q.d>=0.1&&q.ya<=90 ? 'yes' : q.d<=-0.1&&q.na<=90 ? 'no' : null)"},
  {"name":"LOUD vol15>0.08 fade leader, other<=45","expr":"q.rem>=300 && q.vol15>0.08 && (q.d>0&&q.na<=45&&q.na>=20 ? 'no' : q.d<0&&q.ya<=45&&q.ya>=20 ? 'yes' : null)"},
- {"name":"PIN |d|<0.02 & <=240s, buy cheaper side<=50","expr":"q.rem<=240 && q.rem>=60 && Math.abs(q.d)<0.02 && (q.ya<=50&&q.ya>=35 ? 'yes' : q.na<=50&&q.na>=35 ? 'no' : null)"}
+ {"name":"PIN |d|<0.02 & <=240s, buy cheaper side<=50","expr":"q.rem<=240 && q.rem>=60 && Math.abs(q.d)<0.02 && (q.ya<=50&&q.ya>=35 ? 'yes' : q.na<=50&&q.na>=35 ? 'no' : null)"},
+ {"name":"PAPER pullback leader 55-80 d>=0.12, off 15m extreme","expr":"q.rem>=300 && q.rem<=870 && (q.ya>=55&&q.ya<=80&&q.d>=0.12&&q.nearLo15/Math.max(q.nearLo15+q.nearHi15,1e-9)<0.9 ? 'yes' : q.na>=55&&q.na<=80&&q.d<=-0.12&&q.nearHi15/Math.max(q.nearLo15+q.nearHi15,1e-9)<0.9 ? 'no' : null)"},
+ {"name":"PAPER chase leader 55-80 d>=0.12, at 15m extreme","expr":"q.rem>=300 && q.rem<=870 && (q.ya>=55&&q.ya<=80&&q.d>=0.12&&q.nearLo15/Math.max(q.nearLo15+q.nearHi15,1e-9)>=0.9 ? 'yes' : q.na>=55&&q.na<=80&&q.d<=-0.12&&q.nearHi15/Math.max(q.nearLo15+q.nearHi15,1e-9)>=0.9 ? 'no' : null)"},
+ {"name":"PAPER late |z|>=2 75-240s ask 50-98","expr":"q.rem>=75 && q.rem<=240 && (q.z>=2&&q.ya>=50&&q.ya<=98 ? 'yes' : q.z<=-2&&q.na>=50&&q.na<=98 ? 'no' : null)"}
 ]
