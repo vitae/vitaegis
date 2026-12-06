@@ -194,3 +194,35 @@ Three changes in `src/main.rs`:
 - Stake by edge. Stake is a quarter of the Kelly stake on the lower bound, `(p - price) / (1 - price)`, capped by the mode's stake. No edge gives no stake. The double stake for entries with more than 10 minutes left is gone.
 
 Known limit: the win rate is measured on quotes taken at the ask. A resting bid fills more often when price moves against it, so its true win rate is somewhat lower; the lower bound and the fee margin are the allowance for that.
+
+## Dec 5: buying earlier at 60c to 75c, and the chart call
+
+The owner asked whether the favourite can be predicted sooner and bought at 60c to 75c with the same win rate. Replay on the bot's 15-second quotes, 1,559 windows, Nov 2 to Dec 5, $5 stake, fills at +1c.
+
+Plain buying loses at every price and time. Win rate tracks price: 60-64c won 62.1%, 65-69c 66.3%, 70-75c 71.0%, each about 2.5 points under break-even. Of 1,544 sides first seen at 60c to 75c, 843 later reached 95c and won 96.0%; the 701 that never did won 24.8%. BTC's 1-minute, 5-minute and 1-hour move, volatility, UTC hour, the price's own move and the bot's blended model do not separate the two groups.
+
+One signal did: a driftless random walk on BTC, `P(up) = Φ(ln(spot/strike) / (σ√secs))`, with σ from one-minute moves over the prior hour. First tick in a window where a side asks 50c to 89c with 8 minutes or more left and that chance is 10c or more above the ask:
+
+| Fill | Trades | Wins | Price | Needs | Profit |
+|---|---|---|---|---|---|
+| At the tick | 175 | 77.7% | 68.0c | 70.5% | +$94.34 |
+| 15 seconds later | 175 | 77.7% | 68.9c | 71.4% | +$75.25 |
+
+All three thirds are ahead under both fills, 15 of 19 trading days are up, longest losing run 2, about 5 trades a day. Limits: with under 8 minutes left the same gap loses (58 trades, 62% wins); an 8c gap loses in the first third; a 12c gap holds (118 trades, 79.7%). The 8-minute floor and the 10c gap were picked on the data they are scored on, about 2.3 standard errors over break-even after roughly 60 cuts. It is not the 96% of the favourite: it is a 78% trade at 68c that pays about $0.50 a $5 trade if it holds.
+
+The HUD shows it beside the timer as the chart call (`chartCall` in `lib/kalshirust.ts`).
+
+**It failed out of sample, and it is a paper rule.** The owner put it live on Dec 5 (`CHART_*` in `src/main.rs`, order tag `chart`). The same evening it was tested on Coinbase one-minute candles for Sep 28 to Nov 2, weeks it was not chosen on, with Kalshi's own one-minute quotes:
+
+| Test | Trades | Won | Avg ask | Needed | Profit at +1c, $5 |
+|---|---|---|---|---|---|
+| Sep 28 to Nov 2, gap 10c or more | 201 | 65.2% | 65.5c | 68.1% | -$25.22 |
+| Nov 2 to Dec 5 on the same candles | 109 | 68.8% | about 68c | about 70.5% | -$4.84 |
+| Sep 28 to Nov 2, gap 12c or more | | | | | about +$6 |
+| Sep 28 to Nov 2, gap 15c or more | 46 | | | | +$15 |
+| Sep 28 to Nov 2, asks 76c to 89c only | | | | | -$43.90 |
+| Sep 28 to Nov 2, asks 50c to 59c only | | | | | +$26.52 |
+
+All three thirds of the earlier period lost. The candle test also does not reproduce the tick result on the same weeks, so some of the 77.7% came from the choice of limits and some from second-by-second quotes the candle test cannot see. No live chart trade was placed. `CHART_LIVE` is false: the bot records each chart call as a paper trade (source `shadow`, rule `chart`) and the tuner scores it hourly. Bar to go live: 200 paper trades profitable at +1c.
+
+Open research, in order: Kalshi's implied volatility against a HAR forecast of realised volatility; the settlement is a 60-second average of BRTI, so the walk overstates the chance of a late cross; an empirical fat-tailed distribution in place of the normal; the Coinbase to BRTI basis. Each is expected to shrink the chart gap, not widen it.

@@ -135,6 +135,19 @@ const DIP_LOOKBACK_MIN_SECS: i64 = 45;
 const DIP_LOOKBACK_MAX_SECS: i64 = 90;
 const DIP_P_WIN: f64 = 0.80;
 const DIP_CUSHION: f64 = 0.01;
+/// The chart rule: with 8 minutes or more left, buy a side asking 50c to 89c when a driftless walk on BTC
+/// (distance to the strike over the last hour's one-minute volatility) rates it 10c or more above its ask.
+/// Replay Nov 2 to Dec 5 on 1,559 windows: 175 trades, 77.7% wins at 68c against 70.5% needed paying 1c more,
+/// all three thirds ahead, the same with a fill 15 seconds late. Under 8 minutes the same gap lost and an 8c
+/// gap lost in the first third, so both limits were picked on the data they are scored on. It went live on
+/// Dec 5 and back to paper within the hour: on one-minute candles from Sep 28 to Nov 2, weeks the rule was not
+/// chosen on, it took 201 trades, won 65.2% at 65.5c against 68.1% needed and lost $25. It now records paper
+/// trades only (source "shadow", rule "chart"); CHART_LIVE turns real orders back on.
+const CHART_LIVE: bool = false;
+const CHART_MIN_PRICE: f64 = 0.50;
+const CHART_MAX_PRICE: f64 = 0.89;
+const CHART_MIN_SECS_LEFT: f64 = 480.0;
+const CHART_MIN_EDGE: f64 = 0.10;
 /// The Kalshi exchange KXBTC15M trades on (`exchange_index` on the market and the series).
 const BTC_EXCHANGE_INDEX: i64 = 2;
 /// A tuner file older than this is ignored, so a tuner that died cannot hold an old decision in place.
@@ -538,11 +551,12 @@ struct Adaptive {
     fav_skip_hours: Vec<u32>,
     sharp_enabled: bool,
     dip_enabled: bool,
+    chart_enabled: bool,
 }
 
 impl Default for Adaptive {
     fn default() -> Self {
-        Self { fav_enabled: true, fav_p_win: None, fav_skip_hours: FAV_SKIP_UTC_HOURS.collect(), sharp_enabled: true, dip_enabled: true }
+        Self { fav_enabled: true, fav_p_win: None, fav_skip_hours: FAV_SKIP_UTC_HOURS.collect(), sharp_enabled: true, dip_enabled: true, chart_enabled: true }
     }
 }
 
@@ -553,7 +567,7 @@ fn adaptive_from_json(txt: &str, now: i64) -> Adaptive {
     let hours = v["fav_skip_hours"].as_array().map(|a| a.iter().filter_map(|h| h.as_u64()).filter(|h| *h < 24).map(|h| h as u32).collect::<Vec<_>>());
     let fav_p_win = v["fav_p_win_lower"].as_f64().filter(|p| *p > 0.0 && *p < 1.0 && v["fav_n"].as_u64().map_or(false, |n| n >= FAV_MIN_SAMPLE));
     match (fresh, v["fav_enabled"].as_bool(), hours, v["sharp_enabled"].as_bool()) {
-        (true, Some(fav_enabled), Some(fav_skip_hours), Some(sharp_enabled)) => Adaptive { fav_enabled, fav_p_win, fav_skip_hours, sharp_enabled, dip_enabled: v["dip_enabled"].as_bool().unwrap_or(true) },
+        (true, Some(fav_enabled), Some(fav_skip_hours), Some(sharp_enabled)) => Adaptive { fav_enabled, fav_p_win, fav_skip_hours, sharp_enabled, dip_enabled: v["dip_enabled"].as_bool().unwrap_or(true), chart_enabled: v["chart_enabled"].as_bool().unwrap_or(true) },
         _ => Adaptive::default(),
     }
 }
@@ -599,6 +613,25 @@ fn dip_entry(yes_bid: f64, yes_ask: f64, then_bid: f64, then_ask: f64) -> Option
 
 fn dip_limit(price: f64) -> f64 {
     ((price + DIP_CUSHION) * 100.0).round() / 100.0
+}
+
+/// What the chart rule buys at this quote: the side asking 50c to 89c that the walk rates 10c or more above
+/// its ask. `sigma` is BTC's volatility per square-root second.
+fn chart_entry(yes_bid: f64, yes_ask: f64, spot: f64, strike: f64, secs_left: f64, sigma: f64) -> Option<models::Edge> {
+    if !(spot > 0.0 && strike > 0.0 && sigma > 0.0 && secs_left > 0.0) {
+        return None;
+    }
+    let p_up = models::norm_cdf((spot / strike).ln() / (sigma * secs_left.sqrt()));
+    let in_band = |p: f64| p >= CHART_MIN_PRICE - 1e-9 && p <= CHART_MAX_PRICE + 1e-9;
+    let no_ask = 1.0 - yes_bid;
+    let (side, price) = if in_band(yes_ask) && p_up - yes_ask >= CHART_MIN_EDGE - 1e-9 {
+        (Side::Yes, yes_ask)
+    } else if in_band(no_ask) && (1.0 - p_up) - no_ask >= CHART_MIN_EDGE - 1e-9 {
+        (Side::No, no_ask)
+    } else {
+        return None;
+    };
+    Some(models::Edge { side, price, cents: models::ev_cents(p_up, side, price), p_yes: p_up })
 }
 
 fn rule_entry(rules: &[(f64, f64, f64)], moved: f64, yes_bid: f64, yes_ask: f64) -> Option<models::Edge> {
@@ -1081,7 +1114,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         let c = ctx.clone();
         tokio::spawn(async move {
+            let mut minutes_seeded = false;
             loop {
+                if !minutes_seeded {
+                    match vol::fetch_minute_closes(&c.client).await {
+                        Ok(rows) => {
+                            let mut v = c.vol.lock().unwrap();
+                            v.seed_minutes(&rows);
+                            minutes_seeded = true;
+                            println!("[VOL] one-minute closes loaded for the chart rule: sigma {:.4}% a minute", v.sigma_per_sec(chrono::Utc::now().timestamp()).unwrap_or(0.0) * 60f64.sqrt() * 100.0);
+                        }
+                        Err(e) => eprintln!("[!] Minute candle fetch failed: {}", e),
+                    }
+                }
                 match vol::fetch_candle_sigma_15m(&c.client).await {
                     Ok(s) => {
                         c.vol.lock().unwrap().set_candle_sigma(s);
@@ -1308,10 +1353,11 @@ async fn run_window(
     let mut sharp_next = 0usize;
     let mut fav_attempts = 0u32;
     let mut dip_done = false;
+    let mut chart_done = false;
     let mut quote_samples: VecDeque<(i64, f64, f64)> = VecDeque::new();
     let adaptive = load_adaptive(chrono::Utc::now().timestamp());
     if adaptive != Adaptive::default() {
-        println!("[ADAPT] {} | tuner settings: early favourite {}, {}, skipping UTC hours {:?} | sharp rise {} | dip {}", ticker, if adaptive.fav_enabled { "on" } else { "off" }, adaptive.fav_p_win.map_or("no measured win rate so it does not trade".to_string(), |p| format!("measured win rate at least {:.1}%", p * 100.0)), adaptive.fav_skip_hours, if adaptive.sharp_enabled { "on" } else { "off" }, if adaptive.dip_enabled { "on" } else { "off" });
+        println!("[ADAPT] {} | tuner settings: early favourite {}, {}, skipping UTC hours {:?} | sharp rise {} | dip {} | chart {}", ticker, if adaptive.fav_enabled { "on" } else { "off" }, adaptive.fav_p_win.map_or("no measured win rate so it does not trade".to_string(), |p| format!("measured win rate at least {:.1}%", p * 100.0)), adaptive.fav_skip_hours, if adaptive.sharp_enabled { "on" } else { "off" }, if adaptive.dip_enabled { "on" } else { "off" }, if adaptive.chart_enabled { "on" } else { "off" });
     }
     let mut last_fav_attempt = 0i64;
     let fav_filled = Arc::new(AtomicBool::new(false));
@@ -1522,6 +1568,33 @@ async fn run_window(
                                 window_side = Some(edge.side.as_str());
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // ---- chart slot ---------------------------------------------------------------
+        if mode.sharp_slot && adaptive.chart_enabled && !chart_done && rem >= CHART_MIN_SECS_LEFT {
+            let sigma = ctx.vol.lock().unwrap().sigma_per_sec(now);
+            if let Some(edge) = yes_bid.zip(yes_ask).zip(sigma).and_then(|((bid, ask), s)| chart_entry(bid, ask, spot, strike, rem, s)) {
+                // One look a window: the first quote the chart beats by the gap.
+                chart_done = true;
+                let p_side = match edge.side { Side::Yes => edge.p_yes, Side::No => 1.0 - edge.p_yes };
+                if !CHART_LIVE {
+                    shadow(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "chart", &format!("paper chart rule | {:.0}s left | chart {:.0}% against an ask of {:.0}c | BTC {:+.3}% from the strike", rem, p_side * 100.0, edge.price * 100.0, (spot / strike - 1.0) * 100.0)).await;
+                } else if window_side.map_or(false, |w| w != edge.side.as_str()) {
+                    println!("[CHART] {} | {:.0}s left | {} @ {:.1}c is against the trade already made, skipped", ticker, rem, edge.side.as_str().to_uppercase(), edge.price * 100.0);
+                } else {
+                    let balance = *ctx.balance.lock().unwrap();
+                    let dollars = live_stake(mode.max_order_dollars, ctx.is_live(), ctx.stake_fraction, balance);
+                    let allowed = { let b = ctx.book.lock().await; b.can_record("bot") && b.open_on(&ticker) < mode.bets_per_window && !(ctx.is_live() && b.daily_stopped(ctx.daily_loss_limit)) };
+                    if (dollars / edge.price).floor() >= 1.0 && allowed {
+                        let note = format!("chart rule | {:.0}s left | chart {:.0}% against an ask of {:.0}c | BTC {:+.3}% from the strike", rem, p_side * 100.0, edge.price * 100.0, (spot / strike - 1.0) * 100.0);
+                        if enter(ctx, &ticker, strike, close_ts, spot, edge.p_yes, edge.p_yes, 0.0, edge, dollars, "BTC 15 min (chart)", "chart", &note).await {
+                            window_side = Some(edge.side.as_str());
+                        }
+                    } else {
+                        println!("[CHART] {} | {:.0}s left | {} @ {:.1}c, chart {:.0}%: no room for a trade in this window", ticker, rem, edge.side.as_str().to_uppercase(), edge.price * 100.0, p_side * 100.0);
                     }
                 }
             }
@@ -1848,7 +1921,7 @@ async fn enter(
     note: &str,
 ) -> bool {
     let now = chrono::Utc::now().timestamp();
-    let limit = if !ctx.is_live() { edge.price } else if tag == "dip" { dip_limit(edge.price) } else { ioc_limit(edge.price) };
+    let limit = if !ctx.is_live() { edge.price } else if tag == "dip" || tag == "chart" { dip_limit(edge.price) } else { ioc_limit(edge.price) };
     let mut count = (dollars / limit).floor() as u32;
     let mut price = edge.price;
     let mut fee = if tag == "fav" { 0.0 } else { taker_fee(edge.price) * count as f64 };
@@ -2456,6 +2529,26 @@ mod tests {
     }
 
     #[test]
+    fn the_chart_rule_buys_a_side_the_walk_rates_10c_above_its_ask() {
+        // 0.05% a minute; BTC 0.1% above the strike with 10 minutes left is about 74% up.
+        let sigma = 0.0005 / 60f64.sqrt();
+        let up = chart_entry(0.59, 0.60, 50_050.0, 50_000.0, 600.0, sigma).unwrap();
+        assert_eq!(up.side.as_str(), "yes");
+        assert!((up.price - 0.60).abs() < 1e-9 && (up.p_yes - 0.736).abs() < 0.005 && up.cents > 0.0);
+        assert!(chart_entry(0.62, 0.63, 50_050.0, 50_000.0, 600.0, sigma).is_some());
+        assert!(chart_entry(0.63, 0.64, 50_050.0, 50_000.0, 600.0, sigma).is_none());
+        let down = chart_entry(0.40, 0.41, 49_950.0, 50_000.0, 600.0, sigma).unwrap();
+        assert_eq!(down.side.as_str(), "no");
+        assert!((down.price - 0.60).abs() < 1e-9 && down.p_yes < 0.27);
+        assert!(chart_entry(0.44, 0.45, 50_050.0, 50_000.0, 600.0, sigma).is_none());
+        assert!(chart_entry(0.88, 0.89, 50_400.0, 50_000.0, 600.0, sigma).is_some());
+        assert!(chart_entry(0.89, 0.90, 50_400.0, 50_000.0, 600.0, sigma).is_none());
+        assert!(chart_entry(0.59, 0.60, 50_050.0, 0.0, 600.0, sigma).is_none());
+        assert!(chart_entry(0.59, 0.60, 50_050.0, 50_000.0, 600.0, 0.0).is_none());
+        assert!((dip_limit(0.60) - 0.61).abs() < 1e-9);
+    }
+
+    #[test]
     fn the_dip_rule_compares_with_a_quote_45_to_90_seconds_old() {
         let mut s: VecDeque<(i64, f64, f64)> = VecDeque::new();
         s.push_back((900, 0.80, 0.81));
@@ -2479,13 +2572,14 @@ mod tests {
         let now = 1_796_300_000;
         let txt = |ts: i64| format!(r#"{{"generated_ts":{},"fav_enabled":true,"fav_skip_hours":[0,1,12],"sharp_enabled":false}}"#, ts);
         let a = adaptive_from_json(&txt(now - 3600), now);
-        assert_eq!(a, Adaptive { fav_enabled: true, fav_p_win: None, fav_skip_hours: vec![0, 1, 12], sharp_enabled: false, dip_enabled: true });
+        assert_eq!(a, Adaptive { fav_enabled: true, fav_p_win: None, fav_skip_hours: vec![0, 1, 12], sharp_enabled: false, dip_enabled: true, chart_enabled: true });
         let measured = |n: u64| adaptive_from_json(&txt(now - 3600).replace("}", &format!(",\"fav_p_win_lower\":0.911,\"fav_n\":{}}}", n)), now).fav_p_win;
         assert_eq!(measured(253), Some(0.911));
         assert_eq!(measured(FAV_MIN_SAMPLE - 1), None);
         assert_eq!(Adaptive::default().fav_p_win, None);
         let off = adaptive_from_json(&txt(1000).replace("}", ",\"dip_enabled\":false}"), 1000);
         assert!(!off.dip_enabled);
+        assert!(!adaptive_from_json(&txt(1000).replace("}", ",\"chart_enabled\":false}"), 1000).chart_enabled);
         assert_eq!(adaptive_from_json(&txt(now - ADAPTIVE_MAX_AGE_SECS - 1), now), Adaptive::default());
         assert_eq!(adaptive_from_json(&txt(now + 3600), now), Adaptive::default());
         assert_eq!(adaptive_from_json("not json", now), Adaptive::default());

@@ -23,6 +23,8 @@ import {
   sideLabel,
   windowPoints,
   WINDOW_TICKER,
+  chartCall,
+  minuteVol,
 } from './kalshirust';
 
 const base: KalshirustEvent = {
@@ -636,6 +638,7 @@ describe('tradeSlot', () => {
     expect(tradeSlot('dip-KXBTC15M-1')).toBe('dip');
     expect(tradeSlot('rise-KXBTC15M-1')).toBe('rise');
     expect(tradeSlot('jump-KXBTC15M-1')).toBe('jump');
+    expect(tradeSlot('chart-KXBTC15M-1')).toBe('chart');
     expect(tradeSlot('settle-KXBTC15M-1')).toBe('last90');
     expect(tradeSlot('sniper-KXBTC-1')).toBe('other');
     expect(tradeSlot(null)).toBe('other');
@@ -1085,5 +1088,70 @@ describe('onRecord', () => {
       'status:',
       'signal:new',
     ]);
+  });
+});
+
+describe('minuteVol', () => {
+  const now = 1_800_000_000_000;
+  const flat = Array.from({ length: 61 }, (_, i) => ({
+    t: now - (60 - i) * 60_000,
+    p: 50_000 * (i % 2 ? 1.001 : 1),
+  }));
+  it('reads volatility per square-root second from one-minute closes', () => {
+    expect(minuteVol(flat, now)).toBeCloseTo(Math.log(1.001) / Math.sqrt(60), 8);
+  });
+  it('is null on under 30 one-minute moves', () => {
+    expect(minuteVol(flat.slice(-20), now)).toBeNull();
+  });
+});
+
+describe('chartCall', () => {
+  const vol = 0.0005 / Math.sqrt(60);
+  const call = (over: Partial<Parameters<typeof chartCall>[0]>) =>
+    chartCall({
+      spot: 50_050,
+      strike: 50_000,
+      secsLeft: 600,
+      vol,
+      upAskCents: 60,
+      downAskCents: 41,
+      ...over,
+    });
+  it('buys the side the chart rates 10c or more above its ask with 8 minutes left', () => {
+    const c = call({});
+    expect(c).toMatchObject({
+      side: 'yes',
+      fairCents: 74,
+      maxBuyCents: 64,
+      edgeCents: 14,
+      action: 'buy',
+    });
+  });
+  it('waits when the price is above the most it pays', () => {
+    expect(call({ upAskCents: 70 })).toMatchObject({
+      action: 'wait',
+      reason: 'the price is 6¢ too high',
+    });
+  });
+  it('waits under 8 minutes left', () => {
+    expect(call({ secsLeft: 479, upAskCents: 50 })?.action).toBe('wait');
+  });
+  it('leans down below the strike and prices the down side', () => {
+    expect(call({ spot: 49_950, downAskCents: 60 })).toMatchObject({
+      side: 'no',
+      fairCents: 74,
+      action: 'buy',
+    });
+  });
+  it('never pays over 89c and skips a side under 50c', () => {
+    expect(call({ spot: 50_400 })?.maxBuyCents).toBe(89);
+    expect(call({ upAskCents: 45 })).toMatchObject({
+      action: 'wait',
+      reason: 'the market leans the other way',
+    });
+  });
+  it('is null without a strike or volatility', () => {
+    expect(call({ strike: null })).toBeNull();
+    expect(call({ vol: null })).toBeNull();
   });
 });

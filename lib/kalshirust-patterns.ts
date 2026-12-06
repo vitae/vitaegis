@@ -153,6 +153,7 @@ const SLOT_LABELS: Record<TradeSlot, string> = {
   dip: 'Dip',
   rise: 'Rise, 60–70¢',
   jump: 'BTC jump, 60–70¢',
+  chart: 'Chart',
   sharp: 'Sharp rise',
   anytime: 'After 9 minutes',
   last90: 'Last 90 seconds',

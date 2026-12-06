@@ -83,7 +83,16 @@ export interface Prediction {
 }
 
 /** Which of the bot's entry slots took a trade, from its order id prefix. */
-export type TradeSlot = 'fav' | 'dip' | 'rise' | 'jump' | 'anytime' | 'sharp' | 'last90' | 'other';
+export type TradeSlot =
+  | 'fav'
+  | 'dip'
+  | 'rise'
+  | 'jump'
+  | 'chart'
+  | 'anytime'
+  | 'sharp'
+  | 'last90'
+  | 'other';
 
 /** KXBTC15M-26NOV041430-30 reads as "BTC 14:30 ET"; other tickers are returned as they are. */
 export function shortTicker(ticker: string): string {
@@ -96,6 +105,7 @@ export function tradeSlot(clientOrderId: string | null | undefined): TradeSlot {
   if (clientOrderId?.startsWith('dip-')) return 'dip';
   if (clientOrderId?.startsWith('rise-')) return 'rise';
   if (clientOrderId?.startsWith('jump-')) return 'jump';
+  if (clientOrderId?.startsWith('chart-')) return 'chart';
   if (clientOrderId?.startsWith('anytime-')) return 'anytime';
   if (clientOrderId?.startsWith('sharp-')) return 'sharp';
   if (clientOrderId?.startsWith('settle-')) return 'last90';
@@ -354,7 +364,10 @@ export interface Summary {
   trades: Trade[];
   totals: Totals & {
     bySource: Record<RustSource, Totals>;
-    bySlot: Record<'fav' | 'dip' | 'rise' | 'jump' | 'anytime' | 'sharp' | 'last90', Totals>;
+    bySlot: Record<
+      'fav' | 'dip' | 'rise' | 'jump' | 'chart' | 'anytime' | 'sharp' | 'last90',
+      Totals
+    >;
     /** Real-money trades only: what the total loss stop watches. */
     live: Totals;
   };
@@ -619,6 +632,7 @@ export function summarize(events: KalshirustEvent[], now = Date.now()): Summary 
       dip: tally(trades.filter((t) => t.slot === 'dip')),
       rise: tally(trades.filter((t) => t.slot === 'rise')),
       jump: tally(trades.filter((t) => t.slot === 'jump')),
+      chart: tally(trades.filter((t) => t.slot === 'chart')),
       anytime: tally(trades.filter((t) => t.slot === 'anytime')),
       sharp: tally(trades.filter((t) => t.slot === 'sharp')),
       last90: tally(trades.filter((t) => t.slot === 'last90')),
@@ -873,4 +887,96 @@ export function tradesSince(
   const started = Date.parse(startedAt);
   if (Number.isNaN(started)) return 0;
   return trades.filter((t) => t.source === 'bot' && Date.parse(t.at) >= started).length;
+}
+
+/**
+ * The chart call: a driftless random walk from Bitcoin's distance to the strike and its volatility over
+ * the last hour, set against Kalshi's ask. Replay on the bot's quotes, Nov 2 to Dec 5 2026: buying a side
+ * at 50c to 89c with 8 minutes or more left when the chart rated it 10c or more above its ask won 77.7%
+ * of 175 trades at 68c, where 70.5% breaks even paying 1c more. Under 8 minutes left the same gap lost.
+ * On one-minute candles for Sep 28 to Nov 2 the same rule won 65.2% of 201 trades and lost money, so the
+ * bot records it as a paper trade only.
+ */
+export const CALL_MIN_EDGE_CENTS = 10;
+export const CALL_MIN_SECS_LEFT = 480;
+export const CALL_MIN_PRICE_CENTS = 50;
+export const CALL_MAX_PRICE_CENTS = 89;
+const CALL_VOL_MINUTES = 60;
+const CALL_VOL_MIN_RETURNS = 30;
+
+function normalCdf(z: number): number {
+  const t = 1 / (1 + 0.2316419 * Math.abs(z));
+  const d = 0.3989422804014327 * Math.exp((-z * z) / 2);
+  const p =
+    d *
+    t *
+    (0.31938153 + t * (-0.356563782 + t * (1.781477937 + t * (-1.821255978 + t * 1.330274429))));
+  return z >= 0 ? 1 - p : p;
+}
+
+/** Bitcoin's volatility per square-root second, from one-minute closes over the last hour; null on thin data. */
+export function minuteVol(samples: { t: number; p: number }[], now: number): number | null {
+  const last = Math.floor(now / 60_000);
+  const closes = new Map<number, number>();
+  for (const s of samples) {
+    const m = Math.floor((s.t - 1) / 60_000);
+    if (m >= last - CALL_VOL_MINUTES && m < last && s.p > 0) closes.set(m, s.p);
+  }
+  let sum = 0;
+  let n = 0;
+  for (const [m, p] of closes) {
+    const prev = closes.get(m - 1);
+    if (prev == null) continue;
+    sum += Math.log(p / prev) ** 2;
+    n += 1;
+  }
+  return n >= CALL_VOL_MIN_RETURNS && sum > 0 ? Math.sqrt(sum / n / 60) : null;
+}
+
+export interface ChartCall {
+  /** The chart's chance the window closes at or above its strike. */
+  pUp: number;
+  side: RustSide;
+  /** The chart's chance for the side it leans to, in cents. */
+  fairCents: number;
+  /** The most the tested rule pays for that side. */
+  maxBuyCents: number;
+  askCents: number | null;
+  /** Fair minus the ask. */
+  edgeCents: number | null;
+  action: 'buy' | 'wait';
+  reason: string;
+}
+
+export function chartCall(input: {
+  spot: number | null;
+  strike: number | null;
+  secsLeft: number;
+  vol: number | null;
+  upAskCents: number | null;
+  downAskCents: number | null;
+}): ChartCall | null {
+  const { spot, strike, secsLeft, vol, upAskCents, downAskCents } = input;
+  if (spot == null || !strike || vol == null || !(vol > 0) || secsLeft <= 0) return null;
+  const pUp = normalCdf(Math.log(spot / strike) / (vol * Math.sqrt(secsLeft)));
+  const side: RustSide = pUp >= 0.5 ? 'yes' : 'no';
+  const fairCents = Math.round((side === 'yes' ? pUp : 1 - pUp) * 100);
+  const askCents = side === 'yes' ? upAskCents : downAskCents;
+  const maxBuyCents = Math.min(CALL_MAX_PRICE_CENTS, fairCents - CALL_MIN_EDGE_CENTS);
+  const edgeCents = askCents == null ? null : fairCents - askCents;
+  let reason: string | null = null;
+  if (secsLeft < CALL_MIN_SECS_LEFT) reason = 'under 8 minutes left, the chart has no edge';
+  else if (askCents == null) reason = 'no price yet';
+  else if (askCents > maxBuyCents) reason = `the price is ${askCents - maxBuyCents}¢ too high`;
+  else if (askCents < CALL_MIN_PRICE_CENTS) reason = 'the market leans the other way';
+  return {
+    pUp,
+    side,
+    fairCents,
+    maxBuyCents,
+    askCents,
+    edgeCents,
+    action: reason ? 'wait' : 'buy',
+    reason: reason ?? `${edgeCents}¢ under the chart's price`,
+  };
 }

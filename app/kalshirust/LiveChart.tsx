@@ -5,6 +5,8 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
+  chartCall,
+  minuteVol,
   shortTicker,
   sideLabel,
   signedDollars,
@@ -229,6 +231,22 @@ export default function LiveChart({
   const downCents = liveStatus?.yes_bid_cents == null ? null : 100 - liveStatus.yes_bid_cents;
   const model = liveStatus?.model_prob ?? null;
 
+  const volTick = Math.floor(now / 5000);
+  const vol = useMemo(() => {
+    const firstLive = live[0]?.t ?? Infinity;
+    return minuteVol([...candles.filter((s) => s.t < firstLive), ...live], volTick * 5000);
+    // Re-read every 5 s, not on every sample.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [candles, volTick]);
+  const call = chartCall({
+    spot: shown,
+    strike,
+    secsLeft: left,
+    vol,
+    upAskCents: upCents,
+    downAskCents: downCents,
+  });
+
   const marks = useMemo(
     () =>
       trades.filter((t) => {
@@ -295,7 +313,7 @@ export default function LiveChart({
 
   return (
     <div className="glass-panel rounded-2xl p-4 sm:p-5">
-      <div className="grid gap-5 lg:grid-cols-[1.2fr_1fr_auto] lg:items-end">
+      <div className="grid gap-5 lg:grid-cols-[1.2fr_1fr_auto_auto] lg:items-end">
         <div>
           <p className="flex items-center gap-2 text-[11px] uppercase tracking-[0.2em] text-white/60">
             <span
@@ -386,6 +404,35 @@ export default function LiveChart({
               </button>
             ))}
           </div>
+        </div>
+
+        <div
+          className={`rounded-lg border px-3 py-2 lg:w-56 ${call?.action === 'buy' ? (call.side === 'yes' ? 'border-vitae-green/60 bg-vitae-green/10' : 'border-vitae-red/60 bg-vitae-red/10') : 'border-white/10'}`}
+          aria-live="polite"
+        >
+          <p className="text-[11px] uppercase tracking-[0.2em] text-white/60">Chart call, paper test</p>
+          {!call ? (
+            <p className="mt-1 text-sm text-white/60">
+              Waiting for the strike and an hour of prices
+            </p>
+          ) : (
+            <>
+              <p
+                className={`text-2xl font-semibold tabular-nums ${call.side === 'yes' ? 'text-vitae-green' : 'text-vitae-red'}`}
+              >
+                {call.action === 'buy' ? 'BUY ' : ''}
+                {call.side === 'yes' ? 'UP' : 'DOWN'} {call.fairCents}%
+              </p>
+              <p className="text-xs tabular-nums text-white/80">
+                {call.maxBuyCents >= 50
+                  ? `Pay ${cents(call.maxBuyCents)} or less · now ${cents(call.askCents)}`
+                  : `Too close to call · now ${cents(call.askCents)}`}
+              </p>
+              <p className="text-[11px] text-white/60">
+                {call.action === 'buy' ? 'Buy' : 'Wait'}: {call.reason}
+              </p>
+            </>
+          )}
         </div>
       </div>
 
