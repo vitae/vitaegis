@@ -208,7 +208,8 @@ export function breakdowns(trades: Trade[]): Breakdowns {
 const PAPER_IDEAS = [
   {
     key: 'paper comeback',
-    label: 'Comeback: trailing side 10–49¢ the chart rates 10¢+ above its ask, once BTC turns (from Dec 6)',
+    label:
+      'Comeback: trailing side 10–49¢ the chart rates 10¢+ above its ask, once BTC turns (from Dec 6)',
   },
   { key: 'paper favourite at the ask', label: 'Favourite, bought at the ask' },
   { key: 'paper favourite resting bid', label: 'Favourite, resting bid filled' },
@@ -230,6 +231,93 @@ const PAPER_IDEAS = [
 
 const paperTrades = (trades: Trade[]) =>
   trades.filter((t) => t.source === 'shadow' && t.ticker?.startsWith(BTC_WINDOW));
+
+/** Every comeback entry, paper ("paper comeback | …") or real ("comeback | …"), newest first. */
+export function comebackTrades(trades: Trade[]): Trade[] {
+  return trades
+    .filter((t) => /^(paper )?comeback \|/.test(t.note ?? ''))
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+}
+
+export interface ComebackRecord {
+  trades: number;
+  settled: number;
+  wins: number;
+  pnlCents: number;
+  /** What the chart gave the entered sides on average, as a win fraction: the win rate it predicts. */
+  expectedWinRate: number | null;
+  /** Realized wins over settled trades. */
+  winRate: number | null;
+  live: number;
+}
+
+/** The comeback idea's record: wins, money, and the win rate the chart predicted against the one it got. */
+export function comebackRecord(trades: Trade[]): ComebackRecord {
+  const all = comebackTrades(trades);
+  const settled = all.filter(isSettled);
+  const wins = settled.filter((t) => (t.pnlCents ?? 0) > 0).length;
+  const withP = all.filter((t) => t.pWin != null);
+  return {
+    trades: all.length,
+    settled: settled.length,
+    wins,
+    pnlCents: settled.reduce((s, t) => s + (t.pnlCents ?? 0), 0),
+    expectedWinRate: withP.length
+      ? withP.reduce((s, t) => s + (t.pWin ?? 0), 0) / withP.length
+      : null,
+    winRate: settled.length ? wins / settled.length : null,
+    live: all.filter((t) => t.live).length,
+  };
+}
+
+export interface DayTally {
+  trades: number;
+  wins: number;
+  pnlCents: number;
+}
+export interface DayRow {
+  day: string;
+  real: DayTally;
+  paper: DayTally;
+  comeback: DayTally & { expectedWins: number };
+}
+
+const tally = (list: Trade[]): DayTally => ({
+  trades: list.length,
+  wins: list.filter((t) => (t.pnlCents ?? 0) > 0).length,
+  pnlCents: list.reduce((s, t) => s + (t.pnlCents ?? 0), 0),
+});
+
+/**
+ * Settled trades by day, newest day first: the bot's real trades, every paper idea, and the comeback idea
+ * on its own with the wins the chart expected. `dayOf` names the day a trade's time falls in.
+ */
+export function dailyRecord(trades: Trade[], dayOf: (ms: number) => string): DayRow[] {
+  const settled = trades.filter((t) => t.ticker?.startsWith(BTC_WINDOW) && isSettled(t));
+  const days = new Map<string, Trade[]>();
+  for (const t of settled) {
+    const key = dayOf(Date.parse(t.at));
+    days.set(key, [...(days.get(key) ?? []), t]);
+  }
+  return [...days.entries()]
+    .map(([day, list]) => {
+      const comeback = list.filter((t) => /^(paper )?comeback \|/.test(t.note ?? ''));
+      return {
+        day,
+        real: tally(list.filter((t) => t.source !== 'shadow')),
+        paper: tally(list.filter((t) => t.source === 'shadow')),
+        comeback: {
+          ...tally(comeback),
+          expectedWins: comeback.reduce((s, t) => s + (t.pWin ?? 0), 0),
+        },
+      };
+    })
+    .sort((a, b) => {
+      const ta = Math.max(...(days.get(a.day) ?? []).map((t) => Date.parse(t.at)));
+      const tb = Math.max(...(days.get(b.day) ?? []).map((t) => Date.parse(t.at)));
+      return tb - ta;
+    });
+}
 
 /** The idea a paper trade tested, from the bot's note, or the note's first clause. */
 export function paperIdeaLabel(note: string | null): string {

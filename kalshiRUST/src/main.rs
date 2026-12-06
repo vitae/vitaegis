@@ -153,6 +153,10 @@ const COMEBACK_MIN_RETURNS: usize = 12;
 /// BTC's move over this many seconds must point back toward the strike, and these UTC hours are skipped.
 const COMEBACK_TURN_SECS: i64 = 60;
 const COMEBACK_QUIET_HOURS_UTC: [u32; 2] = [22, 23];
+/// With LIVE_TRADING=true the comeback idea places real orders once the account holds MIN_LIVE_BALANCE (checked
+/// every window); until then, and in paper mode, it logs paper trades. Real entries respect the window's bet
+/// limit and the daily stop, and never bet against a side already held in the window.
+const COMEBACK_LIVE: bool = true;
 /// The Kalshi exchange KXBTC15M trades on (`exchange_index` on the market and the series).
 const BTC_EXCHANGE_INDEX: i64 = 2;
 /// A tuner file older than this is ignored, so a tuner that died cannot hold an old decision in place.
@@ -1568,7 +1572,23 @@ async fn run_window(
                     *n += 1;
                     comeback_last = Some(now);
                     let p_side = match edge.side { Side::Yes => edge.p_yes, Side::No => 1.0 - edge.p_yes };
-                    shadow(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "comeback", &format!("paper comeback | {:.0}s left | chart gives it {:.0}% against an ask of {:.0}c | BTC {:+.3}% from the strike, turned {:+.3}% its way in the last minute | sigma {:.3}% a minute | entry {} this side", rem, p_side * 100.0, edge.price * 100.0, (spot / strike - 1.0) * 100.0, turn.unwrap_or(0.0) * 100.0, sigma.unwrap_or(0.0) * 60f64.sqrt() * 100.0, n)).await;
+                    let detail = format!("{:.0}s left | chart gives it {:.0}% against an ask of {:.0}c | BTC {:+.3}% from the strike, turned {:+.3}% its way in the last minute | sigma {:.3}% a minute | entry {} this side", rem, p_side * 100.0, edge.price * 100.0, (spot / strike - 1.0) * 100.0, turn.unwrap_or(0.0) * 100.0, sigma.unwrap_or(0.0) * 60f64.sqrt() * 100.0, n);
+                    if !(COMEBACK_LIVE && ctx.is_live() && ctx.funded()) {
+                        shadow(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "comeback", &format!("paper comeback | {}", detail)).await;
+                    } else if window_side.map_or(false, |w| w != edge.side.as_str()) {
+                        println!("[COMEBACK] {} | {:.0}s left | {} @ {:.0}c is against the trade already made, skipped", ticker, rem, edge.side.as_str().to_uppercase(), edge.price * 100.0);
+                    } else {
+                        let balance = *ctx.balance.lock().unwrap();
+                        let dollars = live_stake(mode.max_order_dollars, ctx.is_live(), ctx.stake_fraction, balance);
+                        let allowed = { let b = ctx.book.lock().await; b.can_record("bot") && b.open_on(&ticker) < mode.bets_per_window && !b.daily_stopped(ctx.daily_loss_limit) };
+                        if (dollars / edge.price).floor() >= 1.0 && allowed {
+                            if enter(ctx, &ticker, strike, close_ts, spot, edge.p_yes, edge.p_yes, 0.0, edge, dollars, "BTC 15 min (comeback)", "comeback", &format!("comeback | {}", detail)).await {
+                                window_side = Some(edge.side.as_str());
+                            }
+                        } else {
+                            println!("[COMEBACK] {} | {:.0}s left | {} @ {:.0}c: no room for a trade in this window", ticker, rem, edge.side.as_str().to_uppercase(), edge.price * 100.0);
+                        }
+                    }
                 }
             }
         }

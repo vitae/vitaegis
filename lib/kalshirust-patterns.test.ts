@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { Trade, WindowRow } from './kalshirust';
 import {
+  comebackRecord,
+  comebackTrades,
+  dailyRecord,
   paperIdeas,
   paperByLead,
   leadSetupRecord,
@@ -295,5 +298,69 @@ describe('paperIdeas', () => {
       wins: 1,
     });
     expect(rows.reduce((a, r) => a + r.trades, 0)).toBe(3);
+  });
+});
+
+describe('the comeback idea and the day-by-day record', () => {
+  const utcDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  const comeback = (over: Partial<Trade> = {}) =>
+    trade({
+      source: 'shadow',
+      live: false,
+      side: 'yes',
+      priceCents: 20,
+      pWin: 0.34,
+      note: 'paper comeback | 400s left | chart gives it 34% against an ask of 20c',
+      ...over,
+    });
+  const set = [
+    comeback({ at: '2026-12-06T09:00:00Z', pnlCents: 400 }),
+    comeback({ at: '2026-12-06T09:30:00Z', pnlCents: -100 }),
+    comeback({ at: '2026-12-06T10:00:00Z', pnlCents: null, settledAt: null, result: null }),
+    comeback({
+      at: '2026-12-07T01:00:00Z',
+      live: true,
+      source: 'bot',
+      note: 'comeback | 300s left | chart gives it 40% against an ask of 25c',
+      pWin: 0.4,
+      pnlCents: 300,
+    }),
+    trade({ at: '2026-12-06T08:00:00Z', pnlCents: 25 }),
+    trade({ at: '2026-12-07T02:00:00Z', pnlCents: -50 }),
+    trade({
+      at: '2026-12-07T03:00:00Z',
+      source: 'shadow',
+      live: false,
+      note: 'paper chart rule | x',
+      pnlCents: 10,
+    }),
+  ];
+
+  it('lists comeback entries newest first, paper and real', () => {
+    const list = comebackTrades(set);
+    expect(list.map((t) => t.at)).toEqual([
+      '2026-12-07T01:00:00Z',
+      '2026-12-06T10:00:00Z',
+      '2026-12-06T09:30:00Z',
+      '2026-12-06T09:00:00Z',
+    ]);
+  });
+
+  it('scores the idea against the win rate the chart predicted', () => {
+    const r = comebackRecord(set);
+    expect(r).toMatchObject({ trades: 4, settled: 3, wins: 2, pnlCents: 600, live: 1 });
+    expect(r.winRate).toBeCloseTo(2 / 3);
+    expect(r.expectedWinRate).toBeCloseTo((0.34 * 3 + 0.4) / 4);
+  });
+
+  it('tallies each day for real trades, paper trades and the comeback idea', () => {
+    const rows = dailyRecord(set, utcDay);
+    expect(rows.map((r) => r.day)).toEqual(['2026-12-07', '2026-12-06']);
+    expect(rows[1].real).toEqual({ trades: 1, wins: 1, pnlCents: 25 });
+    expect(rows[1].paper).toEqual({ trades: 2, wins: 1, pnlCents: 300 });
+    expect(rows[1].comeback).toMatchObject({ trades: 2, wins: 1, pnlCents: 300 });
+    expect(rows[1].comeback.expectedWins).toBeCloseTo(0.68);
+    expect(rows[0].real).toEqual({ trades: 2, wins: 1, pnlCents: 250 });
+    expect(rows[0].paper).toEqual({ trades: 1, wins: 1, pnlCents: 10 });
   });
 });

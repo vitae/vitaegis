@@ -38,6 +38,7 @@ import {
   type WindowPoint,
 } from '@/lib/kalshirust';
 import { ledgerRows } from '@/lib/kalshirust-patterns';
+import Comeback from './Comeback';
 import LineChart from '../kalshi/LineChart';
 import kalshiStyles from '../kalshi/kalshi.module.css';
 import styles from './kalshirust.module.css';
@@ -264,8 +265,17 @@ export default function Board() {
             </Section>
 
             <Section
-              id="trades"
+              id="comeback"
               index="04"
+              title="Comeback idea and the daily book"
+              note="The comeback idea's trades as they land, its win rate against the one the chart predicted, and each day's profit or loss for real trades, paper trades and the idea itself."
+            >
+              <Comeback trades={data.trades} />
+            </Section>
+
+            <Section
+              id="trades"
+              index="05"
               title="Trade detail"
               note="Totals, the running profit and loss, and each trade with its charts."
             >
@@ -274,7 +284,7 @@ export default function Board() {
 
             <Section
               id="system"
-              index="05"
+              index="06"
               title="Bot and exchange"
               note="What the bot sees right now, and its numbers checked against Kalshi's own records."
             >
@@ -300,7 +310,7 @@ export default function Board() {
 
             <Section
               id="research"
-              index="06"
+              index="07"
               title="Research"
               note="The wider scan of Bitcoin markets, the model against the market, the backtest and the notes behind the rules."
             >

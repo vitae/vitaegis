@@ -264,3 +264,8 @@ Selling before the close was tested as a way to lift the win rate and rejected. 
 at +5c to +40c lift the win rate to 46% to 64% and lose money at every level on the training half,
 because the second fee and the surrendered four-to-one payout cost more than the extra wins; adding
 a stop-loss makes it worse. The idea holds to settlement.
+
+COMEBACK_LIVE is on: with LIVE_TRADING=true the comeback idea places real orders as soon as the account
+holds $5 (the balance is read every window), through enter() with the window bet limit, the daily stop
+and the no-bet-against-a-held-side rule; until then it keeps logging paper trades. The HUD section
+"Comeback idea and the daily book" lists its entries as they land and tallies each day.
