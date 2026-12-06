@@ -389,11 +389,12 @@ export default function PatternLab({ trades }: { trades: Trade[] }) {
                   ? `${lead.wins} of ${lead.trades} won, ${signedDollars(lead.pnlCents)}`
                   : 'no trades yet'}
               </span>
-              . From Dec 6 the bot runs only this setup on paper, as the “lead” idea, checked every
-              tick: it buys the moment the edge forms, again as soon as it forms anew, and every 30
-              seconds while it holds, since later entries in a window at that lead went 42 of 50 for
-              +$38. The jump and momentum ideas, which mostly fired under a 0.12% lead and lost,
-              were retired the same day.
+              . The bot ran this setup on paper as the “lead” idea for twelve hours on Dec 6, buying
+              the moment the edge formed and again every 30 seconds while it held. It went 408 of
+              629 (65%) for −$258.63 while BTC ran from $43.6k to $47k: a 65% win rate at 70¢ loses
+              after fees, and the repeat entries piled up in the 22 windows where BTC crossed back
+              through the strike (−$496 of the loss). It was retired that evening, after the jump
+              and momentum ideas that morning. No paper idea buys the 55–80¢ leader now.
             </p>
           </div>
         </div>
