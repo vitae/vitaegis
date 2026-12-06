@@ -128,6 +128,22 @@ const CHART_MIN_PRICE: f64 = 0.50;
 const CHART_MAX_PRICE: f64 = 0.89;
 const CHART_MIN_SECS_LEFT: f64 = 480.0;
 const CHART_MIN_EDGE: f64 = 0.10;
+/// The comeback idea on paper: the trailing side asking 10c to 49c with 2 to 10 minutes left, when a random walk at
+/// BTC's realized volatility over the last 15 minutes gives it 10c or more above its ask. Backtested Dec 6 against
+/// the 1,591 windows the bot quoted Nov 2 to Dec 6 (Coinbase one-minute candles, $5 a trade, the taker fee):
+/// 719 entries 30% won +$518 through Nov 23, 298 entries 29% won +$574 after, 13 of 20 days positive, both sides
+/// in profit. The edge is the market calling a window decided while the chart says it is not. Every other chart
+/// pattern tested (momentum, breakouts, streaks, VWAP, trend, range fades) lost on both halves. The idea buys again
+/// every 30 s while the gap holds, at most 6 times a side a window.
+const COMEBACK_MIN_PRICE: f64 = 0.10;
+const COMEBACK_MAX_PRICE: f64 = 0.49;
+const COMEBACK_MIN_SECS_LEFT: f64 = 120.0;
+const COMEBACK_MAX_SECS_LEFT: f64 = 600.0;
+const COMEBACK_MIN_EDGE: f64 = 0.10;
+const COMEBACK_REPEAT_SECS: i64 = 30;
+const COMEBACK_MAX_PER_SIDE: u32 = 6;
+const COMEBACK_VOL_MINUTES: i64 = 15;
+const COMEBACK_MIN_RETURNS: usize = 12;
 /// The Kalshi exchange KXBTC15M trades on (`exchange_index` on the market and the series).
 const BTC_EXCHANGE_INDEX: i64 = 2;
 /// A tuner file older than this is ignored, so a tuner that died cannot hold an old decision in place.
@@ -604,6 +620,25 @@ fn chart_entry(yes_bid: f64, yes_ask: f64, spot: f64, strike: f64, secs_left: f6
     let (side, price) = if in_band(yes_ask) && p_up - yes_ask >= CHART_MIN_EDGE - 1e-9 {
         (Side::Yes, yes_ask)
     } else if in_band(no_ask) && (1.0 - p_up) - no_ask >= CHART_MIN_EDGE - 1e-9 {
+        (Side::No, no_ask)
+    } else {
+        return None;
+    };
+    Some(models::Edge { side, price, cents: models::ev_cents(p_up, side, price), p_yes: p_up })
+}
+
+/// What the comeback idea buys at this quote: the trailing side asking 10c to 49c that the walk rates 10c or more
+/// above its ask. `sigma` is BTC's volatility per square-root second over the last 15 minutes.
+fn comeback_entry(yes_bid: f64, yes_ask: f64, spot: f64, strike: f64, secs_left: f64, sigma: f64) -> Option<models::Edge> {
+    if !(spot > 0.0 && strike > 0.0 && sigma > 0.0 && secs_left > 0.0) {
+        return None;
+    }
+    let p_up = models::norm_cdf((spot / strike).ln() / (sigma * secs_left.sqrt()));
+    let in_band = |p: f64| p >= COMEBACK_MIN_PRICE - 1e-9 && p <= COMEBACK_MAX_PRICE + 1e-9;
+    let no_ask = 1.0 - yes_bid;
+    let (side, price) = if in_band(yes_ask) && p_up - yes_ask >= COMEBACK_MIN_EDGE - 1e-9 {
+        (Side::Yes, yes_ask)
+    } else if in_band(no_ask) && (1.0 - p_up) - no_ask >= COMEBACK_MIN_EDGE - 1e-9 {
         (Side::No, no_ask)
     } else {
         return None;
@@ -1355,6 +1390,8 @@ async fn run_window(
     let mut lag = LagLog::default();
     let probe_dollars: f64 = env::var("PROBE_DOLLARS").ok().and_then(|v| v.parse().ok()).unwrap_or(PROBE_DOLLARS_DEFAULT);
     let mut shadow_done: std::collections::HashSet<&'static str> = std::collections::HashSet::new();
+    let mut comeback_last: Option<i64> = None;
+    let mut comeback_n: (u32, u32) = (0, 0);
     let mut shadow_bid: Option<(Side, f64, i64)> = None;
     let mut fav_paper: Option<(models::Edge, f64, i64, String)> = None;
     let mut mid_samples: VecDeque<(i64, f64)> = VecDeque::new();
@@ -1508,6 +1545,20 @@ async fn run_window(
                 shadow(ctx, &ticker, strike, close_ts, spot, side, price, adaptive.fav_p_win, "fav-bid", &format!("paper favourite resting bid | {:.0}s left | filled at {:.0}c when the ask came down to it", rem, price * 100.0)).await;
             } else if now >= deadline {
                 shadow_bid = None;
+            }
+        }
+
+        // ---- the comeback idea on paper: the trailing side the chart still gives a real chance -------
+        if rem >= COMEBACK_MIN_SECS_LEFT && rem <= COMEBACK_MAX_SECS_LEFT && comeback_last.map_or(true, |t| now - t >= COMEBACK_REPEAT_SECS) {
+            let sigma = ctx.vol.lock().unwrap().sigma_per_sec_over(now, COMEBACK_VOL_MINUTES, COMEBACK_MIN_RETURNS);
+            if let Some(edge) = yes_bid.zip(yes_ask).zip(sigma).and_then(|((bid, ask), s)| comeback_entry(bid, ask, spot, strike, rem, s)) {
+                let n = match edge.side { Side::Yes => &mut comeback_n.0, Side::No => &mut comeback_n.1 };
+                if *n < COMEBACK_MAX_PER_SIDE {
+                    *n += 1;
+                    comeback_last = Some(now);
+                    let p_side = match edge.side { Side::Yes => edge.p_yes, Side::No => 1.0 - edge.p_yes };
+                    shadow(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "comeback", &format!("paper comeback | {:.0}s left | chart gives it {:.0}% against an ask of {:.0}c | BTC {:+.3}% from the strike | sigma {:.3}% a minute | entry {} this side", rem, p_side * 100.0, edge.price * 100.0, (spot / strike - 1.0) * 100.0, sigma.unwrap_or(0.0) * 60f64.sqrt() * 100.0, n)).await;
+                }
             }
         }
 
@@ -2393,6 +2444,21 @@ mod tests {
         assert!(manual_request(&row("KXUFCFIGHT-X", "yes", 5.0, 1), now).is_err());
         assert!(manual_request(&row("KXBTC15M-X", "up", 5.0, 1), now).is_err());
         assert!(manual_request(&row("KXBTC15M-X", "yes", 5.0, MANUAL_MAX_AGE_SECS + 1), now).is_err());
+    }
+
+    #[test]
+    fn the_comeback_idea_buys_the_trailing_side_the_chart_still_rates() {
+        // 0.10% a minute: with 8 minutes left and BTC 0.10% under the strike, the walk gives YES about 36%.
+        let sigma = 0.001 / 60f64.sqrt();
+        let up = comeback_entry(0.24, 0.25, 49_950.0, 50_000.0, 480.0, sigma).unwrap();
+        assert!(matches!(up.side, Side::Yes) && (up.price - 0.25).abs() < 1e-9 && up.p_yes > 0.35 && up.p_yes < 0.37);
+        assert!(comeback_entry(0.27, 0.28, 49_950.0, 50_000.0, 480.0, sigma).is_none(), "less than 10c above the ask");
+        let down = comeback_entry(0.75, 0.76, 50_050.0, 50_000.0, 480.0, sigma).unwrap();
+        assert!(matches!(down.side, Side::No) && (down.price - 0.25).abs() < 1e-9);
+        assert!(comeback_entry(0.60, 0.61, 50_050.0, 50_000.0, 480.0, sigma).is_none(), "the favourite is not its trade");
+        assert!(comeback_entry(0.05, 0.06, 49_950.0, 50_000.0, 480.0, sigma).is_none(), "under 10c is a lottery ticket");
+        assert!(comeback_entry(0.24, 0.25, 49_950.0, 50_000.0, 480.0, 0.00001).is_none(), "a quiet chart gives it no chance");
+        assert!(comeback_entry(0.24, 0.25, 49_950.0, 0.0, 480.0, sigma).is_none());
     }
 
     #[test]

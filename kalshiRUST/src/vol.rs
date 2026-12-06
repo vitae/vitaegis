@@ -77,10 +77,16 @@ impl VolState {
     /// Volatility per square-root second from the completed one-minute closes of the last hour, or None on
     /// fewer than 30 one-minute moves.
     pub fn sigma_per_sec(&self, now: i64) -> Option<f64> {
+        self.sigma_per_sec_over(now, 60, MINUTE_MIN_RETURNS)
+    }
+
+    /// Volatility per square-root second from the completed one-minute closes of the last `minutes`, or None on
+    /// fewer than `min_returns` one-minute moves.
+    pub fn sigma_per_sec_over(&self, now: i64, minutes: i64, min_returns: usize) -> Option<f64> {
         let cur = now.div_euclid(60);
-        let done: Vec<(i64, f64)> = self.minute_closes.iter().copied().filter(|(m, _)| *m < cur && *m >= cur - 60).collect();
+        let done: Vec<(i64, f64)> = self.minute_closes.iter().copied().filter(|(m, _)| *m < cur && *m >= cur - minutes).collect();
         let sq: Vec<f64> = done.windows(2).filter(|w| w[1].0 == w[0].0 + 1 && w[0].1 > 0.0 && w[1].1 > 0.0).map(|w| (w[1].1 / w[0].1).ln().powi(2)).collect();
-        if sq.len() < MINUTE_MIN_RETURNS {
+        if sq.len() < min_returns {
             return None;
         }
         Some((sq.iter().sum::<f64>() / sq.len() as f64 / 60.0).sqrt()).filter(|s| *s > 0.0)
@@ -184,6 +190,21 @@ mod tests {
         let want = (100.1f64 / 100.0).ln() / 60f64.sqrt();
         assert!((s.sigma_per_sec(40 * 60 + 1).unwrap() - want).abs() < 1e-12);
         assert!(s.sigma_per_sec(20 * 60).is_none());
+    }
+
+    #[test]
+    fn a_shorter_minute_vol_reads_only_its_own_minutes() {
+        let mut s = VolState::default();
+        // A quiet first half hour, then a loud quarter hour: the 15-minute sigma sees only the loud part.
+        for m in 0..45i64 {
+            let p = if m < 30 { 100.0 } else if m % 2 == 0 { 100.0 } else { 101.0 };
+            s.push_tick(m * 60 + 30, p);
+        }
+        let now = 45 * 60 + 1;
+        let loud = (101.0f64 / 100.0).ln() / 60f64.sqrt();
+        assert!((s.sigma_per_sec_over(now, 15, 12).unwrap() - loud).abs() < 1e-12);
+        assert!(s.sigma_per_sec_over(now, 60, 30).unwrap() < loud);
+        assert!(s.sigma_per_sec_over(now, 15, 15).is_none(), "fourteen moves is not fifteen");
     }
 
     #[test]

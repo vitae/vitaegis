@@ -396,6 +396,18 @@ export default function PatternLab({ trades }: { trades: Trade[] }) {
               through the strike (−$496 of the loss). It was retired that evening, after the jump
               and momentum ideas that morning. No paper idea buys the 55–80¢ leader now.
             </p>
+            <p className="mt-2">
+              What replaced it, the “comeback” idea, came from a backtest of Coinbase one-minute
+              candles against the 1,591 windows the bot quoted from Nov 2 to Dec 6. Every classic
+              chart pattern lost on both halves of that data: momentum, breakouts, streaks, VWAP,
+              trend and range fades are already in the Kalshi price. What was not priced was the
+              trailing side. When a random walk at BTC’s realized volatility over the last 15
+              minutes gives the 10–49¢ side 10¢ or more above its ask, with 2 to 10 minutes left,
+              buying it at $5 a trade went 719 entries, 30% won, +$518 through Nov 23 and 298
+              entries, 29% won, +$574 after, 13 of 20 days positive, both sides in profit. It wins
+              three times in ten and pays four to one when it does. It buys again every 30 seconds
+              while the gap holds, at most six times a side a window.
+            </p>
           </div>
         </div>
       </div>

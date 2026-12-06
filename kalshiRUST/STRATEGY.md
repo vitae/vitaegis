@@ -226,3 +226,26 @@ The HUD shows it beside the timer as the chart call (`chartCall` in `lib/kalshir
 All three thirds of the earlier period lost. The candle test also does not reproduce the tick result on the same weeks, so some of the 77.7% came from the choice of limits and some from second-by-second quotes the candle test cannot see. No live chart trade was placed. `CHART_LIVE` is false: the bot records each chart call as a paper trade (source `shadow`, rule `chart`) and the tuner scores it hourly. Bar to go live: 200 paper trades profitable at +1c.
 
 Open research, in order: Kalshi's implied volatility against a HAR forecast of realised volatility; the settlement is a 60-second average of BRTI, so the walk overstates the chance of a late cross; an empirical fat-tailed distribution in place of the normal; the Coinbase to BRTI basis. Each is expected to shrink the chart gap, not widen it.
+
+## Dec 6: the lead idea retired, the comeback idea on paper
+
+The lead idea (buy the 55c to 80c leader once BTC sits 0.12% past the strike its way, again every
+30 s while it holds) ran for twelve hours on paper during the Dec 6 rally from $43.6k to $47k and
+went 408 of 629 (65%) for -$258.63. A 65% win rate at 70c loses after fees, and the repeat entries
+piled up in the 22 windows where BTC crossed back through the strike (-$496 of the loss). Retired.
+
+The comeback idea replaces it. It came from a backtest of Coinbase one-minute candles against the
+1,591 settled windows the bot quoted Nov 2 to Dec 6 (about 70 Kalshi quotes a window, $5 a trade,
+the taker fee, trained to Nov 23 and tested after). Every classic chart pattern lost on both halves:
+momentum over 1 to 60 minutes, breakouts to a 15-minute high, streaks of up closes, VWAP deviation,
+the hourly trend, range-top fades. The one thing that beat the quote was pricing the window from
+BTC's own realized volatility: the trailing side asking 10c to 49c, with 2 to 10 minutes left,
+when a random walk at the last 15 minutes' sigma gives it 10c or more above its ask. One entry a
+window: +$218 train, +$185 test. Buying again every 30 s while the gap holds, at most 6 a side:
+719 entries 30% won +$518 train, 298 entries 29% won +$574 test, 13 of 20 days positive, YES and
+NO both in profit. The 0c to 9c asks lose and are excluded; the 50c and up favourite band at the
+same gap made +$21 over the whole month and is left to the chart rule.
+
+Constants: COMEBACK_* in main.rs; the sigma comes from VolState::sigma_per_sec_over(now, 15, 12).
+Paper only (source "shadow", rule "comeback"). Depth at a 15c ask is the open question before any
+real order: $5 is 33 contracts there, and the backtest assumes the quoted ask fills.
