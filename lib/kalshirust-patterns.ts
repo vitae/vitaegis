@@ -151,6 +151,8 @@ const HOUR_LABELS = ['12–6 am HST', '6 am–12 pm HST', '12–6 pm HST', '6 pm
 const SLOT_LABELS: Record<TradeSlot, string> = {
   fav: 'Early favourite',
   dip: 'Dip',
+  rise: 'Rise, 60–70¢',
+  jump: 'BTC jump, 60–70¢',
   sharp: 'Sharp rise',
   anytime: 'After 9 minutes',
   last90: 'Last 90 seconds',
@@ -232,7 +234,9 @@ export interface LedgerRow {
   move: number | null;
   /** The bot's trades on the window, oldest first. */
   trades: Trade[];
-  /** Settled P&L; null with no trades or while one is pending. */
+  /** Paper trades on the window (the bot's shadow ideas), oldest first: scored won or lost, never counted as money. */
+  paper: Trade[];
+  /** Settled P&L of the real trades; null with none or while one is pending. */
   pnlCents: number | null;
   open: boolean;
 }
@@ -240,13 +244,20 @@ export interface LedgerRow {
 /** The quarter-hour a timestamp at or just after a window's close belongs to. */
 export const windowCloseMs = (ms: number) => Math.round(ms / QUARTER_MS) * QUARTER_MS;
 
-/** Every 15-minute window, newest first, with the bot's trades on it; windows still open come from their trades. */
+/** Every 15-minute window, newest first, with the bot's trades and paper trades on it; windows still open come from their trades. */
 export function ledgerRows(windows: WindowRow[], trades: Trade[]): LedgerRow[] {
   const byTicker = new Map<string, Trade[]>();
+  const paperByTicker = new Map<string, Trade[]>();
   for (const t of trades) {
-    if ((t.source !== 'bot' && t.source !== 'manual') || !t.ticker?.startsWith(BTC_WINDOW))
-      continue;
-    byTicker.set(t.ticker, [...(byTicker.get(t.ticker) ?? []), t]);
+    if (!t.ticker?.startsWith(BTC_WINDOW)) continue;
+    const bucket =
+      t.source === 'bot' || t.source === 'manual'
+        ? byTicker
+        : t.source === 'shadow'
+          ? paperByTicker
+          : null;
+    if (!bucket) continue;
+    bucket.set(t.ticker, [...(bucket.get(t.ticker) ?? []), t]);
   }
   const oldestFirst = (ts: Trade[]) => [...ts].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const pnl = (ts: Trade[]) =>
@@ -268,27 +279,36 @@ export function ledgerRows(windows: WindowRow[], trades: Trade[]): LedgerRow[] {
         outcome: w.outcome == null ? null : w.outcome === 'YES' ? 'UP' : 'DOWN',
         move: w.settled != null && w.strike ? (w.settled - w.strike) / w.strike : null,
         trades: ts,
+        paper: oldestFirst(paperByTicker.get(w.ticker) ?? []),
         pnlCents: pnl(ts),
         open: false,
       };
     });
   const seen = new Set(closed.map((r) => r.ticker));
-  const open = [...byTicker.entries()]
-    .filter(([ticker, ts]) => !seen.has(ticker) && ts.some((t) => t.closeTime))
-    .map(([ticker, ts]): LedgerRow => {
-      const closeMs = windowCloseMs(Date.parse(ts.find((t) => t.closeTime)?.closeTime as string));
-      return {
-        ticker,
-        openMs: closeMs - QUARTER_MS,
-        closeMs,
-        strike: ts.find((t) => t.strike != null)?.strike ?? null,
-        settled: null,
-        outcome: null,
-        move: null,
-        trades: oldestFirst(ts),
-        pnlCents: pnl(ts),
-        open: ts.some((t) => t.result == null),
-      };
+  const open = [...new Set([...byTicker.keys(), ...paperByTicker.keys()])]
+    .filter((ticker) => !seen.has(ticker))
+    .flatMap((ticker): LedgerRow[] => {
+      const ts = byTicker.get(ticker) ?? [];
+      const ps = paperByTicker.get(ticker) ?? [];
+      const all = [...ts, ...ps];
+      const closeTime = all.find((t) => t.closeTime)?.closeTime;
+      if (!closeTime) return [];
+      const closeMs = windowCloseMs(Date.parse(closeTime));
+      return [
+        {
+          ticker,
+          openMs: closeMs - QUARTER_MS,
+          closeMs,
+          strike: all.find((t) => t.strike != null)?.strike ?? null,
+          settled: null,
+          outcome: null,
+          move: null,
+          trades: oldestFirst(ts),
+          paper: oldestFirst(ps),
+          pnlCents: pnl(ts),
+          open: all.some((t) => t.result == null),
+        },
+      ];
     });
   return [...open, ...closed].sort((a, b) => b.closeMs - a.closeMs);
 }

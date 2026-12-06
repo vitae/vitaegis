@@ -174,6 +174,34 @@ describe('ledgerRows', () => {
     expect(rows[2]).toMatchObject({ outcome: 'DOWN', trades: [], pnlCents: null });
     expect(rows[2].move).toBeCloseTo(-100 / 44_000, 9);
   });
+
+  it('lists paper trades under their window, scored but kept out of the money', () => {
+    const paper = (over: Partial<Trade> = {}) =>
+      trade({ source: 'shadow', live: false, slot: 'other', ...over });
+    const rows = ledgerRows(
+      [windowRow('KXBTC15M-26DEC050545-45', CLOSE, 44_420, 43_947)],
+      [
+        lost(),
+        paper({ side: 'yes', priceCents: 60, result: 'yes', pnlCents: 306 }),
+        paper({ side: 'no', priceCents: 40, result: 'yes', pnlCents: -480 }),
+        paper({
+          ticker: 'KXBTC15M-26DEC050600-00',
+          closeTime: new Date(CLOSE + 900_000).toISOString(),
+          result: null,
+          pnlCents: null,
+        }),
+      ],
+    );
+    expect(rows.map((r) => r.ticker)).toEqual([
+      'KXBTC15M-26DEC050600-00',
+      'KXBTC15M-26DEC050545-45',
+    ]);
+    expect(rows[0]).toMatchObject({ open: true, trades: [], pnlCents: null });
+    expect(rows[0].paper).toHaveLength(1);
+    expect(rows[1]).toMatchObject({ outcome: 'UP', pnlCents: -477 });
+    expect(rows[1].trades).toHaveLength(1);
+    expect(rows[1].paper.map((t) => t.pnlCents)).toEqual([306, -480]);
+  });
 });
 
 describe('cellSignal and findings', () => {

@@ -83,7 +83,7 @@ export interface Prediction {
 }
 
 /** Which of the bot's entry slots took a trade, from its order id prefix. */
-export type TradeSlot = 'fav' | 'dip' | 'anytime' | 'sharp' | 'last90' | 'other';
+export type TradeSlot = 'fav' | 'dip' | 'rise' | 'jump' | 'anytime' | 'sharp' | 'last90' | 'other';
 
 /** KXBTC15M-26NOV041430-30 reads as "BTC 14:30 ET"; other tickers are returned as they are. */
 export function shortTicker(ticker: string): string {
@@ -94,6 +94,8 @@ export function shortTicker(ticker: string): string {
 export function tradeSlot(clientOrderId: string | null | undefined): TradeSlot {
   if (clientOrderId?.startsWith('fav-')) return 'fav';
   if (clientOrderId?.startsWith('dip-')) return 'dip';
+  if (clientOrderId?.startsWith('rise-')) return 'rise';
+  if (clientOrderId?.startsWith('jump-')) return 'jump';
   if (clientOrderId?.startsWith('anytime-')) return 'anytime';
   if (clientOrderId?.startsWith('sharp-')) return 'sharp';
   if (clientOrderId?.startsWith('settle-')) return 'last90';
@@ -352,7 +354,7 @@ export interface Summary {
   trades: Trade[];
   totals: Totals & {
     bySource: Record<RustSource, Totals>;
-    bySlot: Record<'fav' | 'dip' | 'anytime' | 'sharp' | 'last90', Totals>;
+    bySlot: Record<'fav' | 'dip' | 'rise' | 'jump' | 'anytime' | 'sharp' | 'last90', Totals>;
     /** Real-money trades only: what the total loss stop watches. */
     live: Totals;
   };
@@ -615,6 +617,8 @@ export function summarize(events: KalshirustEvent[], now = Date.now()): Summary 
     bySlot: {
       fav: tally(trades.filter((t) => t.slot === 'fav')),
       dip: tally(trades.filter((t) => t.slot === 'dip')),
+      rise: tally(trades.filter((t) => t.slot === 'rise')),
+      jump: tally(trades.filter((t) => t.slot === 'jump')),
       anytime: tally(trades.filter((t) => t.slot === 'anytime')),
       sharp: tally(trades.filter((t) => t.slot === 'sharp')),
       last90: tally(trades.filter((t) => t.slot === 'last90')),

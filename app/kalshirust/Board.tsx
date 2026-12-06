@@ -93,6 +93,17 @@ const EMPTY_CONFIG: Config = {
 const POLL_MS = 2_000;
 const TRADE_ROWS = 16;
 
+/** Price calls made on the record, to be scored against the Coinbase print at the stated time. */
+const CALLS = [
+  {
+    made: 'Dec 5, 2:20 pm HST',
+    target: 'Bitcoin at 8:00 pm EST on Dec 5 (01:00 UTC Dec 6)',
+    call: '$43,300, most likely $42,650 to $43,950',
+    basis:
+      'Coinbase spot was $43,293 at the call. No drift is assumed: the point is the spot, and the band is one standard deviation of the day’s 15-minute moves (0.90%) scaled to the 40 minutes left. The day ran $40,811 to $45,340, so the band is wide.',
+  },
+];
+
 const RESEARCH = [
   'Kalshi settles KXBTC15M on the 60-second average of CF Benchmarks’ BRTI before close vs before open; ties resolve YES. Coinbase spot is a proxy.',
   'Taker fee = 0.07 × count × P × (1−P) per contract, max 1.75¢ at 50¢. No maker fee on this series. The fee is the dominant cost and flips most small-edge strategies negative.',
@@ -1087,7 +1098,11 @@ function Trades({
                   </Td>
                   <EntryCell t={t} ticker={t.ticker} />
                   <Td>
-                    {t.source === 'bot' ? SLOT_NAMES[t.slot] : t.source}
+                    {t.source === 'bot'
+                      ? SLOT_NAMES[t.slot]
+                      : t.source === 'shadow'
+                        ? 'paper trade'
+                        : t.source}
                     {t.secondsToClose != null && (
                       <span className="block text-[10px] text-white/60">
                         {mmss(t.secondsToClose)} left
@@ -1127,6 +1142,8 @@ function Trades({
 const SLOT_NAMES: Record<Trade['slot'], string> = {
   fav: 'Early favourite',
   dip: 'Dip',
+  rise: 'Rise, 60–70¢',
+  jump: 'BTC jump, 60–70¢',
   sharp: 'Sharp rise',
   anytime: 'After 9 minutes',
   last90: 'Last 90 seconds',
@@ -1593,6 +1610,19 @@ function Research() {
           <li key={line}>{line}</li>
         ))}
       </ol>
+      <h3 className="mt-8 text-sm uppercase tracking-[0.2em] text-white/60">Calls on the record</h3>
+      <ul className="glass-panel mt-4 space-y-3 rounded-2xl p-5 text-sm text-white/70">
+        {CALLS.map((c) => (
+          <li key={c.target}>
+            <p className="text-white">
+              {c.target}: <span className="text-vitae-green">{c.call}</span>
+            </p>
+            <p className="mt-1 text-xs text-white/50">
+              Called {c.made}. {c.basis}
+            </p>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

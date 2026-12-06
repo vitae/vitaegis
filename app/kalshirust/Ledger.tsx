@@ -20,7 +20,7 @@ import {
   usd,
 } from './ui';
 
-type Filter = 'all' | 'traded';
+type Filter = 'all' | 'traded' | 'paper';
 
 const HEADS: { label: string; right?: boolean }[] = [
   { label: 'Window' },
@@ -40,7 +40,12 @@ const cell = 'whitespace-nowrap px-3 py-2';
 export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }) {
   const [filter, setFilter] = useState<Filter>('all');
   const shown = useMemo(
-    () => (filter === 'traded' ? rows.filter((r) => r.trades.length > 0) : rows),
+    () =>
+      filter === 'traded'
+        ? rows.filter((r) => r.trades.length > 0)
+        : filter === 'paper'
+          ? rows.filter((r) => r.paper.length > 0)
+          : rows,
     [rows, filter],
   );
   const stats = useMemo(() => {
@@ -49,6 +54,9 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
     const settled = trades.filter((t) => t.pnlCents != null);
     const wins = settled.filter((t) => (t.pnlCents as number) > 0).length;
     const net = settled.reduce((a, t) => a + (t.pnlCents as number), 0);
+    const paper = rows.flatMap((r) => r.paper);
+    const paperSettled = paper.filter((t) => t.pnlCents != null);
+    const paperWins = paperSettled.filter((t) => (t.pnlCents as number) > 0).length;
     return {
       windows: rows.length,
       traded: rows.filter((r) => r.trades.length > 0).length,
@@ -58,12 +66,17 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
       settled: settled.length,
       wins,
       net,
+      paperWindows: rows.filter((r) => r.paper.length > 0).length,
+      paper: paper.length,
+      paperSettled: paperSettled.length,
+      paperWins,
+      paperNet: paperSettled.reduce((a, t) => a + (t.pnlCents as number), 0),
     };
   }, [rows]);
 
   return (
     <div>
-      <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-7">
         <Stat label="Windows tracked" value={String(stats.windows)} />
         <Stat
           label="Windows traded"
@@ -102,12 +115,34 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
           }
           toneClass={tone(stats.settled ? stats.net : null)}
         />
+        <Stat
+          label="Paper trades"
+          value={
+            stats.paperSettled ? (
+              <>
+                <span className="text-vitae-green">{stats.paperWins}</span> /{' '}
+                <span className="text-vitae-red">{stats.paperSettled - stats.paperWins}</span>
+              </>
+            ) : (
+              String(stats.paper)
+            )
+          }
+          sub={
+            stats.paperSettled
+              ? `${stats.paper} trades · ${signedDollars(stats.paperNet)} if real`
+              : stats.paper
+                ? 'pending'
+                : undefined
+          }
+          toneClass="text-white/80"
+        />
       </div>
 
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
         <p className="flex items-center gap-2 text-xs text-white/60">
           <span className="inline-block h-3 w-3 rounded-sm bg-vitae-magenta" aria-hidden />
-          Magenta rows are windows the bot traded.
+          Magenta rows are windows the bot traded. Rows marked paper trade are ideas the bot scored
+          without money.
         </p>
         <div
           className="flex rounded-lg border border-white/15 text-xs"
@@ -118,6 +153,7 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
             [
               ['all', `All windows (${stats.windows})`],
               ['traded', `Traded only (${stats.traded})`],
+              ['paper', `Paper trades (${stats.paperWindows})`],
             ] as [Filter, string][]
           ).map(([key, label]) => (
             <button
@@ -125,7 +161,7 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
               type="button"
               aria-pressed={filter === key}
               onClick={() => setFilter(key)}
-              className={`px-3 py-1.5 first:rounded-l-lg last:rounded-r-lg ${filter === key ? (key === 'traded' ? 'bg-vitae-magenta text-black' : 'bg-vitae-green text-black') : 'text-white/60 hover:text-white'}`}
+              className={`px-3 py-1.5 first:rounded-l-lg last:rounded-r-lg ${filter === key ? (key === 'traded' ? 'bg-vitae-magenta text-black' : key === 'paper' ? 'bg-white text-black' : 'bg-vitae-green text-black') : 'text-white/60 hover:text-white'}`}
             >
               {label}
             </button>
@@ -169,7 +205,11 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
             )}
             {shown.map((r) => {
               const traded = r.trades.length > 0;
-              const span = Math.max(1, r.trades.length);
+              const lines = [
+                ...r.trades.map((t) => ({ t, paper: false })),
+                ...r.paper.map((t) => ({ t, paper: true })),
+              ];
+              const span = Math.max(1, lines.length);
               const edge = 'border-t border-white/10';
               const windowCells = (
                 <>
@@ -224,7 +264,7 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
                   )}
                 </td>
               );
-              if (!traded) {
+              if (lines.length === 0) {
                 return (
                   <tr key={r.ticker} className="text-white/60">
                     {windowCells}
@@ -236,12 +276,20 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
                   </tr>
                 );
               }
-              return r.trades.map((t, i) => {
+              return lines.map(({ t, paper }, i) => {
                 const settled = t.pnlCents != null;
                 const win = settled && (t.pnlCents as number) > 0;
-                const line = i === 0 ? edge : 'border-t border-vitae-magenta/20';
+                const line =
+                  i === 0
+                    ? edge
+                    : paper
+                      ? 'border-t border-white/10'
+                      : 'border-t border-vitae-magenta/20';
                 return (
-                  <tr key={t.id} className="bg-vitae-magenta/10">
+                  <tr
+                    key={t.id}
+                    className={paper ? 'bg-white/[0.03] text-white/70' : 'bg-vitae-magenta/10'}
+                  >
                     {i === 0 && windowCells}
                     <td className={`${cell} ${line}`}>
                       <span
@@ -249,20 +297,31 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
                       >
                         {t.side === 'yes' ? '▲' : '▼'} {sideLabel(t.side, t.ticker)}
                       </span>
-                      {!t.live && (
+                      {paper ? (
                         <span className="ml-1.5 text-[9px] uppercase tracking-[0.15em] text-white/60">
-                          paper
+                          paper trade
                         </span>
+                      ) : (
+                        !t.live && (
+                          <span className="ml-1.5 text-[9px] uppercase tracking-[0.15em] text-white/60">
+                            paper
+                          </span>
+                        )
                       )}
                     </td>
                     {i === 0 && closedCell}
                     <td
-                      className={`${cell} ${line} text-right text-base font-semibold ${tone(t.pnlCents)}`}
+                      className={`${cell} ${line} text-right font-semibold ${paper ? `text-sm opacity-70 ${tone(t.pnlCents)}` : `text-base ${tone(t.pnlCents)}`}`}
+                      title={
+                        paper ? 'what the paper trade would have made, not real money' : undefined
+                      }
                     >
                       {settled ? signedDollars(t.pnlCents) : '—'}
                     </td>
                     <td className={`${cell} ${line}`}>
-                      <span className="font-semibold text-vitae-magenta">
+                      <span
+                        className={`font-semibold ${paper ? 'text-white/80' : 'text-vitae-magenta'}`}
+                      >
                         {clockSeconds(Date.parse(t.at))}
                       </span>
                       <span className="ml-2 text-[11px] text-white/60">
