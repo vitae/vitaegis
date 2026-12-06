@@ -202,201 +202,207 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
         </div>
       </div>
 
-      <div
-        className="glass-panel mt-3 max-h-[560px] overflow-auto rounded-2xl"
-        tabIndex={0}
-        role="region"
-        aria-label="Window ledger, scrollable"
-      >
-        <table className="w-full min-w-[980px] border-separate border-spacing-0 text-left text-sm">
-          <thead className="text-[10px] uppercase tracking-[0.18em] text-white/60">
-            <tr>
-              {HEADS.map((h) => (
-                <th
-                  key={h.label}
-                  className={`sticky top-0 z-10 whitespace-nowrap border-b border-white/15 bg-black px-3 py-3 font-medium ${h.right ? 'text-right' : ''}`}
-                >
-                  {h.label === 'Profit / loss' ? (
-                    <>
-                      <span className="text-vitae-green">Profit</span> /{' '}
-                      <span className="text-vitae-red">loss</span>
-                    </>
-                  ) : (
-                    h.label
-                  )}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {shown.length === 0 && (
+      <div className="glass-panel mt-3 overflow-hidden rounded-2xl">
+        <div
+          className="max-h-[560px] overflow-auto"
+          tabIndex={0}
+          role="region"
+          aria-label="Window ledger, scrollable"
+        >
+          <table className="w-full min-w-[980px] border-separate border-spacing-0 text-left text-sm">
+            <thead className="text-[10px] uppercase tracking-[0.18em] text-white/60">
               <tr>
-                <td colSpan={HEADS.length} className="px-4 py-8 text-center text-white/60">
-                  {filter === 'traded' ? 'No traded windows yet.' : 'No windows recorded yet.'}
-                </td>
-              </tr>
-            )}
-            {shown.map((r) => {
-              const traded = r.trades.length > 0;
-              const lines = [
-                ...r.trades.map((t) => ({ t, paper: false })),
-                ...r.paper.map((t) => ({ t, paper: true })),
-              ];
-              const span = Math.max(1, lines.length);
-              const realTotal = windowTotal(r.trades);
-              const paperTotal = windowTotal(r.paper);
-              const edge = 'border-t border-white/10';
-              const windowCells = (
-                <>
-                  <td
-                    rowSpan={span}
-                    className={`${cell} ${edge} align-top`}
-                    style={traded ? { boxShadow: 'inset 3px 0 0 #ff00ff' } : undefined}
+                {HEADS.map((h) => (
+                  <th
+                    key={h.label}
+                    className={`sticky top-0 z-10 whitespace-nowrap border-b border-white/15 bg-black/70 px-3 py-3 font-medium backdrop-blur-md ${h.right ? 'text-right' : ''}`}
                   >
-                    <span className={traded ? 'font-semibold text-vitae-magenta' : 'text-white/80'}>
-                      {clock(r.openMs)} – {clock(r.closeMs)}
-                    </span>
-                    <span className="ml-2 text-[11px] text-white/60">{day(r.closeMs)}</span>
-                    {(realTotal != null || paperTotal != null) && (
-                      <div className="mt-1.5 flex flex-wrap gap-1.5">
-                        {realTotal != null && <TotalBox pnlCents={realTotal} />}
-                        {paperTotal != null && <TotalBox pnlCents={paperTotal} paper />}
-                      </div>
-                    )}
-                  </td>
-                  <td rowSpan={span} className={`${cell} ${edge} align-top`}>
-                    <TickerLink ticker={r.ticker} />
-                  </td>
-                  <td
-                    rowSpan={span}
-                    className={`${cell} ${edge} text-right align-top text-white/80`}
-                  >
-                    {usd(r.strike)}
-                  </td>
-                  <td
-                    rowSpan={span}
-                    className={`${cell} ${edge} text-right align-top text-white/80`}
-                  >
-                    {r.open ? (
-                      <span className="text-white/60">
-                        {r.closeMs > now
-                          ? `closes in ${countdown(Math.round((r.closeMs - now) / 1000))}`
-                          : 'settling…'}
-                      </span>
+                    {h.label === 'Profit / loss' ? (
+                      <>
+                        <span className="text-vitae-green">Profit</span> /{' '}
+                        <span className="text-vitae-red">loss</span>
+                      </>
                     ) : (
-                      usd(r.settled)
+                      h.label
+                    )}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {shown.length === 0 && (
+                <tr>
+                  <td colSpan={HEADS.length} className="px-4 py-8 text-center text-white/60">
+                    {filter === 'traded' ? 'No traded windows yet.' : 'No windows recorded yet.'}
+                  </td>
+                </tr>
+              )}
+              {shown.map((r) => {
+                const traded = r.trades.length > 0;
+                const lines = [
+                  ...r.trades.map((t) => ({ t, paper: false })),
+                  ...r.paper.map((t) => ({ t, paper: true })),
+                ];
+                const span = Math.max(1, lines.length);
+                const realTotal = windowTotal(r.trades);
+                const paperTotal = windowTotal(r.paper);
+                const edge = 'border-t border-white/10';
+                const windowCells = (
+                  <>
+                    <td
+                      rowSpan={span}
+                      className={`${cell} ${edge} align-top`}
+                      style={traded ? { boxShadow: 'inset 3px 0 0 #ff00ff' } : undefined}
+                    >
+                      <span
+                        className={traded ? 'font-semibold text-vitae-magenta' : 'text-white/80'}
+                      >
+                        {clock(r.openMs)} – {clock(r.closeMs)}
+                      </span>
+                      <span className="ml-2 text-[11px] text-white/60">{day(r.closeMs)}</span>
+                      {(realTotal != null || paperTotal != null) && (
+                        <div className="mt-1.5 flex flex-wrap gap-1.5">
+                          {realTotal != null && <TotalBox pnlCents={realTotal} />}
+                          {paperTotal != null && <TotalBox pnlCents={paperTotal} paper />}
+                        </div>
+                      )}
+                    </td>
+                    <td rowSpan={span} className={`${cell} ${edge} align-top`}>
+                      <TickerLink ticker={r.ticker} />
+                    </td>
+                    <td
+                      rowSpan={span}
+                      className={`${cell} ${edge} text-right align-top text-white/80`}
+                    >
+                      {usd(r.strike)}
+                    </td>
+                    <td
+                      rowSpan={span}
+                      className={`${cell} ${edge} text-right align-top text-white/80`}
+                    >
+                      {r.open ? (
+                        <span className="text-white/60">
+                          {r.closeMs > now
+                            ? `closes in ${countdown(Math.round((r.closeMs - now) / 1000))}`
+                            : 'settling…'}
+                        </span>
+                      ) : (
+                        usd(r.settled)
+                      )}
+                    </td>
+                  </>
+                );
+                const closedCell = (
+                  <td rowSpan={span} className={`${cell} ${edge} align-top`}>
+                    {r.outcome ? (
+                      <>
+                        <span
+                          className={`font-semibold ${r.outcome === 'UP' ? 'text-vitae-green' : 'text-vitae-red'}`}
+                        >
+                          {r.outcome === 'UP' ? '▲ UP' : '▼ DOWN'}
+                        </span>
+                        <span className="ml-2 text-[11px] text-white/60">
+                          {signedPct(r.move, 3)}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="text-white/60">{r.open ? 'open' : '—'}</span>
                     )}
                   </td>
-                </>
-              );
-              const closedCell = (
-                <td rowSpan={span} className={`${cell} ${edge} align-top`}>
-                  {r.outcome ? (
-                    <>
-                      <span
-                        className={`font-semibold ${r.outcome === 'UP' ? 'text-vitae-green' : 'text-vitae-red'}`}
-                      >
-                        {r.outcome === 'UP' ? '▲ UP' : '▼ DOWN'}
-                      </span>
-                      <span className="ml-2 text-[11px] text-white/60">{signedPct(r.move, 3)}</span>
-                    </>
-                  ) : (
-                    <span className="text-white/60">{r.open ? 'open' : '—'}</span>
-                  )}
-                </td>
-              );
-              if (lines.length === 0) {
-                return (
-                  <tr key={r.ticker} className="text-white/60">
-                    {windowCells}
-                    <td className={`${cell} ${edge} text-white/35`}>—</td>
-                    {closedCell}
-                    <td colSpan={4} className={`${cell} ${edge} text-white/35`}>
-                      no trade
-                    </td>
-                  </tr>
                 );
-              }
-              return lines.map(({ t, paper }, i) => {
-                const settled = t.pnlCents != null;
-                const win = settled && (t.pnlCents as number) > 0;
-                const line =
-                  i === 0
-                    ? edge
-                    : paper
-                      ? 'border-t border-white/10'
-                      : 'border-t border-vitae-magenta/20';
-                return (
-                  <tr
-                    key={t.id}
-                    className={paper ? 'bg-white/[0.03] text-white/70' : 'bg-vitae-magenta/10'}
-                  >
-                    {i === 0 && windowCells}
-                    <td className={`${cell} ${line}`}>
-                      <span
-                        className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold ${t.side === 'yes' ? 'border-vitae-green/60 text-vitae-green' : 'border-vitae-red/60 text-vitae-red'}`}
-                      >
-                        {t.side === 'yes' ? '▲' : '▼'} {sideLabel(t.side, t.ticker)}
-                      </span>
-                      {paper ? (
-                        <span className="ml-1.5 text-[9px] uppercase tracking-[0.15em] text-white/60">
-                          paper trade
-                        </span>
-                      ) : (
-                        !t.live && (
-                          <span className="ml-1.5 text-[9px] uppercase tracking-[0.15em] text-white/60">
-                            paper
-                          </span>
-                        )
-                      )}
-                    </td>
-                    {i === 0 && closedCell}
-                    <td
-                      className={`${cell} ${line} text-right font-semibold ${paper ? `text-sm opacity-70 ${tone(t.pnlCents)}` : `text-base ${tone(t.pnlCents)}`}`}
-                      title={
-                        paper ? 'what the paper trade would have made, not real money' : undefined
-                      }
+                if (lines.length === 0) {
+                  return (
+                    <tr key={r.ticker} className="text-white/60">
+                      {windowCells}
+                      <td className={`${cell} ${edge} text-white/35`}>—</td>
+                      {closedCell}
+                      <td colSpan={4} className={`${cell} ${edge} text-white/35`}>
+                        no trade
+                      </td>
+                    </tr>
+                  );
+                }
+                return lines.map(({ t, paper }, i) => {
+                  const settled = t.pnlCents != null;
+                  const win = settled && (t.pnlCents as number) > 0;
+                  const line =
+                    i === 0
+                      ? edge
+                      : paper
+                        ? 'border-t border-white/10'
+                        : 'border-t border-vitae-magenta/20';
+                  return (
+                    <tr
+                      key={t.id}
+                      className={paper ? 'bg-white/[0.03] text-white/70' : 'bg-vitae-magenta/10'}
                     >
-                      {settled ? signedDollars(t.pnlCents) : '—'}
-                    </td>
-                    <td className={`${cell} ${line}`}>
-                      <span
-                        className={`font-semibold ${paper ? 'text-white/80' : 'text-vitae-magenta'}`}
-                      >
-                        {clockSeconds(Date.parse(t.at))}
-                      </span>
-                      <span className="ml-2 text-[11px] text-white/60">
-                        {t.enteredAfterOpenSecs == null
-                          ? ''
-                          : `${plusMmss(t.enteredAfterOpenSecs)} in · ${plusMmss(WINDOW_SECS - t.enteredAfterOpenSecs).slice(1)} left`}
-                      </span>
-                    </td>
-                    <td
-                      className={`${cell} ${line} text-right text-white/80`}
-                      title={`cost ${dollars(t.costCents)} + fee ${dollars(t.feeCents)}`}
-                    >
-                      {cents(t.priceCents)} × {t.count ?? '—'}
-                      <span className="ml-2 text-[11px] text-white/60">
-                        {dollars((t.costCents ?? 0) + (t.feeCents ?? 0))}
-                      </span>
-                    </td>
-                    <td className={`${cell} ${line}`}>
-                      {settled ? (
+                      {i === 0 && windowCells}
+                      <td className={`${cell} ${line}`}>
                         <span
-                          className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${win ? 'border-vitae-green/60 text-vitae-green' : 'border-vitae-red/60 text-vitae-red'}`}
+                          className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold ${t.side === 'yes' ? 'border-vitae-green/60 text-vitae-green' : 'border-vitae-red/60 text-vitae-red'}`}
                         >
-                          {win ? 'WON' : 'LOST'}
+                          {t.side === 'yes' ? '▲' : '▼'} {sideLabel(t.side, t.ticker)}
                         </span>
-                      ) : (
-                        <span className="text-white/60">pending</span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              });
-            })}
-          </tbody>
-        </table>
+                        {paper ? (
+                          <span className="ml-1.5 text-[9px] uppercase tracking-[0.15em] text-white/60">
+                            paper trade
+                          </span>
+                        ) : (
+                          !t.live && (
+                            <span className="ml-1.5 text-[9px] uppercase tracking-[0.15em] text-white/60">
+                              paper
+                            </span>
+                          )
+                        )}
+                      </td>
+                      {i === 0 && closedCell}
+                      <td
+                        className={`${cell} ${line} text-right font-semibold ${paper ? `text-sm opacity-70 ${tone(t.pnlCents)}` : `text-base ${tone(t.pnlCents)}`}`}
+                        title={
+                          paper ? 'what the paper trade would have made, not real money' : undefined
+                        }
+                      >
+                        {settled ? signedDollars(t.pnlCents) : '—'}
+                      </td>
+                      <td className={`${cell} ${line}`}>
+                        <span
+                          className={`font-semibold ${paper ? 'text-white/80' : 'text-vitae-magenta'}`}
+                        >
+                          {clockSeconds(Date.parse(t.at))}
+                        </span>
+                        <span className="ml-2 text-[11px] text-white/60">
+                          {t.enteredAfterOpenSecs == null
+                            ? ''
+                            : `${plusMmss(t.enteredAfterOpenSecs)} in · ${plusMmss(WINDOW_SECS - t.enteredAfterOpenSecs).slice(1)} left`}
+                        </span>
+                      </td>
+                      <td
+                        className={`${cell} ${line} text-right text-white/80`}
+                        title={`cost ${dollars(t.costCents)} + fee ${dollars(t.feeCents)}`}
+                      >
+                        {cents(t.priceCents)} × {t.count ?? '—'}
+                        <span className="ml-2 text-[11px] text-white/60">
+                          {dollars((t.costCents ?? 0) + (t.feeCents ?? 0))}
+                        </span>
+                      </td>
+                      <td className={`${cell} ${line}`}>
+                        {settled ? (
+                          <span
+                            className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${win ? 'border-vitae-green/60 text-vitae-green' : 'border-vitae-red/60 text-vitae-red'}`}
+                          >
+                            {win ? 'WON' : 'LOST'}
+                          </span>
+                        ) : (
+                          <span className="text-white/60">pending</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                });
+              })}
+            </tbody>
+          </table>
+        </div>
       </div>
       <p className="mt-2 text-[11px] text-white/60">
         Profit and loss is after Kalshi&apos;s fee. Hover a bet for its cost and fee. Times are

@@ -166,7 +166,9 @@ export default function Board() {
   const ledger = useMemo(() => (data ? ledgerRows(data.windows.rows, data.trades) : []), [data]);
 
   return (
-    <main className={`min-h-screen w-full bg-black text-left text-white ${kalshiStyles.numeric}`}>
+    <main
+      className={`lens min-h-screen w-full bg-black text-left text-white ${kalshiStyles.numeric}`}
+    >
       <div className="mx-auto max-w-7xl px-4 pb-28 pt-6 sm:px-6">
         <header className="flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -683,68 +685,76 @@ function SnipeList({ rows, now }: { rows: WatchRow[]; now: number }) {
           often fails. Paper trades only.
         </p>
       </div>
-      <div className="glass-panel mt-4 overflow-x-auto rounded-2xl">
-        <table className="w-full min-w-[1040px] text-left text-sm">
-          <thead className="text-[10px] uppercase tracking-[0.2em] text-white/60">
-            <tr>
-              <Th>Market and entry</Th>
-              <Th right>Closes in</Th>
-              <Th>Strike</Th>
-              <Th right>BTC spot</Th>
-              <Th right>YES ask</Th>
-              <Th right>Buy up to</Th>
-              <Th right>Win chance</Th>
-              <Th right>Edge</Th>
-              <Th right>Exp. profit on $5</Th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.length === 0 && (
+      <div className="glass-panel mt-4 overflow-hidden rounded-2xl">
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[1040px] text-left text-sm">
+            <thead className="text-[10px] uppercase tracking-[0.2em] text-white/60">
               <tr>
-                <td colSpan={9} className="px-4 py-6 text-center text-white/60">
-                  No YES picks clear the bar right now.
-                </td>
+                <Th>Market and entry</Th>
+                <Th right>Closes in</Th>
+                <Th>Strike</Th>
+                <Th right>BTC spot</Th>
+                <Th right>YES ask</Th>
+                <Th right>Buy up to</Th>
+                <Th right>Win chance</Th>
+                <Th right>Edge</Th>
+                <Th right>Exp. profit on $5</Th>
               </tr>
-            )}
-            {rows.map((w) => {
-              const left = w.closeTime
-                ? Math.max(0, Math.round((Date.parse(w.closeTime) - now) / 1000))
-                : w.secondsToClose;
-              const hot = w.edgeCents != null && w.edgeCents >= SNIPE_EDGE_CENTS;
-              return (
-                <tr key={w.ticker} className="border-t border-white/10 text-white/80">
-                  <Td>
-                    <span className="text-white">{w.title ?? w.ticker}</span>
-                    {w.subtitle && <span className="ml-2 text-xs text-white/60">{w.subtitle}</span>}
-                    <TickerLink ticker={w.ticker} className="ml-2 text-[10px] text-white/60" />
-                    {w.note && (
-                      <p className="mt-1 max-w-xl text-xs leading-snug text-white/60">{w.note}</p>
-                    )}
-                    <p className="mt-1 text-[10px] text-white/60">
-                      Re-checks in {Math.max(0, 60 - Math.round((now - Date.parse(w.at)) / 1000))} s
-                    </p>
-                  </Td>
-                  <Td right>{left == null ? '—' : countdown(left)}</Td>
-                  <Td>{strikeRange(w)}</Td>
-                  <Td right>{usd(w.spot)}</Td>
-                  <Td right>{cents(w.yesAskCents)}</Td>
-                  <Td right className="font-semibold">
-                    {cents(w.maxBuyCents)}
-                  </Td>
-                  <Td right className="font-semibold">
-                    {pct(w.pWin, 1)}
-                  </Td>
-                  <Td right className={hot ? 'font-semibold text-vitae-green' : tone(w.edgeCents)}>
-                    {cents(w.edgeCents, 2)}
-                  </Td>
-                  <Td right className={tone(w.expectedProfitCents)}>
-                    {signedDollars(w.expectedProfitCents)}
-                  </Td>
+            </thead>
+            <tbody>
+              {rows.length === 0 && (
+                <tr>
+                  <td colSpan={9} className="px-4 py-6 text-center text-white/60">
+                    No YES picks clear the bar right now.
+                  </td>
                 </tr>
-              );
-            })}
-          </tbody>
-        </table>
+              )}
+              {rows.map((w) => {
+                const left = w.closeTime
+                  ? Math.max(0, Math.round((Date.parse(w.closeTime) - now) / 1000))
+                  : w.secondsToClose;
+                const hot = w.edgeCents != null && w.edgeCents >= SNIPE_EDGE_CENTS;
+                return (
+                  <tr key={w.ticker} className="border-t border-white/10 text-white/80">
+                    <Td>
+                      <span className="text-white">{w.title ?? w.ticker}</span>
+                      {w.subtitle && (
+                        <span className="ml-2 text-xs text-white/60">{w.subtitle}</span>
+                      )}
+                      <TickerLink ticker={w.ticker} className="ml-2 text-[10px] text-white/60" />
+                      {w.note && (
+                        <p className="mt-1 max-w-xl text-xs leading-snug text-white/60">{w.note}</p>
+                      )}
+                      <p className="mt-1 text-[10px] text-white/60">
+                        Re-checks in {Math.max(0, 60 - Math.round((now - Date.parse(w.at)) / 1000))}{' '}
+                        s
+                      </p>
+                    </Td>
+                    <Td right>{left == null ? '—' : countdown(left)}</Td>
+                    <Td>{strikeRange(w)}</Td>
+                    <Td right>{usd(w.spot)}</Td>
+                    <Td right>{cents(w.yesAskCents)}</Td>
+                    <Td right className="font-semibold">
+                      {cents(w.maxBuyCents)}
+                    </Td>
+                    <Td right className="font-semibold">
+                      {pct(w.pWin, 1)}
+                    </Td>
+                    <Td
+                      right
+                      className={hot ? 'font-semibold text-vitae-green' : tone(w.edgeCents)}
+                    >
+                      {cents(w.edgeCents, 2)}
+                    </Td>
+                    <Td right className={tone(w.expectedProfitCents)}>
+                      {signedDollars(w.expectedProfitCents)}
+                    </Td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       </div>
     </section>
   );
@@ -1041,111 +1051,113 @@ function Trades({
         </div>
       )}
       <p className="mt-4 text-xs text-white/60">Select a trade to see its details and charts.</p>
-      <div className="glass-panel mt-2 overflow-x-auto rounded-2xl">
-        <table className="w-full text-left text-xs sm:text-sm">
-          <thead className="text-[10px] uppercase tracking-[0.15em] text-white/60">
-            <tr>
-              <Th>Bought</Th>
-              <Th>Outcome</Th>
-              <Th right>Won or lost</Th>
-              <Th>Bet</Th>
-              <Th>Rule</Th>
-              <Th>Window</Th>
-              <Th right>BTC vs strike</Th>
-              <PredictionHeads />
-            </tr>
-          </thead>
-          <tbody>
-            {rows.length === 0 && (
+      <div className="glass-panel mt-2 overflow-hidden rounded-2xl">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs sm:text-sm">
+            <thead className="text-[10px] uppercase tracking-[0.15em] text-white/60">
               <tr>
-                <td colSpan={9} className="px-4 py-6 text-center text-white/60">
-                  No trades yet.
-                </td>
+                <Th>Bought</Th>
+                <Th>Outcome</Th>
+                <Th right>Won or lost</Th>
+                <Th>Bet</Th>
+                <Th>Rule</Th>
+                <Th>Window</Th>
+                <Th right>BTC vs strike</Th>
+                <PredictionHeads />
               </tr>
-            )}
-            {rows.map((t) => (
-              <Fragment key={t.id}>
-                <tr
-                  className="cursor-pointer border-t border-white/10 text-white/80 hover:bg-white/5"
-                  onClick={() => setOpen(open === t.id ? null : t.id)}
-                >
-                  <Td title={hst(t.at, true)}>
-                    <button
-                      type="button"
-                      aria-expanded={open === t.id}
-                      aria-label={`${open === t.id ? 'Hide' : 'Show'} details for the trade bought at ${clockSeconds(Date.parse(t.at))}`}
-                      className="mr-1.5 text-white/60"
-                    >
-                      {open === t.id ? '▾' : '▸'}
-                    </button>
-                    <span className="text-white/60">{clockSeconds(Date.parse(t.at))}</span>
-                    {!allPaper && (
-                      <span
-                        className={`ml-1.5 text-[9px] uppercase tracking-[0.15em] ${t.live ? 'text-vitae-green' : 'text-white/60'}`}
-                      >
-                        {t.live ? 'live' : 'paper'}
-                      </span>
-                    )}
-                  </Td>
-                  <Td>
-                    {t.result ? (
-                      <span
-                        className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${t.result === t.side ? 'border-vitae-green/50 text-vitae-green' : 'border-vitae-red/50 text-vitae-red'}`}
-                      >
-                        {t.result === t.side ? 'WON' : 'LOST'}
-                      </span>
-                    ) : (
-                      <span className="text-white/60">{pendingText(t.closeTime, now)}</span>
-                    )}
-                  </Td>
-                  <Td right className={tone(t.pnlCents)}>
-                    {t.pnlCents == null ? '—' : signedDollars(t.pnlCents)}
-                    {t.pnlCents != null && t.costCents != null && t.costCents > 0 && (
-                      <span className="block text-[10px] text-white/60">
-                        {t.pnlCents >= 0 ? '+' : '−'}
-                        {pct(Math.abs(t.pnlCents) / (t.costCents + (t.feeCents ?? 0)), 0)} of the
-                        stake
-                      </span>
-                    )}
-                  </Td>
-                  <EntryCell t={t} ticker={t.ticker} />
-                  <Td>
-                    {t.source === 'bot'
-                      ? SLOT_NAMES[t.slot]
-                      : t.source === 'shadow'
-                        ? 'paper trade'
-                        : t.source}
-                    {t.secondsToClose != null && (
-                      <span className="block text-[10px] text-white/60">
-                        {mmss(t.secondsToClose)} left
-                      </span>
-                    )}
-                  </Td>
-                  <Td>
-                    <TickerLink ticker={t.ticker} />
-                  </Td>
-                  <Td
-                    right
-                    className={tone(t.spot != null && t.strike ? t.spot - t.strike : null)}
-                    title={`BTC ${usd(t.spot)} · strike ${usd(t.strike)}`}
-                  >
-                    {t.spot != null && t.strike
-                      ? signedPct((t.spot - t.strike) / t.strike, 3)
-                      : '—'}
-                  </Td>
-                  <PredictionCells t={t} />
+            </thead>
+            <tbody>
+              {rows.length === 0 && (
+                <tr>
+                  <td colSpan={9} className="px-4 py-6 text-center text-white/60">
+                    No trades yet.
+                  </td>
                 </tr>
-                {open === t.id && (
-                  <tr className="border-t border-white/5 bg-white/[0.03]">
-                    <td colSpan={9} className="px-3 py-4 sm:px-4">
-                      <TradeDetail t={t} now={now} />
-                    </td>
+              )}
+              {rows.map((t) => (
+                <Fragment key={t.id}>
+                  <tr
+                    className="cursor-pointer border-t border-white/10 text-white/80 hover:bg-white/5"
+                    onClick={() => setOpen(open === t.id ? null : t.id)}
+                  >
+                    <Td title={hst(t.at, true)}>
+                      <button
+                        type="button"
+                        aria-expanded={open === t.id}
+                        aria-label={`${open === t.id ? 'Hide' : 'Show'} details for the trade bought at ${clockSeconds(Date.parse(t.at))}`}
+                        className="mr-1.5 text-white/60"
+                      >
+                        {open === t.id ? '▾' : '▸'}
+                      </button>
+                      <span className="text-white/60">{clockSeconds(Date.parse(t.at))}</span>
+                      {!allPaper && (
+                        <span
+                          className={`ml-1.5 text-[9px] uppercase tracking-[0.15em] ${t.live ? 'text-vitae-green' : 'text-white/60'}`}
+                        >
+                          {t.live ? 'live' : 'paper'}
+                        </span>
+                      )}
+                    </Td>
+                    <Td>
+                      {t.result ? (
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${t.result === t.side ? 'border-vitae-green/50 text-vitae-green' : 'border-vitae-red/50 text-vitae-red'}`}
+                        >
+                          {t.result === t.side ? 'WON' : 'LOST'}
+                        </span>
+                      ) : (
+                        <span className="text-white/60">{pendingText(t.closeTime, now)}</span>
+                      )}
+                    </Td>
+                    <Td right className={tone(t.pnlCents)}>
+                      {t.pnlCents == null ? '—' : signedDollars(t.pnlCents)}
+                      {t.pnlCents != null && t.costCents != null && t.costCents > 0 && (
+                        <span className="block text-[10px] text-white/60">
+                          {t.pnlCents >= 0 ? '+' : '−'}
+                          {pct(Math.abs(t.pnlCents) / (t.costCents + (t.feeCents ?? 0)), 0)} of the
+                          stake
+                        </span>
+                      )}
+                    </Td>
+                    <EntryCell t={t} ticker={t.ticker} />
+                    <Td>
+                      {t.source === 'bot'
+                        ? SLOT_NAMES[t.slot]
+                        : t.source === 'shadow'
+                          ? 'paper trade'
+                          : t.source}
+                      {t.secondsToClose != null && (
+                        <span className="block text-[10px] text-white/60">
+                          {mmss(t.secondsToClose)} left
+                        </span>
+                      )}
+                    </Td>
+                    <Td>
+                      <TickerLink ticker={t.ticker} />
+                    </Td>
+                    <Td
+                      right
+                      className={tone(t.spot != null && t.strike ? t.spot - t.strike : null)}
+                      title={`BTC ${usd(t.spot)} · strike ${usd(t.strike)}`}
+                    >
+                      {t.spot != null && t.strike
+                        ? signedPct((t.spot - t.strike) / t.strike, 3)
+                        : '—'}
+                    </Td>
+                    <PredictionCells t={t} />
                   </tr>
-                )}
-              </Fragment>
-            ))}
-          </tbody>
-        </table>
+                  {open === t.id && (
+                    <tr className="border-t border-white/5 bg-white/[0.03]">
+                      <td colSpan={9} className="px-3 py-4 sm:px-4">
+                        <TradeDetail t={t} now={now} />
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
     </section>
   );
@@ -1541,70 +1553,74 @@ function Backtest({ backtest }: { backtest: BacktestSummary }) {
                 />
               </div>
             </div>
-            <div className="glass-panel overflow-x-auto rounded-2xl">
-              <table className="w-full text-left text-sm">
-                <thead className="text-[10px] uppercase tracking-[0.2em] text-white/60">
+            <div className="glass-panel overflow-hidden rounded-2xl">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="text-[10px] uppercase tracking-[0.2em] text-white/60">
+                    <tr>
+                      <Th>Entry price</Th>
+                      <Th right>Trades</Th>
+                      <Th right>Hit rate</Th>
+                      <Th right>P&amp;L</Th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {byPriceBucket.map((b) => (
+                      <tr key={b.bucket} className="border-t border-white/10 text-white/80">
+                        <Td>{b.bucket}</Td>
+                        <Td right>{b.trades}</Td>
+                        <Td right>{b.trades ? pct(b.wins / b.trades) : '—'}</Td>
+                        <Td right className={tone(b.trades ? b.pnlCents : null)}>
+                          {b.trades ? signedDollars(b.pnlCents) : '—'}
+                        </Td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+          <div className="glass-panel mt-4 overflow-hidden rounded-2xl">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs sm:text-sm">
+                <thead className="text-[10px] uppercase tracking-[0.15em] text-white/60">
                   <tr>
-                    <Th>Entry price</Th>
-                    <Th right>Trades</Th>
-                    <Th right>Hit rate</Th>
+                    <Th>Close</Th>
+                    <Th>Window</Th>
+                    <Th>Entry</Th>
+                    <PredictionHeads />
+                    <Th>Result</Th>
                     <Th right>P&amp;L</Th>
+                    <Th>Note</Th>
                   </tr>
                 </thead>
                 <tbody>
-                  {byPriceBucket.map((b) => (
-                    <tr key={b.bucket} className="border-t border-white/10 text-white/80">
-                      <Td>{b.bucket}</Td>
-                      <Td right>{b.trades}</Td>
-                      <Td right>{b.trades ? pct(b.wins / b.trades) : '—'}</Td>
-                      <Td right className={tone(b.trades ? b.pnlCents : null)}>
-                        {b.trades ? signedDollars(b.pnlCents) : '—'}
+                  {newestFirst.map((t: BacktestTrade) => (
+                    <tr key={t.id} className="border-t border-white/10 text-white/80">
+                      <Td>
+                        <span className="text-white/60">{hst(t.at, true)}</span>
                       </Td>
+                      <Td>
+                        <TickerLink ticker={t.ticker} />
+                      </Td>
+                      <EntryCell t={t} ticker="KXBTC15M" />
+                      <PredictionCells t={t} />
+                      <Td>
+                        {t.result ? (
+                          <ResultPill result={t.result} side={t.side} />
+                        ) : (
+                          <span className="text-white/60">—</span>
+                        )}
+                      </Td>
+                      <Td right className={tone(t.pnlCents)}>
+                        {t.pnlCents == null ? '—' : signedDollars(t.pnlCents)}
+                      </Td>
+                      <Td className="text-xs text-white/60">{t.note ?? ''}</Td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-          </div>
-          <div className="glass-panel mt-4 overflow-x-auto rounded-2xl">
-            <table className="w-full text-left text-xs sm:text-sm">
-              <thead className="text-[10px] uppercase tracking-[0.15em] text-white/60">
-                <tr>
-                  <Th>Close</Th>
-                  <Th>Window</Th>
-                  <Th>Entry</Th>
-                  <PredictionHeads />
-                  <Th>Result</Th>
-                  <Th right>P&amp;L</Th>
-                  <Th>Note</Th>
-                </tr>
-              </thead>
-              <tbody>
-                {newestFirst.map((t: BacktestTrade) => (
-                  <tr key={t.id} className="border-t border-white/10 text-white/80">
-                    <Td>
-                      <span className="text-white/60">{hst(t.at, true)}</span>
-                    </Td>
-                    <Td>
-                      <TickerLink ticker={t.ticker} />
-                    </Td>
-                    <EntryCell t={t} ticker="KXBTC15M" />
-                    <PredictionCells t={t} />
-                    <Td>
-                      {t.result ? (
-                        <ResultPill result={t.result} side={t.side} />
-                      ) : (
-                        <span className="text-white/60">—</span>
-                      )}
-                    </Td>
-                    <Td right className={tone(t.pnlCents)}>
-                      {t.pnlCents == null ? '—' : signedDollars(t.pnlCents)}
-                    </Td>
-                    <Td className="text-xs text-white/60">{t.note ?? ''}</Td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
           </div>
         </>
       )}
