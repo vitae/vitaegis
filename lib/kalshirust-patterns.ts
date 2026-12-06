@@ -288,9 +288,13 @@ export interface LeadRecord {
   pnlCents: number;
 }
 
-/** The lead setup's paper record: the leader at 55–80¢, bought with BTC 0.12% or more past the strike its way. */
+/**
+ * The lead setup's paper record: the leader at 55–80¢ with 5+ minutes left, bought with BTC 0.12% or more past the
+ * strike its way. Every entry counts, since the bot buys again each minute the setup holds.
+ */
 export function leadSetupRecord(trades: Trade[]): LeadRecord {
-  const rows = firstPaperPerSide(trades)
+  const rows = paperTrades(trades)
+    .filter((t) => t.secondsToClose != null && t.secondsToClose >= 300)
     .filter(isSettled)
     .filter((t) => {
       const lead = leadFraction(t);

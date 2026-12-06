@@ -389,9 +389,11 @@ export default function PatternLab({ trades }: { trades: Trade[] }) {
                   ? `${lead.wins} of ${lead.trades} won, ${signedDollars(lead.pnlCents)}`
                   : 'no trades yet'}
               </span>
-              . From Dec 6 the bot runs only this setup on paper, as the “lead” idea, one a window.
-              The jump and momentum ideas, which mostly fired under a 0.12% lead and lost, were
-              retired the same day.
+              . From Dec 6 the bot runs only this setup on paper, as the “lead” idea, checked every
+              tick: it buys the moment the edge forms, again as soon as it forms anew, and every 30
+              seconds while it holds, since later entries in a window at that lead went 42 of 50 for
+              +$38. The jump and momentum ideas, which mostly fired under a 0.12% lead and lost,
+              were retired the same day.
             </p>
           </div>
         </div>

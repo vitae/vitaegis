@@ -99,6 +99,21 @@ const EARLY_MAX_PRICE: f64 = 0.80;
 /// and side went 15 of 15 (+$36.90) when BTC led by 0.12% or more, 4 of 13 (-$25) under that. Chosen on the data it
 /// is scored on, so judge it on what it does from here.
 const LEAD_MIN: f64 = 0.0012;
+/// The lead idea is checked every tick and buys the moment the setup forms. While it keeps holding it buys again
+/// this often: later entries in a window at that lead went 42 of 50 (+$38) on paper, so one a window left money
+/// on the table.
+const LEAD_REPEAT_SECS: i64 = 30;
+/// When the setup lapses and forms again, the idea buys at once, after this short wait against flicker.
+const LEAD_REARM_SECS: i64 = 10;
+
+/// Whether the lead idea may buy now: at once on the first edge of the window, again as soon as the edge forms anew
+/// (`held` says whether it held on the last tick), and otherwise once every LEAD_REPEAT_SECS while it holds.
+fn lead_due(last: Option<i64>, held: bool, now: i64) -> bool {
+    match last {
+        None => true,
+        Some(t) => now - t >= LEAD_REPEAT_SECS || (!held && now - t >= LEAD_REARM_SECS),
+    }
+}
 
 /// Whether the lead paper idea fires: the leading side, its ask, and BTC's lead past the strike its way as a fraction.
 fn lead_signal(yes_bid: f64, yes_ask: f64, spot: f64, strike: f64) -> Option<(Side, f64, f64)> {
@@ -1361,6 +1376,9 @@ async fn run_window(
     let mut lag = LagLog::default();
     let probe_dollars: f64 = env::var("PROBE_DOLLARS").ok().and_then(|v| v.parse().ok()).unwrap_or(PROBE_DOLLARS_DEFAULT);
     let mut shadow_done: std::collections::HashSet<&'static str> = std::collections::HashSet::new();
+    let mut lead_last: Option<i64> = None;
+    let mut lead_held = false;
+    let mut lead_n: u32 = 0;
     let mut shadow_bid: Option<(Side, f64, i64)> = None;
     let mut fav_paper: Option<(models::Edge, f64, i64, String)> = None;
     let mut mid_samples: VecDeque<(i64, f64)> = VecDeque::new();
@@ -1517,13 +1535,17 @@ async fn run_window(
             }
         }
 
-        // ---- the lead idea on paper ----
+        // ---- the lead idea on paper: checked every tick, bought the moment the edge is there ----
         if rem >= EARLY_MIN_SECS_LEFT {
-            if let Some((side, ask, lead)) = yes_bid.zip(yes_ask).and_then(|(bid, ask)| lead_signal(bid, ask, spot, strike)) {
-                if shadow_done.insert("lead") {
-                    shadow(ctx, &ticker, strike, close_ts, spot, side, ask, None, "lead", &format!("paper lead | {:.0}s left | bought at {:.0}c | BTC {:.2}% past the strike its way", rem, ask * 100.0, lead * 100.0)).await;
+            let signal = yes_bid.zip(yes_ask).and_then(|(bid, ask)| lead_signal(bid, ask, spot, strike));
+            if let Some((side, ask, lead)) = signal {
+                if lead_due(lead_last, lead_held, now) {
+                    lead_last = Some(now);
+                    lead_n += 1;
+                    shadow(ctx, &ticker, strike, close_ts, spot, side, ask, None, "lead", &format!("paper lead | {:.0}s left | bought at {:.0}c | BTC {:.2}% past the strike its way | entry {} this window", rem, ask * 100.0, lead * 100.0, lead_n)).await;
                 }
             }
+            lead_held = signal.is_some();
         }
 
         // ---- dip slot -----------------------------------------------------------------
@@ -2386,6 +2408,15 @@ mod tests {
         assert!(lead_signal(0.62, 0.63, 43_640.0, 43_700.0).is_none(), "the leader is behind");
         assert!(lead_signal(0.90, 0.91, 43_900.0, 43_700.0).is_none(), "out of the price band");
         assert!(lead_signal(0.62, 0.63, 43_760.0, 0.0).is_none());
+    }
+
+    #[test]
+    fn the_lead_idea_buys_the_moment_the_edge_forms_and_again_each_minute_it_holds() {
+        assert!(lead_due(None, false, 1_000));
+        assert!(!lead_due(Some(1_000), true, 1_029), "held all along: wait the half minute out");
+        assert!(lead_due(Some(1_000), true, 1_030));
+        assert!(lead_due(Some(1_000), false, 1_010), "the edge went away and came back: buy at once");
+        assert!(!lead_due(Some(1_000), false, 1_005), "but not on a flicker");
     }
 
     #[test]

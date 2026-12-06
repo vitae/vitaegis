@@ -240,8 +240,8 @@ describe('paper trade tracking', () => {
     expect(by['0–0.06% ahead'].trades).toBe(0);
   });
 
-  it('scores the lead setup alone: 55–80c with BTC 0.12% or more past the strike', () => {
-    expect(leadSetupRecord(set)).toEqual({ trades: 1, wins: 1, pnlCents: 200 });
+  it('scores every lead entry: 55–80c, 5+ minutes left, BTC 0.12% or more past the strike', () => {
+    expect(leadSetupRecord(set)).toEqual({ trades: 2, wins: 2, pnlCents: 400 });
     expect(leadSetupRecord([paper({ spot: 43_900, priceCents: 92, pnlCents: 30 })]).trades).toBe(0);
   });
 });
