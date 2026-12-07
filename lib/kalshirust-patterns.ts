@@ -44,7 +44,7 @@ export interface EdgeMath {
 }
 
 const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
-const isSettled = (t: Trade) => t.result != null && t.pnlCents != null;
+export const isSettled = (t: Trade) => t.result != null && t.pnlCents != null;
 const won = (t: Trade) => (t.pnlCents as number) > 0;
 const atRisk = (t: Trade) => (t.costCents ?? 0) + (t.feeCents ?? 0);
 
@@ -261,7 +261,43 @@ export interface ComebackRecord {
 
 /** The comeback idea's record: wins, money, and the win rate the chart predicted against the one it got. */
 export function comebackRecord(trades: Trade[]): ComebackRecord {
-  const all = comebackTrades(trades);
+  return recordOf(comebackTrades(trades));
+}
+
+/** Every entry of Hermes's paper rule ("paper hermes | tune <version> | …"), newest first. */
+export function hermesTrades(trades: Trade[]): Trade[] {
+  return trades
+    .filter((t) => /^paper hermes \|/.test(t.note ?? ''))
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+}
+
+/** The tune version an entry was placed under, from its note. */
+export function hermesTune(t: Trade): string | null {
+  return t.note?.match(/\| tune ([\w.-]+)/)?.[1] ?? null;
+}
+
+export function hermesRecord(trades: Trade[]): ComebackRecord {
+  return recordOf(hermesTrades(trades));
+}
+
+export interface HermesTuneRow extends ComebackRecord {
+  tune: string;
+  lastAt: string;
+}
+
+/** Hermes's record split by the tune each entry ran under, the latest tune first. */
+export function hermesByTune(trades: Trade[]): HermesTuneRow[] {
+  const groups = new Map<string, Trade[]>();
+  for (const t of hermesTrades(trades)) {
+    const k = hermesTune(t) ?? 'unknown';
+    groups.set(k, [...(groups.get(k) ?? []), t]);
+  }
+  return [...groups.entries()]
+    .map(([tune, list]) => ({ tune, lastAt: list[0].at, ...recordOf(list) }))
+    .sort((a, b) => Date.parse(b.lastAt) - Date.parse(a.lastAt));
+}
+
+function recordOf(all: Trade[]): ComebackRecord {
   const settled = all.filter(isSettled);
   const wins = settled.filter((t) => (t.pnlCents ?? 0) > 0).length;
   const withP = all.filter((t) => t.pWin != null);

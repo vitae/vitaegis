@@ -39,6 +39,7 @@ import {
 } from '@/lib/kalshirust';
 import { ledgerRows } from '@/lib/kalshirust-patterns';
 import Comeback from './Comeback';
+import Hermes from './Hermes';
 import LineChart from '../kalshi/LineChart';
 import kalshiStyles from '../kalshi/kalshi.module.css';
 import styles from './kalshirust.module.css';
@@ -76,6 +77,7 @@ type Config = HostConfig & {
 
 type Payload = Summary & {
   config: Config;
+  hermesTrades?: Trade[];
   backtest: BacktestSummary;
   generatedAt: string;
 };
@@ -321,6 +323,15 @@ export default function Board() {
               <Backtest backtest={data.backtest} />
               <Research />
             </Section>
+
+            <Section
+              id="hermes"
+              index="08"
+              title="Hermes's paper trades"
+              note="The paper-only rule the research agent tunes from the Coinbase chart, shown once each trade settles. No real money."
+            >
+              <Hermes trades={data.hermesTrades ?? data.trades} />
+            </Section>
           </>
         )}
         {!data && !error && <p className="mt-8 text-sm text-white/60">Loading…</p>}
@@ -337,9 +348,11 @@ const SECTIONS = [
   { id: 'live', index: '01', title: 'Live' },
   { id: 'windows', index: '02', title: 'Windows and trades' },
   { id: 'patterns', index: '03', title: 'Pattern lab' },
-  { id: 'trades', index: '04', title: 'Trade detail' },
-  { id: 'system', index: '05', title: 'Bot and exchange' },
-  { id: 'research', index: '06', title: 'Research' },
+  { id: 'comeback', index: '04', title: 'Comeback' },
+  { id: 'trades', index: '05', title: 'Trade detail' },
+  { id: 'system', index: '06', title: 'Bot and exchange' },
+  { id: 'research', index: '07', title: 'Research' },
+  { id: 'hermes', index: '08', title: 'Hermes' },
 ];
 
 // ---------------------------------------------------------------------------

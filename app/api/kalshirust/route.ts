@@ -22,20 +22,25 @@ export async function GET() {
 
   const newest = (limit = 400) =>
     db.from('kalshirust_events').select('*').order('created_at', { ascending: false }).limit(limit);
-  const [config, events, closes, tradeRows, btSettles, btSignals, reconcile] = await Promise.all([
-    db.from('kalshirust_config').select('*').eq('id', 1).maybeSingle(),
-    newest().neq('source', 'backtest'),
-    newest(LEDGER_WINDOWS)
-      .eq('kind', 'status')
-      .eq('source', 'bot')
-      .eq('seconds_to_close', 0)
-      .like('message', 'settled %'),
-    newest().in('kind', ['signal', 'settle']).neq('source', 'backtest'),
-    newest().eq('source', 'backtest').eq('kind', 'settle'),
-    newest().eq('source', 'backtest').eq('kind', 'signal'),
-    newest(1).eq('kind', 'reconcile'),
-  ]);
-  const failed = [config, events, closes, tradeRows, btSettles, btSignals, reconcile].find(
+  const [config, events, closes, tradeRows, btSettles, btSignals, reconcile, hermes] =
+    await Promise.all([
+      db.from('kalshirust_config').select('*').eq('id', 1).maybeSingle(),
+      newest().neq('source', 'backtest'),
+      newest(LEDGER_WINDOWS)
+        .eq('kind', 'status')
+        .eq('source', 'bot')
+        .eq('seconds_to_close', 0)
+        .like('message', 'settled %'),
+      newest().in('kind', ['signal', 'settle']).neq('source', 'backtest'),
+      newest().eq('source', 'backtest').eq('kind', 'settle'),
+      newest().eq('source', 'backtest').eq('kind', 'signal'),
+      newest(1).eq('kind', 'reconcile'),
+      newest(1000)
+        .in('kind', ['signal', 'settle'])
+        .eq('source', 'shadow')
+        .like('client_order_id', 'shadow-hermes-%'),
+    ]);
+  const failed = [config, events, closes, tradeRows, btSettles, btSignals, reconcile, hermes].find(
     (r) => r.error,
   )?.error;
   if (failed) {
@@ -65,6 +70,7 @@ export async function GET() {
         botStartedAt: cfg?.bot_started_at ?? null,
       },
       ...summarize(onRecord([...live.values()])),
+      hermesTrades: summarize(onRecord((hermes.data ?? []) as KalshirustEvent[])).trades,
       backtest: summarizeBacktest(
         (btSignals.data ?? []) as KalshirustEvent[],
         (btSettles.data ?? []) as KalshirustEvent[],

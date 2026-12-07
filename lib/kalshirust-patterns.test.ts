@@ -3,6 +3,10 @@ import type { Trade, WindowRow } from './kalshirust';
 import {
   comebackRecord,
   comebackTrades,
+  hermesByTune,
+  hermesRecord,
+  hermesTrades,
+  hermesTune,
   dailyRecord,
   paperIdeas,
   paperByLead,
@@ -298,6 +302,52 @@ describe('paperIdeas', () => {
       wins: 1,
     });
     expect(rows.reduce((a, r) => a + r.trades, 0)).toBe(3);
+  });
+});
+
+describe("Hermes's paper rule", () => {
+  const hermes = (over: Partial<Trade> = {}) =>
+    trade({
+      source: 'shadow',
+      live: false,
+      side: 'no',
+      priceCents: 22,
+      pWin: 0.4,
+      note: 'paper hermes | tune 20261207-2105 | 300s left | chart gives it 40% against an ask of 22c | entry 1 this side',
+      ...over,
+    });
+  const set = [
+    hermes({ at: '2026-12-07T22:00:00Z', pnlCents: 350 }),
+    hermes({ at: '2026-12-07T22:15:00Z', pnlCents: -110 }),
+    hermes({ at: '2026-12-08T03:00:00Z', pnlCents: null, settledAt: null, result: null }),
+    hermes({
+      at: '2026-12-08T02:00:00Z',
+      pnlCents: -110,
+      note: 'paper hermes | tune 20261208-0140 | 200s left | chart gives it 40% against an ask of 22c',
+    }),
+    trade({ source: 'shadow', live: false, note: 'paper comeback | 400s left', pnlCents: 500 }),
+    trade({ pnlCents: 25 }),
+  ];
+
+  it('keeps only its own entries, newest first, and reads the tune from the note', () => {
+    const list = hermesTrades(set);
+    expect(list).toHaveLength(4);
+    expect(list[0].at).toBe('2026-12-08T03:00:00Z');
+    expect(hermesTune(list[0])).toBe('20261207-2105');
+    expect(hermesTune(trade({ note: 'paper comeback | 400s left' }))).toBeNull();
+  });
+
+  it('totals the settled entries and leaves the open one out of the money', () => {
+    const r = hermesRecord(set);
+    expect(r).toMatchObject({ trades: 4, settled: 3, wins: 1, pnlCents: 130, live: 0 });
+    expect(r.expectedWinRate).toBeCloseTo(0.4);
+  });
+
+  it('splits the record by tune, the latest tune first', () => {
+    const rows = hermesByTune(set);
+    expect(rows.map((r) => r.tune)).toEqual(['20261207-2105', '20261208-0140']);
+    expect(rows[0]).toMatchObject({ trades: 3, settled: 2, wins: 1, pnlCents: 240 });
+    expect(rows[1]).toMatchObject({ trades: 1, settled: 1, wins: 0, pnlCents: -110 });
   });
 });
 
