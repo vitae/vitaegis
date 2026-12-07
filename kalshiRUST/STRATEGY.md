@@ -303,6 +303,39 @@ edge >= 8c with asks capped at 39c beats it on every cut: 653t 31% +$1,194 train
 the last 7 days, 14 of 20 days positive, +$2.31 an entry against +$2.30. Lower win rate, more entries, more money; a
 candidate for a second paper rule, not a swap, until the two have been compared live.
 
+## Dec 6, night: what drove the losses, three paper ideas, and a scoreboard
+
+**Why trades lost on Dec 5-6.** Real money: 8 live favourite trades, 6 won, -$8.05. Paper: -$289 over 786 trades, of
+which the lead idea -$241, and -$231 of that from its repeat buys (its first buy a window was -$7). Volatility did not
+explain it: by quartile of 15-minute realized volatility the lead idea went +$41, -$222, +$50, -$110. What did: windows
+where BTC crossed the strike 3+ times lost -$474, windows where it never crossed made +$271 (140 of 140). That is only
+known after the close.
+
+**Entry-time study** (Supabase status rows Nov 2 to Dec 6, 896 leader first-buys, picked on Nov 2-20, scored on
+Nov 20-Dec 6, $5 at the ask plus 1c, after fees). Baseline -$14 then -$101. Skipping 2+ crosses so far or z under 0.55
+cut the test loss to -$19, still negative: the kept trades cost more. Buying while BTC sits at its 15-minute extreme
+lost on both halves (-$47 on 234, -$120 on 238); off it, +$33 on 166 and +$19 on 258. Exactly one strike cross so far:
++$34 on 77, +$20 on 75. Late buys (4 to 1 minutes left): only BTC 2+ sigmas past the strike breaks even, 99.5% of
+2,547 won at 99c for about +3c a $5 trade; 95c to 97c lost on both halves; holding past the strike for 3 minutes added
+nothing. Previous window's direction, 15 and 60-minute trend, volatility ratio and range compression flipped sign.
+The edges are 1 to 2 points of win rate, inside the error; they do not support bigger stakes.
+
+**Paper ideas added** (`LEADER_*`, `PULLBACK_*`, `LATE_*`, `IDEA_*` in `main.rs`; rules `pullback`, `onecross`, `late`,
+source `shadow`). The first buy of each fires on the rule as tested. The owner wants repeats while the math says they
+pay, so a repeat needs the random walk at the last 15 minutes' volatility to give the current ask 1c or more a
+contract after the fee, 15 s after the last buy, and each idea stops at $15 of cost a window: a reversal against all
+three costs at most $45, inside the $50 daily stop. The live bot counts strike crosses on its 1-second feed with a
+0.02% band, stricter than the study's 12-second samples, so its one-cross idea is not the exact tested rule.
+The pullback, chase and late rules are also in `research/learn/rules.json` for the hourly report.
+
+**Tuner.** It now replays the comeback idea (every 15 s, 8 a side, as live) and writes `comeback_enabled`, which the
+bot reads: off when 30+ replay entries lose paying 1c more, or when 60+ recorded comeback entries (live and paper) in
+14 days are net negative. Off stops its paper record too; it comes back when the replay recovers and the old record
+ages out. It also writes `rule_scores`: every rule's live and paper record over 14 days with a window's net as the
+unit (repeats in a window are one bet), a 95% lower bound on the mean window net, `proven` at 50+ windows with that
+bound above zero, and a quarter-Kelly stake on the Wilson lower bound of its win rate for proven rules. Nothing trades
+on the scoreboard: it is the bar a paper rule has to clear before the owner is asked to put it live.
+
 ## Dec 7: the second comeback goes on paper as `comeback8`
 
 The 8c / 10-39c neighbour from the first learn-loop report runs beside the live comeback as a paper rule named

@@ -119,6 +119,17 @@ impl VolState {
         }
         Some((now_price / then_price).ln())
     }
+
+    /// Low and high of the one-minute closes of the last `minutes`, the current minute included, or None on fewer
+    /// than `min_closes` of them.
+    pub fn range_over(&self, now: i64, minutes: i64, min_closes: usize) -> Option<(f64, f64)> {
+        let cur = now.div_euclid(60);
+        let px: Vec<f64> = self.minute_closes.iter().filter(|(m, p)| *m >= cur - minutes && *m <= cur && *p > 0.0).map(|(_, p)| *p).collect();
+        if px.len() < min_closes {
+            return None;
+        }
+        Some((px.iter().cloned().fold(f64::INFINITY, f64::min), px.iter().cloned().fold(f64::NEG_INFINITY, f64::max)))
+    }
 }
 
 fn stdev(xs: &[f64]) -> f64 {
