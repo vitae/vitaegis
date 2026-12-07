@@ -150,9 +150,13 @@ const COMEBACK_REPEAT_SECS: i64 = 15;
 const COMEBACK_MAX_PER_SIDE: u32 = 8;
 const COMEBACK_VOL_MINUTES: i64 = 15;
 const COMEBACK_MIN_RETURNS: usize = 12;
-/// BTC's move over this many seconds must point back toward the strike, and these UTC hours are skipped.
+/// BTC's move over this many seconds must point back toward the strike, and these UTC hours are skipped: 22:00 to
+/// 01:59 UTC. The band grew from 22-23 on Dec 7 when the hour-of-day cut of the 1,694-window replay showed 00 and 01
+/// UTC losing on both halves too (36 legs, 17% won, -$116; skipping them +$108 train, +$9 test, worst window unchanged).
+/// 17 UTC and 21 UTC also lost on both halves but on 23 and 12 legs, isolated or thin, and stay open; four of 22 hours
+/// negative on both halves is about what chance gives, so only the contiguous late-US-evening band is skipped.
 const COMEBACK_TURN_SECS: i64 = 60;
-const COMEBACK_QUIET_HOURS_UTC: [u32; 2] = [22, 23];
+const COMEBACK_QUIET_HOURS_UTC: [u32; 4] = [22, 23, 0, 1];
 /// With LIVE_TRADING=true the comeback idea places real orders once the account holds MIN_LIVE_BALANCE (checked
 /// every window); until then, and in paper mode, it logs paper trades. Real entries respect the window's bet
 /// limit and the daily stop, and never bet against a side already held in the window.
@@ -2935,6 +2939,16 @@ mod tests {
         assert_eq!(comeback_mult(1), COMEBACK_STRONG_STAKE_MULT);
         assert_eq!(comeback_mult(2), COMEBACK_TWO_SIGN_STAKE_MULT);
         assert_eq!(comeback_mult(4), COMEBACK_TWO_SIGN_STAKE_MULT, "more than two signs stakes the same x5");
+    }
+
+    #[test]
+    fn the_comeback_sleeps_from_22_to_02_utc() {
+        for h in [22u32, 23, 0, 1] {
+            assert!(COMEBACK_QUIET_HOURS_UTC.contains(&h), "{h}:00 UTC is quiet");
+        }
+        for h in [2u32, 16, 17, 21] {
+            assert!(!COMEBACK_QUIET_HOURS_UTC.contains(&h), "{h}:00 UTC trades");
+        }
     }
 
     #[test]

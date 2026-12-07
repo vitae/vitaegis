@@ -527,3 +527,43 @@ plain legs' +$600). On the replay's own quotes the 16:45 window shows one sign (
 (the exhausted run joins at 2.7 min): x3 then x5. The 17:00 window shows no sign on the replay's candles (its run back
 reads 0.38%, streak 2) and would have staked the base; the bot's own minute closes may read it differently. Nothing here
 is a guarantee: the best bucket with a real sample wins about half its legs at 15-29c, which is where the money is.
+
+**Dec 7, late: what the chart call's calibration says, and what the replay lets us do about it.** The chart call (the
+walk with two minutes of momentum, clamped 10-90%) was scored at every tick of the last 7 days against the bot's own
+close: 273 windows, 53% closed up, `kalshirust_events` kind status.
+
+| What was measured (7 days) | Reading |
+|---|---|
+| Near the strike, 10-15 min left, walk 40-60% | right 54-61%; a coin flip |
+| Near the strike, 5-10 min left, walk 40-50% | right 43% |
+| Walk leaning 60-80%, 2-15 min left | UP calls right 73-77%, DOWN calls 58-64% (BTC rose this week; the walk is driftless) |
+| Trailing UP side, walk 20-30% at 2-5 min | came back 37%; walk 30-40% came back 47% |
+| Trailing DOWN side, walk 20-30% at 2-5 min | came back 12% (UP won 88% where the walk gave it 70-80%) |
+| Under 2 min, leader the walk gives 50-60% / 60-70% | won 82% / 87%; a trailing side at 20-30% won 11%, 10-20% won 4% |
+| 2-5 min, leader at 70-80% | won 88% |
+| Walk below the ask, 16,600 ticks | paying the ask for the leader lost 1-2c a contract in every time band |
+| Walk 0-5c above the ask | +5 to +10c a contract (57-319 ticks a band) |
+
+Each reading was turned into a rule and scored per window on the 1,694-window replay with the comeback as deployed
+(cap 8, held-side guard, four signs, x3 / x5 near the strike, quarter Kelly): today +$1,694 train, +$2,717 test, worst
+window -$77 / -$94.
+
+| Rule | Train | Test | Verdict |
+|---|---|---|---|
+| entries only with the 30-min trend | +$292 (139 legs) | +$908 (85 legs) | no: the comeback is a reversion; its against-trend legs make the money |
+| entries only against the 30-min trend | +$1,339 | +$1,788 | no: drops +$355 / +$929 of with-trend legs |
+| 60-min trend, either way | +$645 / +$992 | +$393 / +$2,309 | no |
+| walk shifted by the hour's drift, k = 0.25 | +$983 | +$2,293 | no, and k = 0.5, 1, 2 worse still (k = 2 loses on test) |
+| time floor 150 s instead of 120 | +$1,644 (72% on stake) | +$2,558 (172%) | no: the 120-150 s legs made +$50 / +$159 |
+| time floor 180 s / 240 s | +$1,563 / +$929 | +$1,756 / +$1,522 | no |
+| late leader: ask 50-92c, 60-150 s left, \|z\| >= 1, one a window | +$16 (148 legs, 89% won) | -$7 (93 legs, 87%) | not worth it: the ask already carries the win rate |
+| late leader at ask <= 85c or 90c, \|z\| >= 1 to 3 | +$2 to +$22 | -$3 to +$7 | not worth it |
+| skip 00 and 01 UTC as well | +$1,802 | +$2,726 | adopted: 36 legs 17% won, -$116, contiguous with 22-23 |
+| skip 17 UTC (23 legs, -$23 / -$32) | +$1,717 | +$2,749 | not adopted: isolated hour, thin |
+| skip 21 UTC as well (12 legs) | +$1,811 | +$2,778 | not adopted: 12 legs |
+
+So the week's direction bias is drift, and leaning the walk on drift hurts on both halves: the comeback earns its money
+betting against the recent move, and a driftless walk is the right one for it. The late-window timidity is real but
+already in the ask: a leader at 85-92c with two minutes left wins 87-89% and returns nothing after the fee. The one
+change is the quiet band, now 22:00 to 01:59 UTC (`COMEBACK_QUIET_HOURS_UTC`). For Hermes: the walk-above-ask reading
+(+5 to +10c on 57-319 ticks) is the only unexploited edge in the table and needs a larger sample before a rule.
