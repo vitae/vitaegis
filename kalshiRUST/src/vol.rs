@@ -120,6 +120,30 @@ impl VolState {
         Some((now_price / then_price).ln())
     }
 
+    /// The signed run of completed one-minute closes: +3 means the last three closes each rose, -2 that the last two fell.
+    pub fn streak(&self, now: i64) -> Option<i64> {
+        let cur = now.div_euclid(60);
+        let px: Vec<f64> = self.minute_closes.iter().filter(|(m, p)| *m < cur && *p > 0.0).map(|(_, p)| *p).collect();
+        if px.len() < 2 {
+            return None;
+        }
+        let mut run = 0i64;
+        for i in (1..px.len()).rev() {
+            let up = px[i] > px[i - 1];
+            if px[i] == px[i - 1] {
+                break;
+            }
+            if run == 0 {
+                run = if up { 1 } else { -1 };
+            } else if (run > 0) == up {
+                run += if up { 1 } else { -1 };
+            } else {
+                break;
+            }
+        }
+        Some(run)
+    }
+
     /// Low and high of the one-minute closes of the last `minutes`, the current minute included, or None on fewer
     /// than `min_closes` of them.
     pub fn range_over(&self, now: i64, minutes: i64, min_closes: usize) -> Option<(f64, f64)> {
@@ -201,6 +225,19 @@ mod tests {
         let want = (100.1f64 / 100.0).ln() / 60f64.sqrt();
         assert!((s.sigma_per_sec(40 * 60 + 1).unwrap() - want).abs() < 1e-12);
         assert!(s.sigma_per_sec(20 * 60).is_none());
+    }
+
+    #[test]
+    fn the_streak_counts_consecutive_minute_closes_one_way() {
+        let mut s = VolState::default();
+        assert!(s.streak(600).is_none());
+        for (m, p) in [(0, 100.0), (1, 101.0), (2, 100.5), (3, 100.7), (4, 100.9), (5, 101.2)] {
+            s.push_tick(m * 60 + 30, p);
+        }
+        assert_eq!(s.streak(6 * 60 + 1), Some(3), "closes 100.5 -> 100.7 -> 100.9 -> 101.2: three rises");
+        s.push_tick(6 * 60 + 30, 101.0);
+        assert_eq!(s.streak(7 * 60 + 1), Some(-1));
+        assert_eq!(s.streak(6 * 60 + 1), Some(3), "the minute in progress is not counted");
     }
 
     #[test]

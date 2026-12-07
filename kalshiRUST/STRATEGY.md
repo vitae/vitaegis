@@ -344,3 +344,37 @@ cap of 8 a side and quiet hours). It is paper only and has no live switch. Both 
 `REPORT.md` and the paper-ideas table on the HUD compare them on the same windows: the question is whether comeback8's
 extra entries at 8c and 9c of edge pay their way (+$2.31 an entry in the backtest against +$2.30) or merely lower the win
 rate. It needs 200 paper trades ahead at +1c before anything changes on the live side.
+
+## Dec 7, evening: where the comeback's losses come from, and betting more on the real turns
+
+**The paper record so far:** 101 comeback entries in 40 windows since Dec 6, 27% won, +$64. Three windows (Dec 7 09:45,
+11:45 and 12:00 UTC) made +$342 between them; the other 37 lost $278, including four windows that ran to the cap of 8
+entries a side and lost $41 each. The idea is built that way: a side bought at 10-29c wins a third of the time and pays
+three to eight times when it does. "Eliminating the losses" is not on the table; cutting the entries that lose on every
+cut of the data, and staking more on the ones that win more often, is.
+
+**What separates the losers, on 717 replayed entries over 1,686 windows (train before Nov 24, test after, last 7 days):**
+- Asks of 30c to 49c: -$8 on train, -$82 on test. Dropped from both comeback rules (asks 10-29c now). Same money on a
+  third fewer entries: train +$694 vs +$700, test +$806 vs +$733.
+- BTC in the top fifth of its 60-minute range *against* the trade (the window's strike was set at a local peak and BTC
+  is still up there): 31% / 22% won, -$50 / -$38. Skipped.
+- Three signs of a real turn, each positive on train, test and the last 7 days: three or more minute closes in a row
+  toward the side (45% / 49% / 52% won, +$3.94 / +$6.39 / +$8.11 an entry), BTC in the bottom fifth of its hour's range
+  the trade's way (55% / 50% / 50%, +$4.89 / +$11.49 / +$10.72), and 15-minute volatility under 0.8 of the hour's
+  (51% / 48% / 67%). Together these "strong" entries won 42% / 48% / 51% and returned 108% / 177% / 193% on stake; the
+  rest won 24% / 26% / 29% and returned 26% / 51% / 77%. The bot now stakes double on a strong entry.
+- Everything else flips sign between the halves and was left alone: hour of day, how far BTC sits from the strike, raw
+  volatility, the 5-minute return, EMA direction, how big the edge is. Entries later in a window earn more per entry
+  than the first (the gap persisting is itself information), but raising the cap of 8 adds nothing: no window ran out.
+
+**Result on the replay, $5 a trade and $10 on a strong turn, Dec 6 rule in brackets:** train +$1,131 (+$700), test
++$1,326 (+$733), last 7 days +$1,247 (+$818); 12 of 20 days positive; worst window -$83 (-$42). Return on stake 60% /
+109% / 133% against 30% / 59% / 100%. The strong-turn signs were chosen with both halves in view, so the paper book
+is the real test: the live and paper comeback rows in REPORT.md now carry these rules, and the scan's first row keeps
+the Dec 6 rule for the before and after.
+
+**Live changes that follow from this, in `src/main.rs`:** COMEBACK_MAX_PRICE 0.29, the skip and the x2 stake
+(COMEBACK_* constants under COMEBACK8_MAX_PRICE), and the live comeback is no longer held to the mode's one bet a
+window: it repeats up to its own cap of 8 a side, inside the daily stop. With LIVE_TRADING on and a funded account
+that is $5 or $10 an entry, up to $80 a side in a window before the $50 daily stop ends the day. The account is
+unfunded today, so all of this is on paper until it is funded.

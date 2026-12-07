@@ -209,11 +209,11 @@ const PAPER_IDEAS = [
   {
     key: 'paper comeback',
     label:
-      'Comeback: trailing side 10–49¢ the chart rates 10¢+ above its ask, once BTC turns (from Dec 6)',
+      'Comeback: trailing side 10–29¢ the chart rates 10¢+ above its ask, once BTC turns; stake doubled on a strong turn (from Dec 6)',
   },
   {
     key: 'paper comeback8',
-    label: 'Comeback variant: trailing side 10–39¢ the chart rates 8¢+ above its ask (paper only, from Dec 7)',
+    label: 'Comeback variant: the same at 8¢+ above the ask (paper only, from Dec 7)',
   },
   { key: 'paper favourite at the ask', label: 'Favourite, bought at the ask' },
   { key: 'paper favourite resting bid', label: 'Favourite, resting bid filled' },
