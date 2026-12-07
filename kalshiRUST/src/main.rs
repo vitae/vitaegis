@@ -122,8 +122,8 @@ const DIP_CUSHION: f64 = 0.01;
 /// gap lost in the first third, so both limits were picked on the data they are scored on. It went live on
 /// Dec 5 and back to paper within the hour: on one-minute candles from Sep 28 to Nov 2, weeks the rule was not
 /// chosen on, it took 201 trades, won 65.2% at 65.5c against 68.1% needed and lost $25. It now records paper
-/// trades only (source "shadow", rule "chart"); CHART_LIVE turns real orders back on.
-const CHART_LIVE: bool = false;
+/// trades only (source "shadow", rule "chart") from Dec 5 to Dec 7; since then IDEAS_LIVE mirrors it for real with the
+/// other ideas (`mirror_live`).
 const CHART_MIN_PRICE: f64 = 0.50;
 const CHART_MAX_PRICE: f64 = 0.89;
 const CHART_MIN_SECS_LEFT: f64 = 480.0;
@@ -555,6 +555,38 @@ fn live_stake(max: f64, live: bool, fraction: f64, balance: f64) -> f64 {
         max.min(fraction * balance)
     } else {
         max
+    }
+}
+
+/// Every paper idea also trades for real (Dec 7, at the owner's direction: everything from now on is a live trade, with
+/// the paper records kept alongside). After a rule's paper record, `mirror_live` buys the same side at the same price
+/// with the live stake (`live_stake`, times the rule's multiplier) under the live run's guards: the account funded, the
+/// daily stop, the ledger open, and never against a side already held in the window. Each idea keeps its own cap on
+/// entries a window (one look, one a side, or IDEA_WINDOW_DOLLARS), so like the live comeback it is not held to the
+/// mode's bets a window, which was written for one rule. Hermes's rule stays paper: its constants come from a file an
+/// unprivileged user writes. Off, the ideas are paper only, as before.
+const IDEAS_LIVE: bool = true;
+
+#[allow(clippy::too_many_arguments)]
+async fn mirror_live(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, spot: f64, side: Side, price: f64, p_win: Option<f64>, rule: &'static str, note: &str, mult: f64, window_side: &mut Option<&'static str>) {
+    if !(IDEAS_LIVE && ctx.is_live() && ctx.funded()) || !(0.01..=0.99).contains(&price) {
+        return;
+    }
+    if window_side.map_or(false, |w| w != side.as_str()) {
+        println!("[LIVE] {} | {} {} @ {:.0}c is against the side already held this window, skipped", ticker, rule, side.as_str().to_uppercase(), price * 100.0);
+        return;
+    }
+    let p_yes = match side { Side::Yes => p_win.unwrap_or(price), Side::No => 1.0 - p_win.unwrap_or(price) };
+    let edge = models::Edge { side, price, cents: models::ev_cents(p_yes, side, price), p_yes };
+    let balance = *ctx.balance.lock().unwrap();
+    let dollars = live_stake(ctx.mode().max_order_dollars, true, ctx.stake_fraction, balance) * mult;
+    let allowed = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
+    if (dollars / price).floor() < 1.0 || !allowed {
+        println!("[LIVE] {} | {} {} @ {:.0}c: no room for a real trade (stake ${:.2}, ledger {})", ticker, rule, side.as_str().to_uppercase(), price * 100.0, dollars, if allowed { "open" } else { "closed" });
+        return;
+    }
+    if enter(ctx, ticker, strike, close_ts, spot, p_yes, p_yes, 0.0, edge, dollars, &format!("BTC 15 min ({})", rule), rule, note).await {
+        *window_side = Some(side.as_str());
     }
 }
 
@@ -1841,7 +1873,9 @@ async fn run_window(
         if rem >= FAV_MIN_SECS_LEFT {
             if let Some((side, price, ask)) = yes_bid.zip(yes_ask).and_then(|(bid, ask)| fav_quote(bid, ask, rem)) {
                 if shadow_done.insert("fav-ask") {
-                    shadow(ctx, &ticker, strike, close_ts, spot, side, ask, adaptive.fav_p_win, "fav-ask", &format!("paper favourite at the ask | {:.0}s left | bought at {:.0}c", rem, ask * 100.0)).await;
+                    let note = format!("favourite at the ask | {:.0}s left | bought at {:.0}c", rem, ask * 100.0);
+                    shadow(ctx, &ticker, strike, close_ts, spot, side, ask, adaptive.fav_p_win, "fav-ask", &format!("paper {}", note)).await;
+                    mirror_live(ctx, &ticker, strike, close_ts, spot, side, ask, adaptive.fav_p_win, "fav-ask", &note, 1.0, &mut window_side).await;
                     shadow_bid = Some((side, price, now + FAV_REST_SECS));
                 }
             }
@@ -1850,7 +1884,9 @@ async fn run_window(
             let ask = match side { Side::Yes => yes_ask, Side::No => no_ask };
             if ask.map_or(false, |a| a <= price + 1e-9) {
                 shadow_bid = None;
-                shadow(ctx, &ticker, strike, close_ts, spot, side, price, adaptive.fav_p_win, "fav-bid", &format!("paper favourite resting bid | {:.0}s left | filled at {:.0}c when the ask came down to it", rem, price * 100.0)).await;
+                let note = format!("favourite resting bid | {:.0}s left | filled at {:.0}c when the ask came down to it", rem, price * 100.0);
+                shadow(ctx, &ticker, strike, close_ts, spot, side, price, adaptive.fav_p_win, "fav-bid", &format!("paper {}", note)).await;
+                mirror_live(ctx, &ticker, strike, close_ts, spot, side, price, adaptive.fav_p_win, "fav-bid", &note, 1.0, &mut window_side).await;
             } else if now >= deadline {
                 shadow_bid = None;
             }
@@ -1912,7 +1948,9 @@ async fn run_window(
                     comeback8_last = Some(now);
                     let p_side = match edge.side { Side::Yes => edge.p_yes, Side::No => 1.0 - edge.p_yes };
                     let mult = comeback_mult(signs);
-                    shadow_at(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "comeback8", &format!("paper comeback8 | {}", comeback_detail(&edge, p_side, *n, signs, mult)), SHADOW_DOLLARS * mult).await;
+                    let note = format!("comeback8 | {}", comeback_detail(&edge, p_side, *n, signs, mult));
+                    shadow_at(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "comeback8", &format!("paper {}", note), SHADOW_DOLLARS * mult).await;
+                    mirror_live(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "comeback8", &note, mult, &mut window_side).await;
                     comeback8_side = Some(edge.side);
                 }
             }
@@ -1966,6 +2004,7 @@ async fn run_window(
                 let p_side = p_yes.map(|p| match side { Side::Yes => p, Side::No => 1.0 - p });
                 let detail = format!("{:.0}s left | bought at {:.0}c | {} | BTC {:+.3}% from the strike | walk {} | EV {} | entry {} this window", rem, price * 100.0, why, (spot / strike - 1.0) * 100.0, p_side.map_or("n/a".to_string(), |p| format!("{:.0}%", p * 100.0)), ev.map_or("n/a".to_string(), |e| format!("{:+.1}c", e)), st.2);
                 shadow(ctx, &ticker, strike, close_ts, spot, side, price, p_side, rule, &format!("paper {} | {}", rule, detail)).await;
+                mirror_live(ctx, &ticker, strike, close_ts, spot, side, price, p_side, rule, &format!("{} | {}", rule, detail), 1.0, &mut window_side).await;
             }
         }
 
@@ -2002,23 +2041,9 @@ async fn run_window(
                 // One look a window: the first quote the chart beats by the gap.
                 chart_done = true;
                 let p_side = match edge.side { Side::Yes => edge.p_yes, Side::No => 1.0 - edge.p_yes };
-                if !CHART_LIVE {
-                    shadow(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "chart", &format!("paper chart rule | {:.0}s left | chart {:.0}% against an ask of {:.0}c | BTC {:+.3}% from the strike", rem, p_side * 100.0, edge.price * 100.0, (spot / strike - 1.0) * 100.0)).await;
-                } else if window_side.map_or(false, |w| w != edge.side.as_str()) {
-                    println!("[CHART] {} | {:.0}s left | {} @ {:.1}c is against the trade already made, skipped", ticker, rem, edge.side.as_str().to_uppercase(), edge.price * 100.0);
-                } else {
-                    let balance = *ctx.balance.lock().unwrap();
-                    let dollars = live_stake(mode.max_order_dollars, ctx.is_live(), ctx.stake_fraction, balance);
-                    let allowed = { let b = ctx.book.lock().await; b.can_record("bot") && b.open_on(&ticker) < mode.bets_per_window && !(ctx.is_live() && b.daily_stopped(ctx.daily_loss_limit)) };
-                    if (dollars / edge.price).floor() >= 1.0 && allowed {
-                        let note = format!("chart rule | {:.0}s left | chart {:.0}% against an ask of {:.0}c | BTC {:+.3}% from the strike", rem, p_side * 100.0, edge.price * 100.0, (spot / strike - 1.0) * 100.0);
-                        if enter(ctx, &ticker, strike, close_ts, spot, edge.p_yes, edge.p_yes, 0.0, edge, dollars, "BTC 15 min (chart)", "chart", &note).await {
-                            window_side = Some(edge.side.as_str());
-                        }
-                    } else {
-                        println!("[CHART] {} | {:.0}s left | {} @ {:.1}c, chart {:.0}%: no room for a trade in this window", ticker, rem, edge.side.as_str().to_uppercase(), edge.price * 100.0, p_side * 100.0);
-                    }
-                }
+                let note = format!("chart rule | {:.0}s left | chart {:.0}% against an ask of {:.0}c | BTC {:+.3}% from the strike", rem, p_side * 100.0, edge.price * 100.0, (spot / strike - 1.0) * 100.0);
+                shadow(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "chart", &format!("paper {}", note)).await;
+                mirror_live(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "chart", &note, 1.0, &mut window_side).await;
             }
         }
 

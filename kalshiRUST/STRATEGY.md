@@ -595,3 +595,25 @@ the trailing side at 10-29c and the walk 10c above it, the last minute turned to
 once: three minute closes in a row toward the side, BTC in its hour's bottom fifth the trade's way, 15-minute volatility
 under 0.8 of the hour's, or a run of 0.4%+ from the 15-minute extreme coming back at 0.05% a minute. That window wins
 two in three and stakes x5. Nothing the data can see is 80% sure.
+
+## Dec 7, 23:00 UTC: a fresh start, and every idea goes live
+
+The owner asked for the bot to start over and for everything from now on to be a live trade, with paper trades still
+tracked separately. The book (`trades.jsonl`, `settle_calib.jsonl`, `lag_log.jsonl`) was archived under
+`archive/20261207T230549Z-*` and the bot restarted, so the daily and total loss tallies start from zero; the HUD hides
+every row recorded before `kalshirust_config.shown_since` (set at the same moment) without deleting any.
+
+`IDEAS_LIVE` (main.rs) mirrors each paper idea for real through `mirror_live`: fav-ask, fav-bid, comeback8, pullback,
+onecross, late and chart. The paper record is written first, as before, then the same side is bought at the same price
+with the live stake (15% of the balance up to $5, times the comeback's strong-turn multiplier for comeback8). The live
+guards hold: the account funded, the $50 daily stop and $100 total stop, the ledger open, and never against a side
+already held in the window, so the first live entry in a window picks the side and the ideas on the other side are
+skipped and logged. Each idea keeps its own cap on entries a window, so the mode's one bet a window does not apply, as
+it never did to the comeback. Not live: Hermes's rule (its constants come from a file the unprivileged `hermes` user
+writes, so it has no live switch) and the sharp-rise slot (`SHARP_RISE_LIVE`, off since November). The chart rule's own
+switch (`CHART_LIVE`) is gone; it is one of the mirrored ideas now.
+
+What this costs if the ideas are no better than their records: the chart rule lost on out-of-sample candles (65.2% at
+65.5c against 68.1% needed), and the Dec 6 scoreboard has comeback8 and the leader ideas ahead on paper but on few
+windows. The owner chose to find out with real money; the daily stop bounds a bad day at about $50 of realized loss,
+though several ideas can be open in one window before any settles.
