@@ -565,7 +565,21 @@ fn live_stake(max: f64, live: bool, fraction: f64, balance: f64) -> f64 {
 /// entries a window (one look, one a side, or IDEA_WINDOW_DOLLARS), so like the live comeback it is not held to the
 /// mode's bets a window, which was written for one rule. Hermes's rule stays paper: its constants come from a file an
 /// unprivileged user writes. Off, the ideas are paper only, as before.
+/// The owner's rule for the real money (Dec 7): skip a window with no likely win, and double or triple down on a likely
+/// one. An idea goes live only when the walk gives its side IDEAS_LIVE_MIN_P or more and the ask still pays after the
+/// fee; from IDEAS_LIVE_DOUBLE_P the stake doubles and from IDEAS_LIVE_TRIPLE_P it triples (or the rule's own
+/// multiplier, whichever is larger). The leader ideas may also pass their window cost cap on a triple-tier read
+/// (`idea_due`, three times IDEA_WINDOW_DOLLARS). The walk is a coin flip near the strike and the ask is sharper than it
+/// by 1c to 2c (STRATEGY.md, Dec 7 calibration), so these tiers are the place to tune as the live record comes in.
 const IDEAS_LIVE: bool = true;
+const IDEAS_LIVE_MIN_P: f64 = 0.60;
+const IDEAS_LIVE_DOUBLE_P: f64 = 0.75;
+const IDEAS_LIVE_TRIPLE_P: f64 = 0.85;
+
+/// The stake multiplier the owner's tiers give a win chance: x3 from IDEAS_LIVE_TRIPLE_P, x2 from IDEAS_LIVE_DOUBLE_P.
+fn confidence_mult(p_side: f64) -> f64 {
+    if p_side >= IDEAS_LIVE_TRIPLE_P { 3.0 } else if p_side >= IDEAS_LIVE_DOUBLE_P { 2.0 } else { 1.0 }
+}
 
 #[allow(clippy::too_many_arguments)]
 async fn mirror_live(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, spot: f64, side: Side, price: f64, p_win: Option<f64>, rule: &'static str, note: &str, mult: f64, window_side: &mut Option<&'static str>) {
@@ -576,8 +590,14 @@ async fn mirror_live(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, s
         println!("[LIVE] {} | {} {} @ {:.0}c is against the side already held this window, skipped", ticker, rule, side.as_str().to_uppercase(), price * 100.0);
         return;
     }
-    let p_yes = match side { Side::Yes => p_win.unwrap_or(price), Side::No => 1.0 - p_win.unwrap_or(price) };
+    let p_side = p_win.unwrap_or(price);
+    let p_yes = match side { Side::Yes => p_side, Side::No => 1.0 - p_side };
     let edge = models::Edge { side, price, cents: models::ev_cents(p_yes, side, price), p_yes };
+    if p_side < IDEAS_LIVE_MIN_P || edge.cents <= 0.0 {
+        println!("[LIVE] {} | {} {} @ {:.0}c stays paper: win chance {:.0}%, {:+.1}c a contract after the fee", ticker, rule, side.as_str().to_uppercase(), price * 100.0, p_side * 100.0, edge.cents);
+        return;
+    }
+    let mult = mult.max(confidence_mult(p_side));
     let balance = *ctx.balance.lock().unwrap();
     let dollars = live_stake(ctx.mode().max_order_dollars, true, ctx.stake_fraction, balance) * mult;
     let allowed = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
@@ -585,7 +605,7 @@ async fn mirror_live(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, s
         println!("[LIVE] {} | {} {} @ {:.0}c: no room for a real trade (stake ${:.2}, ledger {})", ticker, rule, side.as_str().to_uppercase(), price * 100.0, dollars, if allowed { "open" } else { "closed" });
         return;
     }
-    if enter(ctx, ticker, strike, close_ts, spot, p_yes, p_yes, 0.0, edge, dollars, &format!("BTC 15 min ({})", rule), rule, note).await {
+    if enter(ctx, ticker, strike, close_ts, spot, p_yes, p_yes, 0.0, edge, dollars, &format!("BTC 15 min ({})", rule), rule, &format!("{} | win chance {:.0}% | stake x{:.0}", note, p_side * 100.0, mult)).await {
         *window_side = Some(side.as_str());
     }
 }
@@ -946,8 +966,15 @@ fn walk_p_yes(spot: f64, strike: f64, secs_left: f64, sigma: f64) -> Option<f64>
 /// Whether a paper idea may buy again: past the window's cost limit never; the first buy on the rule alone; a repeat
 /// only IDEA_REPEAT_SECS after the last and when the walk gives the current ask IDEA_REPEAT_MIN_EV_CENTS or more.
 fn idea_due(last: Option<i64>, spent: f64, price: f64, ev_cents: Option<f64>, now: i64) -> bool {
+    idea_due_at(last, spent, price, ev_cents, now, None)
+}
+
+/// `idea_due` with the walk's chance for the side: at IDEAS_LIVE_TRIPLE_P or more the window's cost cap is three times
+/// IDEA_WINDOW_DOLLARS, the owner's "no cap on a likely win" bounded at $45 of paper (and the live mirror's stake) an idea.
+fn idea_due_at(last: Option<i64>, spent: f64, price: f64, ev_cents: Option<f64>, now: i64, p_side: Option<f64>) -> bool {
     let cost = (SHADOW_DOLLARS / price).floor().max(1.0) * price;
-    if spent + cost > IDEA_WINDOW_DOLLARS + 1e-9 {
+    let cap = if p_side.map_or(false, |p| p >= IDEAS_LIVE_TRIPLE_P) { 3.0 * IDEA_WINDOW_DOLLARS } else { IDEA_WINDOW_DOLLARS };
+    if spent + cost > cap + 1e-9 {
         return false;
     }
     match last {
@@ -1995,13 +2022,13 @@ async fn run_window(
                 let Some((side, price, why)) = hit else { continue };
                 let ev = p_yes.map(|p| models::ev_cents(p, side, price));
                 let st = ideas.entry(rule).or_insert((None, 0.0, 0));
-                if !idea_due(st.0, st.1, price, ev, now) {
+                let p_side = p_yes.map(|p| match side { Side::Yes => p, Side::No => 1.0 - p });
+                if !idea_due_at(st.0, st.1, price, ev, now, p_side) {
                     continue;
                 }
                 st.0 = Some(now);
                 st.1 += (SHADOW_DOLLARS / price).floor().max(1.0) * price;
                 st.2 += 1;
-                let p_side = p_yes.map(|p| match side { Side::Yes => p, Side::No => 1.0 - p });
                 let detail = format!("{:.0}s left | bought at {:.0}c | {} | BTC {:+.3}% from the strike | walk {} | EV {} | entry {} this window", rem, price * 100.0, why, (spot / strike - 1.0) * 100.0, p_side.map_or("n/a".to_string(), |p| format!("{:.0}%", p * 100.0)), ev.map_or("n/a".to_string(), |e| format!("{:+.1}c", e)), st.2);
                 shadow(ctx, &ticker, strike, close_ts, spot, side, price, p_side, rule, &format!("paper {} | {}", rule, detail)).await;
                 mirror_live(ctx, &ticker, strike, close_ts, spot, side, price, p_side, rule, &format!("{} | {}", rule, detail), 1.0, &mut window_side).await;
@@ -3385,6 +3412,11 @@ mod tests {
         assert!(!idea_due(Some(985), 4.9, 0.70, None, 1_000), "no volatility, no repeat");
         assert!(!idea_due(Some(985), 10.5, 0.70, Some(5.0), 1_000), "a third $4.90 would pass $15");
         assert!(!idea_due(None, 14.0, 0.97, None, 1_000));
+        assert!(idea_due_at(Some(985), 14.0, 0.97, Some(1.0), 1_000, Some(0.99)), "a likely win may pass $15");
+        assert!(!idea_due_at(Some(985), 44.0, 0.97, Some(1.0), 1_000, Some(0.99)), "but not $45");
+        assert_eq!(confidence_mult(0.70), 1.0);
+        assert_eq!(confidence_mult(0.80), 2.0);
+        assert_eq!(confidence_mult(0.90), 3.0);
     }
 
     #[test]

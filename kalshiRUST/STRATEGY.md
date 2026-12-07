@@ -613,6 +613,15 @@ it never did to the comeback. Not live: Hermes's rule (its constants come from a
 writes, so it has no live switch) and the sharp-rise slot (`SHARP_RISE_LIVE`, off since November). The chart rule's own
 switch (`CHART_LIVE`) is gone; it is one of the mirrored ideas now.
 
+**The owner's tiers (same evening).** "If there are no good trades with a high win probability, skip the window; if
+there is one, double and triple down; no cap on trades a window as long as the win is likely." In `mirror_live` an idea
+goes live only when the walk gives its side 60% or more and the ask still pays after the fee (so a favourite at 97c with
+no measured win rate stays paper, and comeback8's 30% to 45% trailing sides stay paper beside the live comeback). From
+75% the stake doubles and from 85% it triples (`confidence_mult`), and the leader ideas may spend three times their $15
+window cap on an 85%+ read (`idea_due_at`). The walk is what the bot has for a win chance; the Dec 7 calibration says it
+is a coin flip near the strike and 1c to 2c softer than the ask, so these three numbers are the first thing to retune
+from the live record.
+
 What this costs if the ideas are no better than their records: the chart rule lost on out-of-sample candles (65.2% at
 65.5c against 68.1% needed), and the Dec 6 scoreboard has comeback8 and the leader ideas ahead on paper but on few
 windows. The owner chose to find out with real money; the daily stop bounds a bad day at about $50 of realized loss,

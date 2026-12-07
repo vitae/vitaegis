@@ -43,6 +43,7 @@ import Hermes from './Hermes';
 import LineChart from '../kalshi/LineChart';
 import kalshiStyles from '../kalshi/kalshi.module.css';
 import styles from './kalshirust.module.css';
+import BitcoinTrends from './BitcoinTrends';
 import Ledger from './Ledger';
 import LiveChart from './LiveChart';
 import PatternLab from './PatternLab';
@@ -332,6 +333,15 @@ export default function Board() {
             >
               <Hermes trades={data.hermesTrades ?? data.trades} />
             </Section>
+
+            <Section
+              id="trends"
+              index="09"
+              title="Bitcoin Trends"
+              note="What the Bitcoin chart data gathered since Nov 2 says, finding by finding, and the bot rule each one decides. Updated as the live record grows."
+            >
+              <BitcoinTrends />
+            </Section>
           </>
         )}
         {!data && !error && <p className="mt-8 text-sm text-white/60">Loading…</p>}
@@ -353,6 +363,7 @@ const SECTIONS = [
   { id: 'system', index: '06', title: 'Bot and exchange' },
   { id: 'research', index: '07', title: 'Research' },
   { id: 'hermes', index: '08', title: 'Hermes' },
+  { id: 'trends', index: '09', title: 'Bitcoin Trends' },
 ];
 
 // ---------------------------------------------------------------------------
