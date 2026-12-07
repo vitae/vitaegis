@@ -1,9 +1,9 @@
 'use client';
 
-// Buy UP or Buy DOWN on the current window with $5, $10 or $20. The request is queued for the bot,
+// Buy UP or Buy DOWN on the current window with $5, $10 or $20, one tap. The request is queued for the bot,
 // which holds the Kalshi key and places it within about a second.
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { KEY_STORAGE } from '@/components/admin/AdminShell';
 import { kalshiFeeCents } from '@/lib/kalshi';
 import { signedDollars } from '@/lib/kalshirust';
@@ -17,7 +17,6 @@ interface Order {
 }
 
 const STAKES = [5, 10, 20];
-const ARM_MS = 4000;
 const POLL_MS = 700;
 const GIVE_UP_MS = 25_000;
 const CUSHION_CENTS = 2;
@@ -44,10 +43,8 @@ export default function BuyPanel({
   const [key, setKey] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [stake, setStake] = useState(5);
-  const [armed, setArmed] = useState<Side | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
-  const disarm = useRef<ReturnType<typeof setTimeout>>();
 
   useEffect(() => {
     try {
@@ -55,13 +52,11 @@ export default function BuyPanel({
     } catch {
       /* private mode */
     }
-    return () => clearTimeout(disarm.current);
   }, []);
 
   const buy = async (side: Side) => {
     if (!ticker || !key) return;
     setBusy(true);
-    setArmed(null);
     const label = `${side === 'yes' ? 'UP' : 'DOWN'} $${stake}`;
     setNote({ ok: true, text: `Sending ${label}…` });
     const headers = { 'Content-Type': 'application/json', 'x-admin-key': key };
@@ -100,38 +95,23 @@ export default function BuyPanel({
     }
   };
 
-  const press = (side: Side) => {
-    clearTimeout(disarm.current);
-    if (armed === side) {
-      void buy(side);
-      return;
-    }
-    setArmed(side);
-    disarm.current = setTimeout(() => setArmed(null), ARM_MS);
-  };
-
   const closed = !ticker || left < 6;
   const button = (side: Side) => {
     const up = side === 'yes';
     const price = up ? upCents : downCents;
-    const on = armed === side;
     const win = winCents(stake, price);
     return (
       <button
         type="button"
         disabled={busy || closed}
-        onClick={() => press(side)}
+        onClick={() => void buy(side)}
         className={`flex-1 rounded-xl px-4 py-3 text-base font-bold uppercase tracking-[0.12em] transition disabled:opacity-40 sm:flex-none sm:min-w-[13rem] ${
-          on
-            ? 'bg-vitae-yellow text-black'
-            : up
-              ? 'bg-vitae-green text-black hover:brightness-110'
-              : 'bg-vitae-red text-white hover:brightness-110'
+          up
+            ? 'bg-vitae-green text-black hover:brightness-110'
+            : 'bg-vitae-red text-white hover:brightness-110'
         }`}
       >
-        {on
-          ? `Tap again: ${up ? 'UP' : 'DOWN'} $${stake}`
-          : `${up ? '▲ Buy UP' : '▼ Buy DOWN'} $${stake}`}
+        {`${up ? '▲ Buy UP' : '▼ Buy DOWN'} $${stake}`}
         <span className="ml-2 text-xs font-semibold opacity-80">{cents(price)}</span>
         <span className="mt-0.5 block text-xs font-semibold normal-case tracking-normal opacity-90">
           {win == null ? 'no price yet' : `${signedDollars(win)} if it wins`}
@@ -188,10 +168,7 @@ export default function BuyPanel({
                 key={s}
                 type="button"
                 aria-pressed={stake === s}
-                onClick={() => {
-                  setStake(s);
-                  setArmed(null);
-                }}
+                onClick={() => setStake(s)}
                 className={`px-4 py-2.5 first:rounded-l-lg last:rounded-r-lg ${stake === s ? 'bg-white text-black' : 'text-white/60 hover:text-white'}`}
               >
                 ${s}
@@ -211,7 +188,7 @@ export default function BuyPanel({
         {note?.text ??
           (closed
             ? 'Waiting for the next window.'
-            : 'Real money. Tap a side, then tap again within 4 s to send it at the current ask.')}
+            : 'Real money. One tap sends it at the current ask.')}
       </p>
     </div>
   );
