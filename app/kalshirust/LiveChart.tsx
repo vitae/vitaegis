@@ -19,6 +19,7 @@ import { windowCloseMs, type LedgerRow } from '@/lib/kalshirust-patterns';
 import { useCoinbaseTicker } from '../kalshi/useFeeds';
 import kalshiStyles from '../kalshi/kalshi.module.css';
 import BuyPanel from './BuyPanel';
+import { useKalshiBook } from './useKalshiBook';
 import {
   cents,
   clock,
@@ -168,6 +169,7 @@ export default function LiveChart({
   }, [ledger, x0, x1, windowClose]);
 
   const currentTicker = liveStatus?.ticker ?? null;
+  const book = useKalshiBook(currentTicker);
   const tickers = windows
     .map((w) => (w.current ? currentTicker : (w.row?.ticker ?? null)))
     .filter((t): t is string => t != null);
@@ -227,8 +229,9 @@ export default function LiveChart({
   const gap = shown != null && strike ? shown - strike : null;
   const up = gap == null ? null : gap >= 0;
   const left = Math.max(0, Math.round((windowClose - now) / 1000));
-  const upCents = liveStatus?.yes_ask_cents ?? null;
-  const downCents = liveStatus?.yes_bid_cents == null ? null : 100 - liveStatus.yes_bid_cents;
+  const upCents = book?.yesAsk ?? liveStatus?.yes_ask_cents ?? null;
+  const downCents =
+    book?.noAsk ?? (liveStatus?.yes_bid_cents == null ? null : 100 - liveStatus.yes_bid_cents);
   const model = liveStatus?.model_prob ?? null;
 
   const volTick = Math.floor(now / 5000);
@@ -410,7 +413,9 @@ export default function LiveChart({
           className={`rounded-lg border px-3 py-2 lg:w-56 ${call?.action === 'buy' ? (call.side === 'yes' ? 'border-vitae-green/60 bg-vitae-green/10' : 'border-vitae-red/60 bg-vitae-red/10') : 'border-white/10'}`}
           aria-live="polite"
         >
-          <p className="text-[11px] uppercase tracking-[0.2em] text-white/60">Chart call, paper test</p>
+          <p className="text-[11px] uppercase tracking-[0.2em] text-white/60">
+            Chart call, paper test
+          </p>
           {!call ? (
             <p className="mt-1 text-sm text-white/60">
               Waiting for the strike and an hour of prices
