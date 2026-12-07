@@ -302,3 +302,12 @@ First report (21:15 UTC): the live comeback row reproduces (468t 34% +$700 train
 edge >= 8c with asks capped at 39c beats it on every cut: 653t 31% +$1,194 train, 302t 30% +$1,009 test, 294t +$897 over
 the last 7 days, 14 of 20 days positive, +$2.31 an entry against +$2.30. Lower win rate, more entries, more money; a
 candidate for a second paper rule, not a swap, until the two have been compared live.
+
+## Dec 7: the second comeback goes on paper as `comeback8`
+
+The 8c / 10-39c neighbour from the first learn-loop report runs beside the live comeback as a paper rule named
+`comeback8` (`COMEBACK8_MIN_EDGE`, `COMEBACK8_MAX_PRICE` in `src/main.rs`; the same vol estimate, turn filter, 15 s repeat,
+cap of 8 a side and quiet hours). It is paper only and has no live switch. Both rules see the same quotes, so the book in
+`REPORT.md` and the paper-ideas table on the HUD compare them on the same windows: the question is whether comeback8's
+extra entries at 8c and 9c of edge pay their way (+$2.31 an entry in the backtest against +$2.30) or merely lower the win
+rate. It needs 200 paper trades ahead at +1c before anything changes on the live side.

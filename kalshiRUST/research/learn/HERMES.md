@@ -29,6 +29,8 @@ hours; the comeback idea's repeats took the test half from +$185 to +$851).
   2-10 min left, once BTC turned its way over the last minute, not 22-23 UTC, re-entering every 15 s up to 8 a side;
   COMEBACK_LIVE=true means it trades real money once the account holds $5) and the two favourite paper rules.
   Constants and docs sit at the top of src/main.rs.
+- `comeback8` (paper only, since Dec 7): the same idea at 8c of edge against asks of 10-39c, the neighbour the first
+  report put ahead of the live constants. The book in REPORT.md compares the two on the same windows.
 - Retired Dec 6, numbers in STRATEGY.md: settlement at 45 s, jump, early leader with momentum, early leader after a pullback,
   and the lead idea (65% wins at 70c, -$258.63).
 - Every classic chart pattern tested on 1,591 windows lost on both halves: momentum, breakouts, streaks, VWAP deviation,

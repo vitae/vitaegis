@@ -58,11 +58,12 @@ const grid = []; for (const m of [8, 10, 12, 15]) for (const askMax of [39, 49])
 const rank = (x) => (x.g.test.n >= 100 && x.g.train.n >= 100 ? x.perEntry : x.perEntry - 1000); // rows with under 100 entries a half sink
 const scan = grid.map((p) => ({ p, ...comeback(p) })).sort((a, b) => rank(b) - rank(a));
 const live = (p) => p.m === 10 && p.askMax === 49 && p.turn === 0;
+const paper8 = (p) => p.m === 8 && p.askMax === 39 && p.turn === 0; // the second comeback, on paper since Dec 7 as "comeback8"
 const liveRow = scan.find((x) => live(x.p));
 if (cbAll) { const a = cbAll; const z = a.v > 0 ? (a.w - a.e) / Math.sqrt(a.v) : 0; const bt_ = liveRow ? `the backtest says ${Math.round(100 * (liveRow.g.train.w + liveRow.g.test.w) / Math.max(liveRow.g.train.n + liveRow.g.test.n, 1))}% wins and ${liveRow.perEntry >= 0 ? '+' : ''}$${liveRow.perEntry.toFixed(2)} an entry` : '';
   drift = `**Comeback since it went on paper (Dec 6):** ${fmtS(a)}, its own estimate expected ${Math.round(100 * a.e / Math.max(a.pn, 1))}% wins, z ${z.toFixed(1)}. ` + (a.n < 100 ? `Too few trades to judge: it needs 100+ (${bt_}).` : z < -2 ? `**Winning less than the chart says it should: the vol estimate or the turn filter is off. Investigate this before anything else.**` : z > 2 ? `Winning more than the chart says: the ask band could widen.` : `In line with the chart (${bt_}).`); }
 const scanTable = ['| edge >= | ask | turn | train | test | last 7 days | days + | $ per entry |', '|---|---|---|---|---|---|---|---|',
-  ...scan.map(({ p, g, daysPos, days, perEntry }) => `| ${p.m}c | 10-${p.askMax}c | r1 > ${p.turn}% | ${bt.fmt(g.train)} | ${bt.fmt(g.test)} | ${bt.fmt(g.recent)} | ${daysPos}/${days} | ${perEntry >= 0 ? '+' : ''}$${perEntry.toFixed(2)}${live(p) ? ' **(live)**' : ''} |`)].join('\n');
+  ...scan.map(({ p, g, daysPos, days, perEntry }) => `| ${p.m}c | 10-${p.askMax}c | r1 > ${p.turn}% | ${bt.fmt(g.train)} | ${bt.fmt(g.test)} | ${bt.fmt(g.recent)} | ${daysPos}/${days} | ${perEntry >= 0 ? '+' : ''}$${perEntry.toFixed(2)}${live(p) ? ' **(live)**' : paper8(p) ? ' **(paper comeback8)**' : ''} |`)].join('\n');
 
 // ---- the report
 const now = new Date().toISOString().slice(0, 16) + 'Z';
@@ -89,7 +90,8 @@ price paid but loses money is being paid too little for its wins (the lead idea)
 ## The comeback constants against their neighbours
 
 Trailing side, 2 to 10 minutes left, the 15-minute-vol random walk rating it at least "edge" above its ask, re-entering every 15 s up
-to 8 a side, skipping 22-23 UTC. Profit is $5 a trade after the fee. The live constants are marked.
+to 8 a side, skipping 22-23 UTC. Profit is $5 a trade after the fee. The live constants are marked, and so is the row the
+bot runs on paper as comeback8 (8c of edge, asks 10-39c, since Dec 7): the book above shows how the two compare on real windows.
 
 ${scanTable}
 
