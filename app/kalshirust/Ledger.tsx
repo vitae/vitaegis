@@ -34,19 +34,19 @@ const SHOW: Record<Filter, (r: LedgerRow) => boolean> = {
 /** The chip when it is the one pressed, and its resting colour; live chips keep their colour at rest. */
 const CHIP_ON: Record<Filter, string> = {
   all: 'bg-white/20 text-white',
-  traded: 'bg-vitae-magenta text-black',
+  traded: 'bg-vitae-yellow text-black',
   live: 'bg-vitae-magenta text-black',
   liveWon: 'bg-vitae-green text-black',
   liveLost: 'bg-vitae-red text-black',
-  paper: 'bg-white text-black',
+  paper: 'bg-vitae-cyan text-black',
 };
 const CHIP_OFF: Record<Filter, string> = {
   all: 'text-white/60 hover:text-white',
-  traded: 'text-white/60 hover:text-white',
+  traded: 'text-vitae-yellow/80 hover:text-vitae-yellow',
   live: 'text-vitae-magenta/80 hover:text-vitae-magenta',
   liveWon: 'text-vitae-green/80 hover:text-vitae-green',
   liveLost: 'text-vitae-red/80 hover:text-vitae-red',
-  paper: 'text-white/60 hover:text-white',
+  paper: 'text-vitae-cyan/80 hover:text-vitae-cyan',
 };
 const EMPTY: Record<Filter, string> = {
   all: 'No windows recorded yet.',

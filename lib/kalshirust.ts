@@ -18,6 +18,8 @@ export interface KalshirustConfig {
   host_status: string | null;
   host_seen_at: string | null;
   bot_started_at?: string | null;
+  /** Rows recorded before this are archived from the HUD: set at each fresh start. */
+  shown_since?: string | null;
 }
 
 /** The slice of kalshirust_config the host pill and the RUN / STOP button read, as /api/kalshirust names it. */

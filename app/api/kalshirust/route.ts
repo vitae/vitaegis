@@ -20,26 +20,33 @@ export async function GET() {
   const db = supabaseAdmin();
   if (!db) return NextResponse.json({ error: 'Supabase is not configured' }, { status: 503 });
 
-  const newest = (limit = 400) =>
-    db.from('kalshirust_events').select('*').order('created_at', { ascending: false }).limit(limit);
-  const [config, events, closes, tradeRows, btSettles, btSignals, reconcile, hermes] =
-    await Promise.all([
-      db.from('kalshirust_config').select('*').eq('id', 1).maybeSingle(),
-      newest().neq('source', 'backtest'),
-      newest(LEDGER_WINDOWS)
-        .eq('kind', 'status')
-        .eq('source', 'bot')
-        .eq('seconds_to_close', 0)
-        .like('message', 'settled %'),
-      newest().in('kind', ['signal', 'settle']).neq('source', 'backtest'),
-      newest().eq('source', 'backtest').eq('kind', 'settle'),
-      newest().eq('source', 'backtest').eq('kind', 'signal'),
-      newest(1).eq('kind', 'reconcile'),
-      newest(1000)
-        .in('kind', ['signal', 'settle'])
-        .eq('source', 'shadow')
-        .like('client_order_id', 'shadow-hermes-%'),
-    ]);
+  const config = await db.from('kalshirust_config').select('*').eq('id', 1).maybeSingle();
+  const cfg = (config.data ?? null) as KalshirustConfig | null;
+  const since = cfg?.shown_since ?? null;
+  const newest = (limit = 400) => {
+    const q = db
+      .from('kalshirust_events')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    return since ? q.gte('created_at', since) : q;
+  };
+  const [events, closes, tradeRows, btSettles, btSignals, reconcile, hermes] = await Promise.all([
+    newest().neq('source', 'backtest'),
+    newest(LEDGER_WINDOWS)
+      .eq('kind', 'status')
+      .eq('source', 'bot')
+      .eq('seconds_to_close', 0)
+      .like('message', 'settled %'),
+    newest().in('kind', ['signal', 'settle']).neq('source', 'backtest'),
+    newest().eq('source', 'backtest').eq('kind', 'settle'),
+    newest().eq('source', 'backtest').eq('kind', 'signal'),
+    newest(1).eq('kind', 'reconcile'),
+    newest(1000)
+      .in('kind', ['signal', 'settle'])
+      .eq('source', 'shadow')
+      .like('client_order_id', 'shadow-hermes-%'),
+  ]);
   const failed = [config, events, closes, tradeRows, btSettles, btSignals, reconcile, hermes].find(
     (r) => r.error,
   )?.error;
@@ -48,7 +55,6 @@ export async function GET() {
     return NextResponse.json({ error: missing ? MISSING : failed.message }, { status: 500 });
   }
 
-  const cfg = (config.data ?? null) as KalshirustConfig | null;
   const live = new Map<string, KalshirustEvent>();
   const rows = [
     ...(events.data ?? []),
@@ -68,6 +74,7 @@ export async function GET() {
         hostStatus: cfg?.host_status ?? null,
         hostSeenAt: cfg?.host_seen_at ?? null,
         botStartedAt: cfg?.bot_started_at ?? null,
+        shownSince: since,
       },
       ...summarize(onRecord([...live.values()])),
       hermesTrades: summarize(onRecord((hermes.data ?? []) as KalshirustEvent[])).trades,
