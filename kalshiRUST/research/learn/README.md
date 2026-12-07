@@ -27,6 +27,8 @@ every level. Read ../../STRATEGY.md for the whole record before testing anything
   candles to the CSVs. `learn.js` runs it first; it is safe to rerun.
 - `learn.js`: refresh, rebuild `features.json`, re-score every rule in `rules.json` on train / test / last 7 days, measure every
   live and paper rule in the bot's trade log against its own win estimate, scan the comeback constants against their neighbours,
-  and write `REPORT.md`. Cron runs it at :07 every hour as the `hermes` user; `learn.log` keeps one line per run.
+  and write `REPORT.md`. Cron runs it every 15 minutes as the `hermes` user; `learn.log` keeps one line per run.
+- `tune.js`: Hermes's tune gate (`ssh <vps> tune` and `status`). It replays a proposal for the bot's `hermes` paper rule and
+  writes `/var/lib/kalshirust-hermes/tune.json` only when the proposal passes the gates; HERMES.md has the format.
 - `backtest.js --rules f.json` scores any rules file against the cached features (seconds, not minutes). This is what
   `ssh <vps> score` runs.

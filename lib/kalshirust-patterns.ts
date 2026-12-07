@@ -207,13 +207,17 @@ export function breakdowns(trades: Trade[]): Breakdowns {
 
 const PAPER_IDEAS = [
   {
+    key: 'paper comeback8',
+    label: 'Comeback variant: the same at 8¢+ above the ask (paper only, from Dec 7)',
+  },
+  {
     key: 'paper comeback',
     label:
       'Comeback: trailing side 10–29¢ the chart rates 10¢+ above its ask, once BTC turns; stake doubled on a strong turn (from Dec 6)',
   },
   {
-    key: 'paper comeback8',
-    label: 'Comeback variant: the same at 8¢+ above the ask (paper only, from Dec 7)',
+    key: 'paper hermes',
+    label: 'Hermes: the comeback on constants the research agent tunes (paper only, from Dec 7)',
   },
   { key: 'paper favourite at the ask', label: 'Favourite, bought at the ask' },
   { key: 'paper favourite resting bid', label: 'Favourite, resting bid filled' },

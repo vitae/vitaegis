@@ -378,3 +378,15 @@ the Dec 6 rule for the before and after.
 window: it repeats up to its own cap of 8 a side, inside the daily stop. With LIVE_TRADING on and a funded account
 that is $5 or $10 an entry, up to $80 a side in a window before the $50 daily stop ends the day. The account is
 unfunded today, so all of this is on paper until it is funded.
+
+## Dec 7, night: Hermes gets a paper rule it tunes itself
+
+Hermes (the research agent on the second box) already read the trade log every hour; what it lacked was a way to act on
+it. The bot now runs a paper rule named `hermes`: the comeback idea on constants read at the start of every window from
+`/var/lib/kalshirust-hermes/tune.json` (`HermesTune` in `src/main.rs`; every value clamped again by the bot; no file, no
+rule; no live switch). Hermes writes that file only through `ssh kalshi-bot tune`, which runs `research/learn/tune.js` as
+the unprivileged `hermes` user: the proposal is replayed over the harness at the ask and at +1c and is accepted only with
+100+ entries in each half, $0.50+ per $5 staked at +1c in each half and the last 7 days positive. An accepted tune holds
+3 hours. `status` and REPORT.md show each tune's paper record beside the live comeback's over the same period, and count
+the proposals, because every proposal is another look at the same replay data. The learn loop now runs every 15 minutes.
+The first tune is the live comeback's constants. Hermes proposes; the paper book decides; the owner changes the live rule.

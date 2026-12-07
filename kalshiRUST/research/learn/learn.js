@@ -69,13 +69,16 @@ if (cbAll) { const a = cbAll; const z = a.v > 0 ? (a.w - a.e) / Math.sqrt(a.v) :
 const scanTable = ['| edge >= | ask | turn | train | test | last 7 days | days + | $ per entry |', '|---|---|---|---|---|---|---|---|',
   ...scan.map(({ p, g, daysPos, days, perEntry }) => `| ${p.m}c | 10-${p.askMax}c | r1 > ${p.turn}% | ${bt.fmt(g.train)} | ${bt.fmt(g.test)} | ${bt.fmt(g.recent)} | ${daysPos}/${days} | ${perEntry >= 0 ? '+' : ''}$${perEntry.toFixed(2)}${live(p) ? ' **(live)**' : paper8(p) ? ' **(paper comeback8)**' : p.rules === false ? ' (Dec 6 live rule, before the skip and stake rules)' : ''} |`)].join('\n');
 
+// ---- Hermes's paper rule: the tune in force and its paper record beside the live rule's
+let hermesStatus = ''; try { hermesStatus = require('./tune.js').status(); } catch (e) { hermesStatus = 'tune status unavailable: ' + e.message; }
+
 // ---- the report
 const now = new Date().toISOString().slice(0, 16) + 'Z';
 const ruleTable = ['| rule | train, first entry a window | test | last 7 days | test, every entry | last 7 days, every entry |', '|---|---|---|---|---|---|',
   ...results.map((x) => x.error ? `| ${x.name} | ERROR ${x.error} | | | | |` : `| ${x.name} | ${bt.fmt(x.s.train.first)} | ${bt.fmt(x.s.test.first)} | ${bt.fmt(x.s.recent.first)} | ${bt.fmt(x.s.test.all)} | ${bt.fmt(x.s.recent.all)} |`)].join('\n');
 const report = `# KALSHIRUST learn loop, ${now}
 
-Rebuilt every hour at :07 from the bot's own logs. Nothing here trades. HERMES.md says how to use it.
+Rebuilt every 15 minutes from the bot's own logs. Nothing here trades. HERMES.md says how to use it.
 
 **Data:** ${cov.quotes} quotes over ${cov.windows} settled windows, ${cov.first} to ${cov.last}. Train ${cov.train} windows (before Nov 24), test ${cov.test}, last ${bt.RECENT_DAYS} days ${cov.recent}.
 Refresh: ${refreshNote.replace(/\n/g, '; ')}.
@@ -90,6 +93,13 @@ Columns are trades, win rate and profit. "Expected" averages each trade's own wi
 one (comeback, chart, settle), otherwise the price paid, which is what the market expected. z is how many standard deviations the won
 count sits from it. A rule that wins less than its estimate over 100+ trades is mispriced, not unlucky; one that wins more than the
 price paid but loses money is being paid too little for its wins (the lead idea).
+
+## Hermes's paper rule
+
+The bot runs one paper rule ("hermes") on constants Hermes sends through "tune": a proposal is replayed here and reaches the bot
+only if it passes the gates (100+ entries in each half, $0.50 or more per $5 staked at +1c in each half, the last 7 days positive).
+
+${hermesStatus}
 
 ## The comeback constants against their neighbours
 

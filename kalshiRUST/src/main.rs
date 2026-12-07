@@ -179,6 +179,11 @@ const COMEBACK_STRONG_RANGE_POS: f64 = 0.2;
 const COMEBACK_STRONG_STREAK: i64 = 3;
 const COMEBACK_STRONG_CALM_RATIO: f64 = 0.8;
 const COMEBACK_STRONG_STAKE_MULT: f64 = 2.0;
+/// Hermes's paper rule: the comeback with constants Hermes (the research agent on the other box) last got past the
+/// replay gates in `research/learn/tune.js`. The file is written by the unprivileged `hermes` user on this box, read at
+/// the start of every window, and every value is clamped here whatever the file says. Paper only (rule "hermes"): it
+/// has no live switch, so the worst a bad tune can do is a bad paper record. No file, no rule.
+const HERMES_TUNE_PATH: &str = "/var/lib/kalshirust-hermes/tune.json";
 /// Three paper ideas from the Dec 6 study of 896 leader entries (Supabase quotes Nov 2 to Dec 6, picked on Nov 2-20,
 /// scored on Nov 20-Dec 6, $5 at the ask plus 1c, after fees). The leader is the side asking 55c to 80c with BTC
 /// 0.12% or more past the strike its way and 5 to 14.5 minutes left.
@@ -695,16 +700,60 @@ fn chart_entry(yes_bid: f64, yes_ask: f64, spot: f64, strike: f64, secs_left: f6
     Some(models::Edge { side, price, cents: models::ev_cents(p_up, side, price), p_yes: p_up })
 }
 
+#[derive(Debug, Clone, PartialEq)]
+struct HermesTune {
+    version: String,
+    min_edge: f64,
+    min_price: f64,
+    max_price: f64,
+    min_secs: f64,
+    max_secs: f64,
+    max_per_side: u32,
+    skip_range_pos: f64,
+    strong_mult: f64,
+    need_turn: bool,
+    quiet_hours: Vec<u32>,
+}
+
+/// Hermes's tune from its file: `{"version": "...", "params": {"min_edge_c": 10, "min_ask_c": 10, "max_ask_c": 29,
+/// "min_secs": 120, "max_secs": 600, "cap_per_side": 8, "skip_range_pos": 0.8, "strong_mult": 2, "need_turn": true,
+/// "quiet_hours": [22, 23]}}`. A missing number or an empty band is no tune; everything else is clamped.
+fn hermes_tune_from_json(txt: &str) -> Option<HermesTune> {
+    let v: serde_json::Value = serde_json::from_str(txt).ok()?;
+    let p = v.get("params")?;
+    let num = |k: &str, lo: f64, hi: f64| p.get(k).and_then(|x| x.as_f64()).filter(|x| x.is_finite()).map(|x| x.clamp(lo, hi));
+    let t = HermesTune {
+        version: v.get("version").and_then(|x| x.as_str()).unwrap_or("?").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(24).collect(),
+        min_edge: num("min_edge_c", 5.0, 25.0)? / 100.0,
+        min_price: num("min_ask_c", 5.0, 30.0)? / 100.0,
+        max_price: num("max_ask_c", 15.0, 60.0)? / 100.0,
+        min_secs: num("min_secs", 60.0, 400.0)?,
+        max_secs: num("max_secs", 200.0, 840.0)?,
+        max_per_side: num("cap_per_side", 1.0, 12.0)? as u32,
+        skip_range_pos: num("skip_range_pos", 0.5, 1.01)?,
+        strong_mult: num("strong_mult", 1.0, 3.0)?,
+        need_turn: p.get("need_turn").and_then(|x| x.as_bool()).unwrap_or(true),
+        quiet_hours: p.get("quiet_hours").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|h| h.as_u64()).filter(|h| *h < 24).map(|h| h as u32).take(12).collect()).unwrap_or_default(),
+    };
+    (t.max_price > t.min_price && t.max_secs > t.min_secs).then_some(t)
+}
+
 /// What the comeback idea buys at this quote: the trailing side asking 10c to 49c that the walk rates 10c or more
 /// above its ask, once BTC has turned its way. `sigma` is BTC's volatility per square-root second over the last
 /// 15 minutes; `turn` is BTC's log return over the last minute, which must point toward the side bought. `min_edge`
 /// and `max_price` are the rule's constants: the live rule's or the paper variant's.
 fn comeback_entry(yes_bid: f64, yes_ask: f64, spot: f64, strike: f64, secs_left: f64, sigma: f64, turn: f64, min_edge: f64, max_price: f64) -> Option<models::Edge> {
+    comeback_entry_in(yes_bid, yes_ask, spot, strike, secs_left, sigma, turn, min_edge, COMEBACK_MIN_PRICE, max_price)
+}
+
+/// `comeback_entry` with the bottom of the ask band chosen too (Hermes's rule tunes it).
+#[allow(clippy::too_many_arguments)]
+fn comeback_entry_in(yes_bid: f64, yes_ask: f64, spot: f64, strike: f64, secs_left: f64, sigma: f64, turn: f64, min_edge: f64, min_price: f64, max_price: f64) -> Option<models::Edge> {
     if !(spot > 0.0 && strike > 0.0 && sigma > 0.0 && secs_left > 0.0) {
         return None;
     }
     let p_up = models::norm_cdf((spot / strike).ln() / (sigma * secs_left.sqrt()));
-    let in_band = |p: f64| p >= COMEBACK_MIN_PRICE - 1e-9 && p <= max_price + 1e-9;
+    let in_band = |p: f64| p >= min_price - 1e-9 && p <= max_price + 1e-9;
     let no_ask = 1.0 - yes_bid;
     let (side, price) = if in_band(yes_ask) && p_up - yes_ask >= min_edge - 1e-9 && turn > 0.0 {
         (Side::Yes, yes_ask)
@@ -747,8 +796,13 @@ fn range_position(side: Side, spot: f64, lo: f64, hi: f64) -> Option<f64> {
 /// (low, high) of minute closes, `streak` the signed run of minute closes, `sigma15` and `sigma60` the two volatility
 /// estimates per square-root second. Returns (skip, strong).
 fn comeback_setup(side: Side, spot: f64, range: Option<(f64, f64)>, streak: Option<i64>, sigma15: Option<f64>, sigma60: Option<f64>) -> (bool, bool) {
+    comeback_setup_at(side, spot, range, streak, sigma15, sigma60, COMEBACK_SKIP_RANGE_POS)
+}
+
+/// `comeback_setup` with the skip line chosen (Hermes's rule tunes it; above 1 it never skips).
+fn comeback_setup_at(side: Side, spot: f64, range: Option<(f64, f64)>, streak: Option<i64>, sigma15: Option<f64>, sigma60: Option<f64>, skip_pos: f64) -> (bool, bool) {
     let pos = range.and_then(|(lo, hi)| range_position(side, spot, lo, hi));
-    let skip = pos.map_or(false, |p| p >= COMEBACK_SKIP_RANGE_POS);
+    let skip = pos.map_or(false, |p| p >= skip_pos);
     let with = streak.map_or(0, |s| match side { Side::Yes => s, Side::No => -s });
     let calm = sigma15.zip(sigma60).map_or(false, |(a, b)| b > 0.0 && a / b < COMEBACK_STRONG_CALM_RATIO);
     let strong = with >= COMEBACK_STRONG_STREAK || pos.map_or(false, |p| p < COMEBACK_STRONG_RANGE_POS) || calm;
@@ -1553,6 +1607,12 @@ async fn run_window(
     let mut comeback_n: (u32, u32) = (0, 0);
     let mut comeback8_last: Option<i64> = None;
     let mut comeback8_n: (u32, u32) = (0, 0);
+    let hermes = fs::read_to_string(env::var("HERMES_TUNE_PATH").unwrap_or_else(|_| HERMES_TUNE_PATH.into())).ok().and_then(|t| hermes_tune_from_json(&t));
+    if let Some(t) = &hermes {
+        println!("[HERMES] {} | paper rule, tune {}: {:.0}c+ of edge on asks {:.0}c to {:.0}c, {:.0}s to {:.0}s left, {} a side, skip above {:.2} of the hour's range, stake x{:.1} on a strong turn, turn {}, quiet hours {:?}", ticker, t.version, t.min_edge * 100.0, t.min_price * 100.0, t.max_price * 100.0, t.min_secs, t.max_secs, t.max_per_side, t.skip_range_pos, t.strong_mult, if t.need_turn { "needed" } else { "not needed" }, t.quiet_hours);
+    }
+    let mut hermes_last: Option<i64> = None;
+    let mut hermes_n: (u32, u32) = (0, 0);
     let mut crosses: (Option<bool>, u32) = (None, 0);
     let mut ideas: std::collections::HashMap<&'static str, (Option<i64>, f64, u32)> = std::collections::HashMap::new();
     let mut shadow_bid: Option<(Side, f64, i64)> = None;
@@ -1761,6 +1821,29 @@ async fn run_window(
                     let p_side = match edge.side { Side::Yes => edge.p_yes, Side::No => 1.0 - edge.p_yes };
                     let mult = if strong { COMEBACK_STRONG_STAKE_MULT } else { 1.0 };
                     shadow_at(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "comeback8", &format!("paper comeback8 | {}", comeback_detail(&edge, p_side, *n, strong)), SHADOW_DOLLARS * mult).await;
+                }
+            }
+        }
+
+        // ---- Hermes's paper rule: the comeback with the constants its research last got past the gates ---
+        if let Some(t) = hermes.as_ref() {
+            if rem >= t.min_secs && rem <= t.max_secs && !t.quiet_hours.contains(&comeback_hour) && hermes_last.map_or(true, |x| now - x >= COMEBACK_REPEAT_SECS) {
+                let (sigma, turn, sigma60, range60, streak) = { let v = ctx.vol.lock().unwrap(); (v.sigma_per_sec_over(now, COMEBACK_VOL_MINUTES, COMEBACK_MIN_RETURNS), v.momentum(COMEBACK_TURN_SECS), v.sigma_per_sec_over(now, COMEBACK_RANGE_MINUTES, COMEBACK_RANGE_MIN_CLOSES), v.range_over(now, COMEBACK_RANGE_MINUTES, COMEBACK_RANGE_MIN_CLOSES), v.streak(now)) };
+                let entry = yes_bid.zip(yes_ask).zip(sigma).zip(turn).and_then(|(((bid, ask), s), m)| {
+                    let at = |m: f64| comeback_entry_in(bid, ask, spot, strike, rem, s, m, t.min_edge, t.min_price, t.max_price);
+                    if t.need_turn { at(m) } else { at(1.0).or_else(|| at(-1.0)) }
+                });
+                if let Some(edge) = entry {
+                    let (skip, strong) = comeback_setup_at(edge.side, spot, range60, streak, sigma, sigma60, t.skip_range_pos);
+                    let n = match edge.side { Side::Yes => &mut hermes_n.0, Side::No => &mut hermes_n.1 };
+                    if !skip && *n < t.max_per_side {
+                        *n += 1;
+                        hermes_last = Some(now);
+                        let p_side = match edge.side { Side::Yes => edge.p_yes, Side::No => 1.0 - edge.p_yes };
+                        let mult = if strong { t.strong_mult } else { 1.0 };
+                        let note = format!("paper hermes | tune {} | {:.0}s left | chart gives it {:.0}% against an ask of {:.0}c | BTC {:+.3}% from the strike, turned {:+.3}% in the last minute | sigma {:.3}% a minute | entry {} this side{}", t.version, rem, p_side * 100.0, edge.price * 100.0, (spot / strike - 1.0) * 100.0, turn.unwrap_or(0.0) * 100.0, sigma.unwrap_or(0.0) * 60f64.sqrt() * 100.0, n, if strong && mult > 1.0 { format!(" | strong turn, stake x{:.1}", mult) } else { String::new() });
+                        shadow_at(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "hermes", &note, SHADOW_DOLLARS * mult).await;
+                    }
                 }
             }
         }
@@ -2702,6 +2785,23 @@ mod tests {
         assert!(comeback_entry(0.28, 0.29, 49_950.0, 50_000.0, 480.0, sigma, 0.0002, COMEBACK8_MIN_EDGE, COMEBACK8_MAX_PRICE).is_none(), "less than 8c above the ask");
         assert!(comeback_entry(0.59, 0.60, 50_050.0, 50_000.0, 480.0, sigma, -0.0002, COMEBACK8_MIN_EDGE, COMEBACK8_MAX_PRICE).is_none(), "a 40c ask is past the band");
         assert!(comeback_entry(0.69, 0.70, 50_050.0, 50_000.0, 480.0, sigma, -0.0002, COMEBACK_MIN_EDGE, COMEBACK_MAX_PRICE).is_none(), "a 30c ask is past the band since Dec 7");
+    }
+
+    #[test]
+    fn hermes_tune_is_clamped_and_needs_every_number() {
+        let txt = r#"{"version":"20261207-2100","params":{"min_edge_c":12,"min_ask_c":10,"max_ask_c":29,"min_secs":120,"max_secs":480,"cap_per_side":8,"skip_range_pos":0.8,"strong_mult":2,"need_turn":true,"quiet_hours":[22,23,99]}}"#;
+        let t = hermes_tune_from_json(txt).unwrap();
+        assert!((t.min_edge - 0.12).abs() < 1e-9 && (t.max_price - 0.29).abs() < 1e-9 && t.max_per_side == 8 && t.need_turn && t.quiet_hours == vec![22, 23] && t.version == "20261207-2100");
+        let wild = hermes_tune_from_json(&txt.replace("\"strong_mult\":2", "\"strong_mult\":50").replace("\"cap_per_side\":8", "\"cap_per_side\":500").replace("\"min_edge_c\":12", "\"min_edge_c\":-3").replace("\"max_ask_c\":29", "\"max_ask_c\":99")).unwrap();
+        assert!(wild.strong_mult == 3.0 && wild.max_per_side == 12 && (wild.min_edge - 0.05).abs() < 1e-9 && (wild.max_price - 0.60).abs() < 1e-9, "values outside the bounds are clamped");
+        assert!(hermes_tune_from_json(&txt.replace("\"min_secs\":120,", "")).is_none(), "a missing number is no tune");
+        assert!(hermes_tune_from_json(&txt.replace("\"min_ask_c\":10", "\"min_ask_c\":30").replace("\"max_ask_c\":29", "\"max_ask_c\":15")).is_none(), "an empty band is no tune");
+        assert!(hermes_tune_from_json("not json").is_none() && hermes_tune_from_json("{}").is_none());
+        // Without the turn the rule may buy either side; the band's floor is its own.
+        let sigma = 0.001 / 60f64.sqrt();
+        assert!(comeback_entry_in(0.24, 0.25, 49_950.0, 50_000.0, 480.0, sigma, 1.0, 0.10, 0.10, 0.29).is_some());
+        assert!(comeback_entry_in(0.24, 0.25, 49_950.0, 50_000.0, 480.0, sigma, 1.0, 0.10, 0.26, 0.29).is_none(), "under the band's floor");
+        assert_eq!(comeback_setup_at(Side::Yes, 49_900.0, Some((49_000.0, 50_000.0)), Some(1), None, None, 1.01), (false, false), "a skip line above 1 never skips");
     }
 
     #[test]
