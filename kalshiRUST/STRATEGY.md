@@ -390,3 +390,85 @@ the unprivileged `hermes` user: the proposal is replayed over the harness at the
 3 hours. `status` and REPORT.md show each tune's paper record beside the live comeback's over the same period, and count
 the proposals, because every proposal is another look at the same replay data. The learn loop now runs every 15 minutes.
 The first tune is the live comeback's constants. Hermes proposes; the paper book decides; the owner changes the live rule.
+
+## Dec 7, late: the $69.45 paper window, and what the replay says about trading more
+
+The window closing 21:30 UTC (11:15 to 11:30 Hawaii) on Dec 7 was the paper book's best so far: +$69.45 over eleven
+paper entries from the comeback, comeback8, hermes and pullback rules. The chart: the strike was 47,532.83; BTC drifted
+down from 21:18, flushed to 47,332 at 21:22 (0.42% under), then printed three rising minute closes (47,375, 47,403,
+47,441). At 21:25:45, with 255 s left and BTC 0.129% under the strike, the market still asked 19c for YES while the walk
+at the last 15 minutes' volatility (0.110% a minute) gave it 28%; the three closes made it a strong turn and the stake
+doubled. A second later BTC jumped to 47,517 (0.033% under, walk 44%, ask 24c) and the comeback and hermes rules bought
+too. BTC crossed the strike at 21:26 and closed at 47,645. Those three YES entries paid $102.81 on $29.56 staked.
+
+**The NO entries that followed.** Once BTC was above the strike, NO was the trailing side at 25c to 28c, the walk gave
+it 34% to 38%, and a one-minute move of -0.014% (a tenth of a one-minute sigma) counted as a turn its way. The three
+paper rules bought NO seven times between 21:26:46 and 21:27:53 and lost $35.69. Holding both sides of one window is a
+hedge: it caps the four-to-one payout the rule exists for. The live comeback already refuses an entry against the side
+it holds in the window (`window_side`); the paper rules did not. They now do (`same_side_as_held` in `src/main.rs`,
+one held side per rule per window), so the paper record is the record of the rule as it trades live. Over all paper
+comeback entries since Dec 6 the entries against a held side were 10, won 3, lost $9.57.
+
+**Why none of it was live.** The bot has run with LIVE_TRADING=true all day, but Kalshi's balance breakdown shows the
+$59 deposit on exchange 0 and $0.01 on exchange 2, where KXBTC15M trades (see the Dec 5 note). Every window it logs
+that it is waiting for a $5 deposit on that balance. Moving the money to the BTC balance is the only step between the
+paper comeback and the live one.
+
+**Cuts tested and not taken.** The owner asked for sharper entries near the strike and no limit on repeats in a window
+that is going to win. Two days of paper (105 entries) said entries with BTC 0.30% or more from the strike lost (1 of 21
+won, -$71) and entries with 7 to 10 minutes left lost (2 of 16, -$61). The replay over all 1,691 windows
+(`ssh` to the bot box, `sudo -u hermes node backtest.js --rules` in the comeback_study folder) disagrees: the far entries
+made +$353 on the test half and +$379 over the last 7 days, and the 7-to-10-minute entries were flat (+$9, +$30). Neither
+cut is in. A minimum size for the one-minute turn (a quarter of a one-minute sigma) also lost money against the plain
+rule (+$782 against +$1,014 on the test half). On repeats: the four windows that hit the cap of 8 a side since Dec 6 all
+lost every leg (-$166); the winning windows ended at 4 to 6 legs on their own, because once BTC crosses the strike the
+ask leaves the 10c to 29c band. More repeats would have added losers only. The entries that do carry a high win rate are
+the strong turns (three closes toward the side, or the bottom fifth of the hour's range, or calming volatility): 43 test
+entries won 51% at about 20c, +$370, and the last 7 days 36 entries, 50%, +$327. Their stake is already doubled and
+scales with the balance (15% of it, capped at $5, times 2); a bigger bankroll is what buys more of them.
+
+**Repeats and stake, replayed window by window (Dec 7, late).** The owner's rule: no repeat cap when the win is likely,
+and the likelier the win, the more to risk. A per-window replay of the live comeback (cap, strong x2, held-side guard,
+15 s between legs; `research/learn` harness data, 1,692 windows, scratch script `capsim.js`) and Hermes's own cap study
+(`comeback_cap.py`, Dec 7) say the same thing about the cap:
+
+| Variant | Test half | Worst window | Last 7 days |
+|---|---|---|---|
+| cap 8, strong x2 (live) | 188 legs, 73 windows, +$1,351 | -$83 | +$1,273 |
+| cap 4 | +$975 | -$42 | +$881 |
+| cap 16 or no cap | +$1,289 | -$114 | +$1,210 |
+| cap 8, strong x3 | +$1,846 | -$124 | +$1,707 |
+| cap 8, strong x4 | +$2,341 | -$165 | +$2,142 |
+| cap 8, strong x2, quarter Kelly on $100 | +$1,463 | -$83 | +$1,381 |
+| cap 8, strong x2, half Kelly on $100 | +$2,397 | -$132 | +$2,236 |
+| strong turns only, cap 8, $5 flat | 57 legs, 49% won, +$508 on $285 | -$41 | +$435 |
+
+Legs 5 to 8 carry the profit (cap 4 gives up $376 of it); legs past 8 lose on every variant, and only 4 of 73 test
+windows ever reach them, so the cap stays at 8. What does scale is the stake on the entries the walk rates higher:
+every variant that bets more on the likelier entries makes more, and its worst window grows in step. Adopted: a live
+comeback entry stakes the larger of the mode's stake and COMEBACK_KELLY (default 0.25) of the Kelly stake on the walk's
+edge over the balance, times 2 on a strong turn (`comeback_stake` in `src/main.rs`). At $40 that is still $5 and $10
+(a quarter of Kelly on a 45% walk against 20c is $3.13); it takes over as the balance grows ($15.63 at $200), so the
+account's own growth is what raises the bets. Hermes's study adds a warning the replay cannot see: of the 8 window-sides
+that hit the cap over both halves, 4 won (+$757) and 4 lost (-$164), and the middle third of the sample lost all three
+of its capped windows, so a capped window is a coin flip for about $40 a side at $5 flat, more at the Kelly stake.
+
+**Dec 7, later:** the owner set the strong-turn multiplier to x3 (`COMEBACK_STRONG_STAKE_MULT`), knowing the worst replay window goes from -$83 to -$124.
+
+**Dec 7, later: the big stake only near the strike.** The owner asked that the bigger bets go only where the win is
+sure. The strong-turn entries split by distance on the per-window replay (both halves, cap 8, guard):
+
+| Strong turn, BTC from strike | Legs | Won | P&L | Per $5 leg |
+|---|---|---|---|---|
+| under 0.10% | 87 | 46% | +$532 | $6.11 |
+| 0.10 to 0.20% | 20 | 55% | +$228 | $11.38 |
+| 0.20 to 0.30% | 6 | 50% | +$40 | $6.66 |
+| 0.30% or more | 21 | 29% | +$116 | $5.53 (test half 25%, $3.82) |
+
+A strong turn 0.30% or more from the strike wins no more often than a plain entry (25-29%), so it now stakes the base:
+the x3 multiplier and the Kelly uplift apply only within 0.30% (`COMEBACK_STRONG_MAX_DIST`, `comeback_near`). By sign,
+the bottom fifth of the hour's range (50% of 46 legs) and calming volatility (50% of 30) beat the streak alone (38% of
+58); two signs at once won 8 of 9 legs, too few to size on yet. Strong legs 5 to 8 won 67% of 21, the first strong leg
+32% of 66, which is why the repeats stay. Two plain-entry notes for Hermes, not acted on: plain entries 0.10 to 0.20%
+from the strike lost on both halves (74 legs, 14% won, -$115) while the bands either side made money, and plain entries
+under 0.10% were flat on the test half (40 legs, -$1).

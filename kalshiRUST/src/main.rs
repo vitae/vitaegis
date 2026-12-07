@@ -178,7 +178,18 @@ const COMEBACK_SKIP_RANGE_POS: f64 = 0.8;
 const COMEBACK_STRONG_RANGE_POS: f64 = 0.2;
 const COMEBACK_STRONG_STREAK: i64 = 3;
 const COMEBACK_STRONG_CALM_RATIO: f64 = 0.8;
-const COMEBACK_STRONG_STAKE_MULT: f64 = 2.0;
+/// A strong turn earns its bigger stake only with BTC within this share of the strike. Per-window replay, Dec 7: strong
+/// entries inside 0.30% won 46-78% of legs by distance band (113 legs, +$800 over both halves); strong entries 0.30% or
+/// more away won 29% (21 legs, 25% on the test half), no better than a plain entry, so they stake the base.
+const COMEBACK_STRONG_MAX_DIST: f64 = 0.003;
+/// Raised from 2 to 3 on Dec 7 at the owner's call: test half +$1,846 against +$1,351, worst window -$124 against -$83.
+const COMEBACK_STRONG_STAKE_MULT: f64 = 3.0;
+/// A live comeback entry stakes the larger of the mode's stake and this share of the Kelly stake on the walk's edge,
+/// `(p - price) / (1 - price)`, over the balance; the strong-turn multiplier applies on top. The owner's rule (Dec 7):
+/// the likelier the win, the more is risked. Per-window replay over 1,692 windows, cap 8, strong x2, held-side guard:
+/// flat $5 made +$1,351 on the test half (worst window -$83); a quarter of Kelly on a $100 bankroll +$1,463 (worst -$83);
+/// half Kelly +$2,397 (worst -$132). Removing the cap lost money on every variant. COMEBACK_KELLY in .env; 0 turns it off.
+const COMEBACK_KELLY_DEFAULT: f64 = 0.25;
 /// Hermes's paper rule: the comeback with constants Hermes (the research agent on the other box) last got past the
 /// replay gates in `research/learn/tune.js`. The file is written by the unprivileged `hermes` user on this box, read at
 /// the start of every window, and every value is clamped here whatever the file says. Paper only (rule "hermes"): it
@@ -362,6 +373,8 @@ struct Ctx {
     total_loss_limit: f64,
     /// Share of the balance a live trade may use; see STAKE_FRACTION_DEFAULT.
     stake_fraction: f64,
+    /// Share of the Kelly stake a live comeback entry may use; see COMEBACK_KELLY_DEFAULT.
+    comeback_kelly: f64,
     /// The Kalshi balance, read at startup and again at every window when live.
     balance: std::sync::Mutex<f64>,
     /// Strikes of recent windows for the hour trend.
@@ -524,6 +537,18 @@ fn live_stake(max: f64, live: bool, fraction: f64, balance: f64) -> f64 {
         max.min(fraction * balance)
     } else {
         max
+    }
+}
+
+/// The dollars a comeback entry uses before the strong-turn multiplier: `base` (the mode's stake), or live, the larger
+/// of that and `kelly_fraction` of the Kelly stake on the walk's edge over the balance (COMEBACK_KELLY_DEFAULT). With no
+/// edge, or on paper, the base. The stake grows with the balance and with the walk's confidence, never below the base.
+fn comeback_stake(base: f64, kelly_fraction: f64, p_win: f64, price: f64, balance: f64, live: bool) -> f64 {
+    let kelly = (p_win - price) / (1.0 - price);
+    if live && kelly_fraction > 0.0 && kelly > 0.0 && balance > 0.0 {
+        base.max(kelly_fraction * kelly * balance)
+    } else {
+        base
     }
 }
 
@@ -807,6 +832,20 @@ fn comeback_setup_at(side: Side, spot: f64, range: Option<(f64, f64)>, streak: O
     let calm = sigma15.zip(sigma60).map_or(false, |(a, b)| b > 0.0 && a / b < COMEBACK_STRONG_CALM_RATIO);
     let strong = with >= COMEBACK_STRONG_STREAK || pos.map_or(false, |p| p < COMEBACK_STRONG_RANGE_POS) || calm;
     (skip, strong)
+}
+
+/// Whether a comeback rule may buy `side` in a window where it already holds `held`: never against its own position.
+/// Once BTC crosses the strike the other side becomes the trailing side and the walk rates it too, but buying it hedges
+/// the position the rule is paid for and gives back the four-to-one payout. Dec 7: of the paper comeback's entries
+/// since Dec 6, the 10 placed against a side already held won 3 and lost $9.57; in the 21:30 UTC window the three
+/// paper rules gave back $35.69 of a $105 YES win on NO at 18c to 28c. The live rule already skips them (`window_side`).
+fn same_side_as_held(held: Option<Side>, side: Side) -> bool {
+    held.map_or(true, |h| h == side)
+}
+
+/// Whether BTC is close enough to the strike for a strong turn to take the bigger stake (COMEBACK_STRONG_MAX_DIST).
+fn comeback_near(spot: f64, strike: f64) -> bool {
+    spot > 0.0 && strike > 0.0 && (spot / strike - 1.0).abs() < COMEBACK_STRONG_MAX_DIST
 }
 
 /// The late idea: the leader asking up to 98c with 75 s to 4 minutes left and BTC LATE_MIN_Z sigmas or more past
@@ -1174,6 +1213,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut bankroll: f64 = env::var("BANKROLL_DOLLARS").ok().and_then(|v| v.parse().ok()).unwrap_or(100.0);
     let daily_loss_limit: f64 = env::var("DAILY_LOSS_LIMIT_DOLLARS").ok().and_then(|v| v.parse().ok()).unwrap_or(30.0);
     let stake_fraction: f64 = env::var("STAKE_FRACTION").ok().and_then(|v| v.parse().ok()).unwrap_or(STAKE_FRACTION_DEFAULT);
+    let comeback_kelly: f64 = env::var("COMEBACK_KELLY").ok().and_then(|v| v.parse().ok()).unwrap_or(COMEBACK_KELLY_DEFAULT);
     let total_loss_limit: f64 = env::var("TOTAL_LOSS_LIMIT_DOLLARS").ok().and_then(|v| v.parse().ok()).unwrap_or(TOTAL_LOSS_LIMIT_DEFAULT);
     let supa = Supa::from_env(&client);
     if supa.is_none() {
@@ -1252,6 +1292,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         daily_loss_limit,
         total_loss_limit,
         stake_fraction,
+        comeback_kelly,
         balance: std::sync::Mutex::new(balance),
         strikes: std::sync::Mutex::new(strikes),
     });
@@ -1605,8 +1646,11 @@ async fn run_window(
     let mut shadow_done: std::collections::HashSet<&'static str> = std::collections::HashSet::new();
     let mut comeback_last: Option<i64> = None;
     let mut comeback_n: (u32, u32) = (0, 0);
+    let mut comeback_paper_side: Option<Side> = None;
     let mut comeback8_last: Option<i64> = None;
     let mut comeback8_n: (u32, u32) = (0, 0);
+    let mut comeback8_side: Option<Side> = None;
+    let mut hermes_side: Option<Side> = None;
     let hermes = fs::read_to_string(env::var("HERMES_TUNE_PATH").unwrap_or_else(|_| HERMES_TUNE_PATH.into())).ok().and_then(|t| hermes_tune_from_json(&t));
     if let Some(t) = &hermes {
         println!("[HERMES] {} | paper rule, tune {}: {:.0}c+ of edge on asks {:.0}c to {:.0}c, {:.0}s to {:.0}s left, {} a side, skip above {:.2} of the hour's range, stake x{:.1} on a strong turn, turn {}, quiet hours {:?}", ticker, t.version, t.min_edge * 100.0, t.min_price * 100.0, t.max_price * 100.0, t.min_secs, t.max_secs, t.max_per_side, t.skip_range_pos, t.strong_mult, if t.need_turn { "needed" } else { "not needed" }, t.quiet_hours);
@@ -1776,27 +1820,33 @@ async fn run_window(
         let comeback_open = rem >= COMEBACK_MIN_SECS_LEFT && rem <= COMEBACK_MAX_SECS_LEFT && !COMEBACK_QUIET_HOURS_UTC.contains(&comeback_hour);
         let (sigma, turn, sigma60, range60, streak) = if comeback_open { let v = ctx.vol.lock().unwrap(); (v.sigma_per_sec_over(now, COMEBACK_VOL_MINUTES, COMEBACK_MIN_RETURNS), v.momentum(COMEBACK_TURN_SECS), v.sigma_per_sec_over(now, COMEBACK_RANGE_MINUTES, COMEBACK_RANGE_MIN_CLOSES), v.range_over(now, COMEBACK_RANGE_MINUTES, COMEBACK_RANGE_MIN_CLOSES), v.streak(now)) } else { (None, None, None, None, None) };
         let comeback_detail = |edge: &models::Edge, p_side: f64, n: u32, strong: bool| format!("{:.0}s left | chart gives it {:.0}% against an ask of {:.0}c | BTC {:+.3}% from the strike, turned {:+.3}% its way in the last minute | sigma {:.3}% a minute | entry {} this side{}", rem, p_side * 100.0, edge.price * 100.0, (spot / strike - 1.0) * 100.0, turn.unwrap_or(0.0) * 100.0, sigma.unwrap_or(0.0) * 60f64.sqrt() * 100.0, n, if strong { format!(" | strong turn, stake x{:.0}", COMEBACK_STRONG_STAKE_MULT) } else { String::new() });
-        let comeback_read = |edge: &models::Edge| comeback_setup(edge.side, spot, range60, streak, sigma, sigma60);
+        let comeback_read = |edge: &models::Edge| { let (skip, strong) = comeback_setup(edge.side, spot, range60, streak, sigma, sigma60); (skip, strong && comeback_near(spot, strike)) };
         if adaptive.comeback_enabled && comeback_open && comeback_last.map_or(true, |t| now - t >= COMEBACK_REPEAT_SECS) {
             if let Some(edge) = yes_bid.zip(yes_ask).zip(sigma).zip(turn).and_then(|(((bid, ask), s), m)| comeback_entry(bid, ask, spot, strike, rem, s, m, COMEBACK_MIN_EDGE, COMEBACK_MAX_PRICE)) {
                 let (skip, strong) = comeback_read(&edge);
                 let n = match edge.side { Side::Yes => &mut comeback_n.0, Side::No => &mut comeback_n.1 };
+                let paper = !(COMEBACK_LIVE && ctx.is_live() && ctx.funded());
                 if skip {
                     println!("[COMEBACK] {} | {:.0}s left | {} @ {:.0}c skipped: BTC is in the top fifth of its hour's range against it", ticker, rem, edge.side.as_str().to_uppercase(), edge.price * 100.0);
+                } else if paper && !same_side_as_held(comeback_paper_side, edge.side) {
+                    println!("[COMEBACK] {} | {:.0}s left | paper {} @ {:.0}c is against the side already bought this window, skipped", ticker, rem, edge.side.as_str().to_uppercase(), edge.price * 100.0);
                 } else if *n < COMEBACK_MAX_PER_SIDE {
                     *n += 1;
                     comeback_last = Some(now);
                     let p_side = match edge.side { Side::Yes => edge.p_yes, Side::No => 1.0 - edge.p_yes };
                     let mult = if strong { COMEBACK_STRONG_STAKE_MULT } else { 1.0 };
                     let detail = comeback_detail(&edge, p_side, *n, strong);
-                    if !(COMEBACK_LIVE && ctx.is_live() && ctx.funded()) {
+                    if paper {
                         shadow_at(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "comeback", &format!("paper comeback | {}", detail), SHADOW_DOLLARS * mult).await;
+                        comeback_paper_side = Some(edge.side);
                     } else if window_side.map_or(false, |w| w != edge.side.as_str()) {
                         println!("[COMEBACK] {} | {:.0}s left | {} @ {:.0}c is against the trade already made, skipped", ticker, rem, edge.side.as_str().to_uppercase(), edge.price * 100.0);
                     } else {
                         let balance = *ctx.balance.lock().unwrap();
                         // The comeback repeats inside a window up to its own cap, so it is not held to the mode's bets per window.
-                        let dollars = live_stake(mode.max_order_dollars, ctx.is_live(), ctx.stake_fraction, balance) * mult;
+                        // The Kelly uplift, like the strong-turn stake, only with BTC near the strike (COMEBACK_STRONG_MAX_DIST).
+                        let kelly = if comeback_near(spot, strike) { ctx.comeback_kelly } else { 0.0 };
+                        let dollars = comeback_stake(live_stake(mode.max_order_dollars, ctx.is_live(), ctx.stake_fraction, balance), kelly, p_side, edge.price, balance, ctx.is_live()) * mult;
                         let allowed = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
                         if (dollars / edge.price).floor() >= 1.0 && allowed {
                             if enter(ctx, &ticker, strike, close_ts, spot, edge.p_yes, edge.p_yes, 0.0, edge, dollars, "BTC 15 min (comeback)", "comeback", &format!("comeback | {}", detail)).await {
@@ -1815,12 +1865,13 @@ async fn run_window(
             if let Some(edge) = yes_bid.zip(yes_ask).zip(sigma).zip(turn).and_then(|(((bid, ask), s), m)| comeback_entry(bid, ask, spot, strike, rem, s, m, COMEBACK8_MIN_EDGE, COMEBACK8_MAX_PRICE)) {
                 let (skip, strong) = comeback_read(&edge);
                 let n = match edge.side { Side::Yes => &mut comeback8_n.0, Side::No => &mut comeback8_n.1 };
-                if !skip && *n < COMEBACK_MAX_PER_SIDE {
+                if !skip && same_side_as_held(comeback8_side, edge.side) && *n < COMEBACK_MAX_PER_SIDE {
                     *n += 1;
                     comeback8_last = Some(now);
                     let p_side = match edge.side { Side::Yes => edge.p_yes, Side::No => 1.0 - edge.p_yes };
                     let mult = if strong { COMEBACK_STRONG_STAKE_MULT } else { 1.0 };
                     shadow_at(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "comeback8", &format!("paper comeback8 | {}", comeback_detail(&edge, p_side, *n, strong)), SHADOW_DOLLARS * mult).await;
+                    comeback8_side = Some(edge.side);
                 }
             }
         }
@@ -1835,10 +1886,12 @@ async fn run_window(
                 });
                 if let Some(edge) = entry {
                     let (skip, strong) = comeback_setup_at(edge.side, spot, range60, streak, sigma, sigma60, t.skip_range_pos);
+                    let strong = strong && comeback_near(spot, strike);
                     let n = match edge.side { Side::Yes => &mut hermes_n.0, Side::No => &mut hermes_n.1 };
-                    if !skip && *n < t.max_per_side {
+                    if !skip && same_side_as_held(hermes_side, edge.side) && *n < t.max_per_side {
                         *n += 1;
                         hermes_last = Some(now);
+                        hermes_side = Some(edge.side);
                         let p_side = match edge.side { Side::Yes => edge.p_yes, Side::No => 1.0 - edge.p_yes };
                         let mult = if strong { t.strong_mult } else { 1.0 };
                         let note = format!("paper hermes | tune {} | {:.0}s left | chart gives it {:.0}% against an ask of {:.0}c | BTC {:+.3}% from the strike, turned {:+.3}% in the last minute | sigma {:.3}% a minute | entry {} this side{}", t.version, rem, p_side * 100.0, edge.price * 100.0, (spot / strike - 1.0) * 100.0, turn.unwrap_or(0.0) * 100.0, sigma.unwrap_or(0.0) * 60f64.sqrt() * 100.0, n, if strong && mult > 1.0 { format!(" | strong turn, stake x{:.1}", mult) } else { String::new() });
@@ -2819,6 +2872,35 @@ mod tests {
         assert_eq!(comeback_setup(Side::Yes, 49_500.0, range, Some(2), Some(0.7), Some(1.0)), (false, true), "volatility calming to 0.7 of the hour's");
         assert_eq!(comeback_setup(Side::Yes, 49_500.0, range, Some(2), Some(0.9), Some(1.0)), (false, false));
         assert_eq!(comeback_setup(Side::Yes, 49_500.0, None, None, None, None), (false, false), "no chart history: plain entry");
+    }
+
+    #[test]
+    fn a_strong_turn_only_counts_near_the_strike() {
+        assert!(comeback_near(49_900.0, 50_000.0), "0.20% under the strike");
+        assert!(comeback_near(50_140.0, 50_000.0), "0.28% over");
+        assert!(!comeback_near(49_840.0, 50_000.0), "0.32% away stakes the base");
+        assert!(!comeback_near(0.0, 50_000.0));
+    }
+
+    #[test]
+    fn the_comeback_stakes_more_the_likelier_the_win() {
+        // Walk 45% against a 20c ask: Kelly 0.3125 of the balance. A quarter of it on $40 is $3.13, so the $5 base stands;
+        // on $200 it is $15.63 and takes over. No edge, or paper, keeps the base.
+        assert_eq!(comeback_stake(5.0, 0.25, 0.45, 0.20, 40.0, true), 5.0);
+        assert!((comeback_stake(5.0, 0.25, 0.45, 0.20, 200.0, true) - 15.625).abs() < 1e-9);
+        assert!(comeback_stake(5.0, 0.25, 0.30, 0.20, 200.0, true) < comeback_stake(5.0, 0.25, 0.45, 0.20, 200.0, true), "a likelier win stakes more");
+        assert_eq!(comeback_stake(5.0, 0.25, 0.15, 0.20, 200.0, true), 5.0, "no edge, no Kelly stake");
+        assert_eq!(comeback_stake(5.0, 0.0, 0.45, 0.20, 200.0, true), 5.0, "COMEBACK_KELLY=0 turns it off");
+        assert_eq!(comeback_stake(5.0, 0.25, 0.45, 0.20, 200.0, false), 5.0, "paper stakes the base");
+    }
+
+    #[test]
+    fn a_comeback_rule_never_buys_against_the_side_it_holds() {
+        assert!(same_side_as_held(None, Side::Yes), "the first entry of a window is free");
+        assert!(same_side_as_held(None, Side::No));
+        assert!(same_side_as_held(Some(Side::Yes), Side::Yes), "repeats on the held side go on");
+        assert!(!same_side_as_held(Some(Side::Yes), Side::No), "NO after YES is a hedge, not a trade");
+        assert!(!same_side_as_held(Some(Side::No), Side::Yes));
     }
 
     #[test]
