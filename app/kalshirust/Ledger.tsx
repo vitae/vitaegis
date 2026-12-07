@@ -64,6 +64,7 @@ const HEADS: { label: string; right?: boolean }[] = [
   { label: 'Settled', right: true },
   { label: 'Side' },
   { label: 'Closed' },
+  { label: 'Expected win', right: true },
   { label: 'Profit / loss', right: true },
   { label: 'Bought at' },
   { label: 'Bet', right: true },
@@ -71,6 +72,12 @@ const HEADS: { label: string; right?: boolean }[] = [
 ];
 
 const cell = 'whitespace-nowrap px-3 py-2';
+
+/** What a bet pays if its side wins, after Kalshi's fee; null without a price or a count. */
+function expectedWinCents(t: Trade): number | null {
+  if (t.count == null || t.priceCents == null) return null;
+  return t.count * (100 - t.priceCents) - (t.feeCents ?? 0);
+}
 
 /** The window's total after fees over its settled trades, or null before any settled. */
 function windowTotal(trades: Trade[]): number | null {
@@ -117,7 +124,15 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
     const paperSettled = paper.filter((t) => t.pnlCents != null);
     const paperWins = paperSettled.filter((t) => (t.pnlCents as number) > 0).length;
     const outcomes = rows.map((r) => liveOutcome(r.trades));
+    const hand = trades.filter((t) => t.source === 'manual');
+    const handSettled = hand.filter((t) => t.pnlCents != null);
     return {
+      hand: {
+        trades: hand.length,
+        settled: handSettled.length,
+        pnlCents: handSettled.reduce((a, t) => a + (t.pnlCents as number), 0),
+        expectedCents: hand.reduce((a, t) => a + (expectedWinCents(t) ?? 0), 0),
+      },
       live: liveTally(trades),
       liveWindows: outcomes.filter((o) => o != null).length,
       liveWon: outcomes.filter((o) => o === 'won').length,
@@ -140,7 +155,7 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
 
   return (
     <div>
-      <div className="grid gap-3 sm:grid-cols-4 lg:grid-cols-8">
+      <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-5">
         <Stat label="Windows tracked" value={String(stats.windows)} />
         <Stat
           label="Windows traded"
@@ -199,6 +214,22 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
                 : 'none yet'
           }
           toneClass="text-vitae-green"
+        />
+        <Stat
+          label="Your buys"
+          value={
+            stats.hand.settled
+              ? signedDollars(stats.hand.pnlCents)
+              : stats.hand.trades
+                ? 'pending'
+                : '—'
+          }
+          sub={
+            stats.hand.trades
+              ? `${stats.hand.trades} tapped · ${signedDollars(stats.hand.expectedCents)} expected if every one won`
+              : 'none yet'
+          }
+          toneClass={tone(stats.hand.settled ? stats.hand.pnlCents : null)}
         />
         <Stat
           label="Paper trades"
@@ -373,7 +404,7 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
                       {windowCells}
                       <td className={`${cell} ${edge} text-white/35`}>—</td>
                       {closedCell}
-                      <td colSpan={4} className={`${cell} ${edge} text-white/35`}>
+                      <td colSpan={5} className={`${cell} ${edge} text-white/35`}>
                         no trade
                       </td>
                     </tr>
@@ -415,6 +446,12 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
                         )}
                       </td>
                       {i === 0 && closedCell}
+                      <td
+                        className={`${cell} ${line} text-right text-vitae-green/80 ${paper ? 'opacity-70' : ''}`}
+                        title="what the bet pays if its side wins, after the fee"
+                      >
+                        {expectedWinCents(t) == null ? '—' : signedDollars(expectedWinCents(t))}
+                      </td>
                       <td
                         className={`${cell} ${line} text-right font-semibold ${paper ? `text-sm opacity-70 ${tone(t.pnlCents)}` : `text-base ${tone(t.pnlCents)}`}`}
                         title={
