@@ -567,3 +567,31 @@ betting against the recent move, and a driftless walk is the right one for it. T
 already in the ask: a leader at 85-92c with two minutes left wins 87-89% and returns nothing after the fee. The one
 change is the quiet band, now 22:00 to 01:59 UTC (`COMEBACK_QUIET_HOURS_UTC`). For Hermes: the walk-above-ask reading
 (+5 to +10c on 57-319 ticks) is the only unexploited edge in the table and needs a larger sample before a rule.
+
+**Dec 7, late: how sure is a comeback window, and the owner's "80% sure, then 10 bets of $5.30".** The owner asked for
+a window-level confidence, and where it clears 80%, as many bets as the cap allows: 10 legs of $5.30 instead of 8 of
+$5. Every candidate tier was scored per window (a window counts once the tier fires on any leg; it wins when that side
+settles) and per leg, on the replay with the comeback as deployed (193 windows with comeback legs):
+
+| Tier, near the strike unless said | Train windows | Test windows | Legs in tier, both halves |
+|---|---|---|---|
+| two or more signs (the x5 tier) | 3 of 4 (75%) | 7 of 11 (64%) | 21 legs, 76% won, +$337 |
+| two of the first three signs | 2 of 3 | 3 of 3 | 8 legs, 88% |
+| three or more signs | none | 1 of 1 | 1 leg |
+| exhausted run within 0.20% | 1 of 4 (25%) | 3 of 8 (38%) | 23 legs, 52% |
+| exhausted run plus another sign | 1 of 1 | 5 of 9 (56%) | 14 legs, 71% |
+| a strong leg 5 to 8 | 3 of 7 (43%) | 2 of 6 (33%) | 22 legs, 55% |
+| one or more signs within 0.10% | 13 of 40 (33%) | 8 of 16 (50%) | 83 legs, 48% |
+| one or more signs (the x3 tier) | 16 of 51 (31%) | 14 of 31 (45%) | 144 legs, 46%, +$1,016 |
+
+No tier reaches 80% per window on both halves with a sample to speak of. The strongest real tier, two or more signs
+near the strike, wins about two windows in three (10 of 15) and three legs in four; its test half is 64%, under the 70%
+the owner's rule was to be gated on, so the 10 x $5.30 cap was not built. It would also change nothing: a ninth or tenth
+leg occurred in one two-sign window out of 1,694 (it lost), and letting any tier run to 10 legs moved the replay by
++$5 to +$163 on the train half while the worst test window went from -$94 to -$130 on three of the tiers. The cap of 8
+is not what limits a good window; the 15-second repeat inside a 2-to-4-minute setup is, and that is the right limit. In
+chart terms the surest window the bot can name today is: BTC within 0.30% of the strike with two to ten minutes left,
+the trailing side at 10-29c and the walk 10c above it, the last minute turned toward the strike, and two of these at
+once: three minute closes in a row toward the side, BTC in its hour's bottom fifth the trade's way, 15-minute volatility
+under 0.8 of the hour's, or a run of 0.4%+ from the 15-minute extreme coming back at 0.05% a minute. That window wins
+two in three and stakes x5. Nothing the data can see is 80% sure.
