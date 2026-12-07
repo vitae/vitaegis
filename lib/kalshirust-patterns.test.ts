@@ -17,6 +17,8 @@ import {
   edgeMath,
   findings,
   ledgerRows,
+  liveOutcome,
+  liveTally,
   wilson,
   windowCloseMs,
 } from './kalshirust-patterns';
@@ -211,6 +213,22 @@ describe('ledgerRows', () => {
     expect(rows[1]).toMatchObject({ outcome: 'UP', pnlCents: -477 });
     expect(rows[1].trades).toHaveLength(1);
     expect(rows[1].paper.map((t) => t.pnlCents)).toEqual([306, -480]);
+  });
+});
+
+describe('live trades in a window', () => {
+  it('adds up only the real-money trades and calls the window by their settled total', () => {
+    const paper = trade({ source: 'shadow', live: false, pnlCents: 900 });
+    expect(liveTally([trade(), lost(), paper])).toEqual({
+      trades: 2,
+      settled: 2,
+      wins: 1,
+      pnlCents: -452,
+    });
+    expect(liveOutcome([trade(), lost(), paper])).toBe('lost');
+    expect(liveOutcome([trade(), trade({ pnlCents: null, result: null })])).toBe('won');
+    expect(liveOutcome([trade({ pnlCents: null, result: null })])).toBe('open');
+    expect(liveOutcome([paper, trade({ live: false })])).toBeNull();
   });
 });
 

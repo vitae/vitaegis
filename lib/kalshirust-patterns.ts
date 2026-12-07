@@ -542,6 +542,33 @@ export function ledgerRows(windows: WindowRow[], trades: Trade[]): LedgerRow[] {
   return [...open, ...closed].sort((a, b) => b.closeMs - a.closeMs);
 }
 
+/** A window's real-money trades added up: how many, how many settled and won, and their net after fees. */
+export interface LiveTally {
+  trades: number;
+  settled: number;
+  wins: number;
+  pnlCents: number;
+}
+
+export function liveTally(trades: Trade[]): LiveTally {
+  const live = trades.filter((t) => t.live);
+  const settled = live.filter((t) => t.pnlCents != null);
+  return {
+    trades: live.length,
+    settled: settled.length,
+    wins: settled.filter((t) => (t.pnlCents as number) > 0).length,
+    pnlCents: settled.reduce((a, t) => a + (t.pnlCents as number), 0),
+  };
+}
+
+/** How a window's live trades came out together: won or lost by their settled total, open while none has settled, null with no live trade. */
+export function liveOutcome(trades: Trade[]): 'won' | 'lost' | 'open' | null {
+  const t = liveTally(trades);
+  if (t.trades === 0) return null;
+  if (t.settled === 0) return 'open';
+  return t.pnlCents > 0 ? 'won' : 'lost';
+}
+
 /** One cell of the market's record: sides asking a price band with this long left, and how often they won. */
 export interface CalibrationCell {
   secsLeft: number;

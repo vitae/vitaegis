@@ -5,7 +5,7 @@
 
 import { useMemo, useState } from 'react';
 import { dollars, sideLabel, signedDollars, WINDOW_SECS, type Trade } from '@/lib/kalshirust';
-import type { LedgerRow } from '@/lib/kalshirust-patterns';
+import { liveOutcome, liveTally, type LedgerRow } from '@/lib/kalshirust-patterns';
 import {
   cents,
   clock,
@@ -20,7 +20,42 @@ import {
   usd,
 } from './ui';
 
-type Filter = 'all' | 'traded' | 'paper';
+type Filter = 'all' | 'traded' | 'live' | 'liveWon' | 'liveLost' | 'paper';
+
+const SHOW: Record<Filter, (r: LedgerRow) => boolean> = {
+  all: () => true,
+  traded: (r) => r.trades.length > 0,
+  live: (r) => liveOutcome(r.trades) != null,
+  liveWon: (r) => liveOutcome(r.trades) === 'won',
+  liveLost: (r) => liveOutcome(r.trades) === 'lost',
+  paper: (r) => r.paper.length > 0,
+};
+
+/** The chip when it is the one pressed, and its resting colour; live chips keep their colour at rest. */
+const CHIP_ON: Record<Filter, string> = {
+  all: 'bg-white/20 text-white',
+  traded: 'bg-vitae-magenta text-black',
+  live: 'bg-vitae-green text-black',
+  liveWon: 'bg-vitae-green text-black',
+  liveLost: 'bg-vitae-red text-black',
+  paper: 'bg-white text-black',
+};
+const CHIP_OFF: Record<Filter, string> = {
+  all: 'text-white/60 hover:text-white',
+  traded: 'text-white/60 hover:text-white',
+  live: 'text-vitae-green/80 hover:text-vitae-green',
+  liveWon: 'text-vitae-green/80 hover:text-vitae-green',
+  liveLost: 'text-vitae-red/80 hover:text-vitae-red',
+  paper: 'text-white/60 hover:text-white',
+};
+const EMPTY: Record<Filter, string> = {
+  all: 'No windows recorded yet.',
+  traded: 'No traded windows yet.',
+  live: 'No live trades yet.',
+  liveWon: 'No live wins yet.',
+  liveLost: 'No live losses yet.',
+  paper: 'No paper trades yet.',
+};
 
 const HEADS: { label: string; right?: boolean }[] = [
   { label: 'Window' },
@@ -71,15 +106,7 @@ function TotalBox({ pnlCents, paper }: { pnlCents: number; paper?: boolean }) {
 
 export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }) {
   const [filter, setFilter] = useState<Filter>('all');
-  const shown = useMemo(
-    () =>
-      filter === 'traded'
-        ? rows.filter((r) => r.trades.length > 0)
-        : filter === 'paper'
-          ? rows.filter((r) => r.paper.length > 0)
-          : rows,
-    [rows, filter],
-  );
+  const shown = useMemo(() => rows.filter(SHOW[filter]), [rows, filter]);
   const stats = useMemo(() => {
     const closed = rows.filter((r) => !r.open && r.outcome != null);
     const trades = rows.flatMap((r) => r.trades);
@@ -89,7 +116,12 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
     const paper = rows.flatMap((r) => r.paper);
     const paperSettled = paper.filter((t) => t.pnlCents != null);
     const paperWins = paperSettled.filter((t) => (t.pnlCents as number) > 0).length;
+    const outcomes = rows.map((r) => liveOutcome(r.trades));
     return {
+      live: liveTally(trades),
+      liveWindows: outcomes.filter((o) => o != null).length,
+      liveWon: outcomes.filter((o) => o === 'won').length,
+      liveLost: outcomes.filter((o) => o === 'lost').length,
       windows: rows.length,
       traded: rows.filter((r) => r.trades.length > 0).length,
       ups: closed.filter((r) => r.outcome === 'UP').length,
@@ -108,7 +140,7 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
 
   return (
     <div>
-      <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-7">
+      <div className="grid gap-3 sm:grid-cols-4 lg:grid-cols-8">
         <Stat label="Windows tracked" value={String(stats.windows)} />
         <Stat
           label="Windows traded"
@@ -148,6 +180,27 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
           toneClass={tone(stats.settled ? stats.net : null)}
         />
         <Stat
+          label={<span className="text-vitae-green">Live trades</span>}
+          value={
+            stats.live.settled ? (
+              <>
+                <span className="text-vitae-green">{stats.live.wins}</span> /{' '}
+                <span className="text-vitae-red">{stats.live.settled - stats.live.wins}</span>
+              </>
+            ) : (
+              String(stats.live.trades)
+            )
+          }
+          sub={
+            stats.live.settled
+              ? `${stats.live.trades} real trades · ${signedDollars(stats.live.pnlCents)} after fees`
+              : stats.live.trades
+                ? 'pending'
+                : 'none yet'
+          }
+          toneClass="text-vitae-green"
+        />
+        <Stat
           label="Paper trades"
           value={
             stats.paperSettled ? (
@@ -174,8 +227,9 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
         <p className="flex items-center gap-2 text-xs text-white/60">
           <span className="inline-block h-3 w-3 rounded-sm bg-vitae-magenta" aria-hidden />
           Magenta rows are windows the bot traded. Rows marked paper trade are ideas the bot scored
-          without money. The box under a window is its total after fees, green for profit and red
-          for loss; a paper box adds up its paper trades.
+          without money. A green LIVE tag is a real-money trade; the live filters show only windows
+          with one, won or lost by their total. The box under a window is its total after fees,
+          green for profit and red for loss; a paper box adds up its paper trades.
         </p>
         <div
           className="flex rounded-lg border border-white/15 text-xs"
@@ -186,6 +240,9 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
             [
               ['all', `All windows (${stats.windows})`],
               ['traded', `Traded only (${stats.traded})`],
+              ['live', `Live trades (${stats.liveWindows})`],
+              ['liveWon', `Live wins (${stats.liveWon})`],
+              ['liveLost', `Live losses (${stats.liveLost})`],
               ['paper', `Paper trades (${stats.paperWindows})`],
             ] as [Filter, string][]
           ).map(([key, label]) => (
@@ -194,7 +251,7 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
               type="button"
               aria-pressed={filter === key}
               onClick={() => setFilter(key)}
-              className={`px-3 py-1.5 first:rounded-l-lg last:rounded-r-lg ${filter === key ? (key === 'traded' ? 'bg-vitae-magenta text-black' : key === 'paper' ? 'bg-white text-black' : 'bg-vitae-green text-black') : 'text-white/60 hover:text-white'}`}
+              className={`px-3 py-1.5 first:rounded-l-lg last:rounded-r-lg ${filter === key ? CHIP_ON[key] : CHIP_OFF[key]}`}
             >
               {label}
             </button>
@@ -233,7 +290,7 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
               {shown.length === 0 && (
                 <tr>
                   <td colSpan={HEADS.length} className="px-4 py-8 text-center text-white/60">
-                    {filter === 'traded' ? 'No traded windows yet.' : 'No windows recorded yet.'}
+                    {EMPTY[filter]}
                   </td>
                 </tr>
               )}
@@ -347,12 +404,14 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
                           <span className="ml-1.5 text-[9px] uppercase tracking-[0.15em] text-white/60">
                             paper trade
                           </span>
+                        ) : t.live ? (
+                          <span className="ml-1.5 rounded border border-vitae-green/60 px-1 py-0.5 text-[9px] font-semibold uppercase tracking-[0.15em] text-vitae-green">
+                            live
+                          </span>
                         ) : (
-                          !t.live && (
-                            <span className="ml-1.5 text-[9px] uppercase tracking-[0.15em] text-white/60">
-                              paper
-                            </span>
-                          )
+                          <span className="ml-1.5 text-[9px] uppercase tracking-[0.15em] text-white/60">
+                            paper
+                          </span>
                         )}
                       </td>
                       {i === 0 && closedCell}
