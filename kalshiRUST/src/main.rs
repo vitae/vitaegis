@@ -965,12 +965,8 @@ fn walk_p_yes(spot: f64, strike: f64, secs_left: f64, sigma: f64) -> Option<f64>
 
 /// Whether a paper idea may buy again: past the window's cost limit never; the first buy on the rule alone; a repeat
 /// only IDEA_REPEAT_SECS after the last and when the walk gives the current ask IDEA_REPEAT_MIN_EV_CENTS or more.
-fn idea_due(last: Option<i64>, spent: f64, price: f64, ev_cents: Option<f64>, now: i64) -> bool {
-    idea_due_at(last, spent, price, ev_cents, now, None)
-}
-
-/// `idea_due` with the walk's chance for the side: at IDEAS_LIVE_TRIPLE_P or more the window's cost cap is three times
-/// IDEA_WINDOW_DOLLARS, the owner's "no cap on a likely win" bounded at $45 of paper (and the live mirror's stake) an idea.
+/// With the walk's chance for the side at IDEAS_LIVE_TRIPLE_P or more the window's cost cap is three times
+/// IDEA_WINDOW_DOLLARS: the owner's "no cap on a likely win", bounded at $45 of paper (and the live mirror's stake) an idea.
 fn idea_due_at(last: Option<i64>, spent: f64, price: f64, ev_cents: Option<f64>, now: i64, p_side: Option<f64>) -> bool {
     let cost = (SHADOW_DOLLARS / price).floor().max(1.0) * price;
     let cap = if p_side.map_or(false, |p| p >= IDEAS_LIVE_TRIPLE_P) { 3.0 * IDEA_WINDOW_DOLLARS } else { IDEA_WINDOW_DOLLARS };
@@ -3405,13 +3401,13 @@ mod tests {
 
     #[test]
     fn a_paper_idea_repeats_only_on_fresh_edge_and_within_its_window_limit() {
-        assert!(idea_due(None, 0.0, 0.70, None, 1_000), "the first buy is the rule alone");
-        assert!(!idea_due(Some(990), 4.9, 0.70, Some(5.0), 1_000), "too soon");
-        assert!(idea_due(Some(985), 4.9, 0.70, Some(5.0), 1_000));
-        assert!(!idea_due(Some(985), 4.9, 0.70, Some(0.5), 1_000), "the walk no longer pays at this ask");
-        assert!(!idea_due(Some(985), 4.9, 0.70, None, 1_000), "no volatility, no repeat");
-        assert!(!idea_due(Some(985), 10.5, 0.70, Some(5.0), 1_000), "a third $4.90 would pass $15");
-        assert!(!idea_due(None, 14.0, 0.97, None, 1_000));
+        assert!(idea_due_at(None, 0.0, 0.70, None, 1_000, None), "the first buy is the rule alone");
+        assert!(!idea_due_at(Some(990), 4.9, 0.70, Some(5.0), 1_000, None), "too soon");
+        assert!(idea_due_at(Some(985), 4.9, 0.70, Some(5.0), 1_000, None));
+        assert!(!idea_due_at(Some(985), 4.9, 0.70, Some(0.5), 1_000, None), "the walk no longer pays at this ask");
+        assert!(!idea_due_at(Some(985), 4.9, 0.70, None, 1_000, None), "no volatility, no repeat");
+        assert!(!idea_due_at(Some(985), 10.5, 0.70, Some(5.0), 1_000, None), "a third $4.90 would pass $15");
+        assert!(!idea_due_at(None, 14.0, 0.97, None, 1_000, None));
         assert!(idea_due_at(Some(985), 14.0, 0.97, Some(1.0), 1_000, Some(0.99)), "a likely win may pass $15");
         assert!(!idea_due_at(Some(985), 44.0, 0.97, Some(1.0), 1_000, Some(0.99)), "but not $45");
         assert_eq!(confidence_mult(0.70), 1.0);
