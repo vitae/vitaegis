@@ -472,3 +472,58 @@ the bottom fifth of the hour's range (50% of 46 legs) and calming volatility (50
 32% of 66, which is why the repeats stay. Two plain-entry notes for Hermes, not acted on: plain entries 0.10 to 0.20%
 from the strike lost on both halves (74 legs, 14% won, -$115) while the bands either side made money, and plain entries
 under 0.10% were flat on the test half (40 legs, -$1).
+
+**Dec 7, late: the two big paper windows, and the exhausted run as a fourth sign.** The owner asked what made the
+16:45 and 17:00 UTC windows (+$130.75 and +$113.83 on paper, six and five $5 legs) win, and to recreate it at a bigger
+stake. Both were the same chart: BTC ran a long way from the strike inside the window and snapped back with two to four
+minutes left while the market still priced the trailing side at 15c to 29c.
+
+- 16:45 (strike 47,422.76): BTC opened at the strike, ran to +0.42% with 12.7 min left, fell straight back through it to
+  -0.23% at 5 min, a 0.65% round trip; YES dumped to 15-20c. Six YES legs at 4.0 to 2.6 min left, BTC -0.18% to -0.02%,
+  last-minute turns of +0.03% to +0.16%, the walk 30-47%. BTC crossed at 2.2 min, sat on the strike, then rose 0.17% in
+  the last 45 s.
+- 17:00 (strike 47,480.10): BTC dipped to -0.27%, spiked to +0.43% with 4.7 min left (0.7% in 4.5 min), rolled over.
+  Five NO legs at 3.8 to 2.2 min left, BTC +0.15% to +0.03%, turns of -0.03% to -0.31%, the walk 26-43%. BTC fell to
+  -0.22% at 1.7 min and settled -0.06%.
+- The loser between them, 16:00: NO four times at +0.17% to +0.32% above the strike with 6 min left, in a steady climb,
+  turns of -0.002% to -0.02%. The chart had not run anywhere to come back from.
+
+What the full replay (1,694 windows, live rule, cap 8, held-side guard) says about the pieces:
+
+| Near the strike (<0.30%), by | Legs | Won | Per $5 leg | Test half |
+|---|---|---|---|---|
+| turn under 0.02% | 143 | 34% | $4.28 | 30% |
+| turn 0.02-0.05% | 123 | 33% | $3.17 | 34% |
+| turn 0.05-0.10% | 94 | 31% | $2.71 | 42% |
+| turn 0.10% or more | 123 | 25% | $2.60 | 30% (train 15%) |
+| run back 0.4%+ from the 15-min extreme and turn 0.05%+ ("exhausted") | 51 | 43% | $7.15 | 50% of 34 |
+| every other near entry | 361 | 30% | $2.50 | 31% |
+| one of the first three signs | 105 | 45% | $6.00 | 56% |
+| two of the first three signs | 8 | 88% | $21.21 | 4 of 4 |
+| three signs of any kind | 15 | 73% | $13.12 | 9 of 13 |
+
+The size of the turn alone predicts nothing: the smallest turns win as often as the biggest, and requiring a turn of
+0.02%, 0.03% or 0.05% cut the train half from +$1,469 to +$675, +$291 and +$119 while barely moving the test half. So
+no floor on the turn. The exhausted run is the pattern behind both windows and is the one new piece that wins on both
+halves. Per window, stake variants on top of today's rule (x3 on one sign near the strike, quarter Kelly, cap 8):
+
+| Variant | Train | Test | Worst window |
+|---|---|---|---|
+| today | +$1,469 (63% on stake) | +$1,864 (138%) | -$77 / -$51 |
+| exhausted run as a fourth sign | +$1,516 (61%) | +$2,190 (140%) | -$77 / -$94 |
+| + x5 on two or more signs | +$1,694 (67%) | +$2,717 (157%) | -$77 / -$94 |
+| + x6 on two or more signs | +$1,783 (70%) | +$2,980 (164%) | -$77 / -$94 |
+| momentum (turn 0.05%+) as a sign | +$1,429 (46%) | +$2,191 (124%) | -$95 / -$94 |
+| strong legs may run to 12 or 16 | +$1,539 | +$1,848 | -$77 / -$67 |
+| strong entries only | +$1,205 | +$1,822 | -$95 / -$125 |
+
+Adopted: the exhausted run (`COMEBACK_EXHAUST_*`: 15-minute range of closes, 0.4% excursion, 0.05% turn) is the fourth
+sign in `comeback_setup`, which now returns the sign count, and two or more signs near the strike stake x5
+(`COMEBACK_TWO_SIGN_STAKE_MULT`, `comeback_mult`); x6 did more but on 15 to 23 legs x5 is far enough. The thresholds
+are not fragile: 0.3% or 0.5% for the excursion and 0.03% for the turn all beat today's rule on both halves, 0.4% and
+0.05% most. Left alone: the cap of 8 (a ninth strong leg happened in three windows of 1,694; raising it changed +$70
+train, -$16 test), a floor on the turn, momentum as a sign (worse on the train half), strong-only entries (loses the
+plain legs' +$600). On the replay's own quotes the 16:45 window shows one sign (bottom of the hour's range) then two
+(the exhausted run joins at 2.7 min): x3 then x5. The 17:00 window shows no sign on the replay's candles (its run back
+reads 0.38%, streak 2) and would have staked the base; the bot's own minute closes may read it differently. Nothing here
+is a guarantee: the best bucket with a real sample wins about half its legs at 15-29c, which is where the money is.

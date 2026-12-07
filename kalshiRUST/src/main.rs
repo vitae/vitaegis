@@ -184,6 +184,20 @@ const COMEBACK_STRONG_CALM_RATIO: f64 = 0.8;
 const COMEBACK_STRONG_MAX_DIST: f64 = 0.003;
 /// Raised from 2 to 3 on Dec 7 at the owner's call: test half +$1,846 against +$1,351, worst window -$124 against -$83.
 const COMEBACK_STRONG_STAKE_MULT: f64 = 3.0;
+/// The fourth sign, from the Dec 7 16:45 and 17:00 UTC windows (+$131 and +$114 on paper): BTC had run 0.4% or more
+/// away from the trade's side of its 15-minute range of minute closes and was coming back at 0.05% a minute or faster.
+/// On the replay, near the strike, those legs won 43% (51 legs; 50% of 34 on the test half) against 30% for the rest,
+/// and as a stake sign they added +$47 to the train half and +$326 to the test half. The size of the turn by itself
+/// predicts nothing: legs turning under 0.02% won as often as any, and a floor of 0.02% to 0.05% on the turn cut the
+/// train half's profit by half or more, so no floor.
+const COMEBACK_EXHAUST_RANGE_MINUTES: i64 = 15;
+const COMEBACK_EXHAUST_MIN_CLOSES: usize = 10;
+const COMEBACK_EXHAUST_EXCURSION: f64 = 0.004;
+const COMEBACK_EXHAUST_TURN: f64 = 0.0005;
+/// Two or more signs at once, near the strike: two of the first three signs won 7 of 8 legs on the replay, three signs
+/// of any kind 11 of 15. x5 on them took the test half from +$1,864 to +$2,717 and the train half from +$1,469 to
+/// +$1,694 with the worst window unchanged (-$77 / -$94). x6 did more still; the sample is small, so x5.
+const COMEBACK_TWO_SIGN_STAKE_MULT: f64 = 5.0;
 /// A live comeback entry stakes the larger of the mode's stake and this share of the Kelly stake on the walk's edge,
 /// `(p - price) / (1 - price)`, over the balance; the strong-turn multiplier applies on top. The owner's rule (Dec 7):
 /// the likelier the win, the more is risked. Per-window replay over 1,692 windows, cap 8, strong x2, held-side guard:
@@ -817,21 +831,44 @@ fn range_position(side: Side, spot: f64, lo: f64, hi: f64) -> Option<f64> {
 }
 
 /// The comeback's read of the chart behind an entry: `skip` when BTC sits in the top fifth of its hour's range against
-/// the trade, `strong` on any of the three turn signs documented at COMEBACK_STRONG_STAKE_MULT. `range` is the hour's
-/// (low, high) of minute closes, `streak` the signed run of minute closes, `sigma15` and `sigma60` the two volatility
-/// estimates per square-root second. Returns (skip, strong).
-fn comeback_setup(side: Side, spot: f64, range: Option<(f64, f64)>, streak: Option<i64>, sigma15: Option<f64>, sigma60: Option<f64>) -> (bool, bool) {
-    comeback_setup_at(side, spot, range, streak, sigma15, sigma60, COMEBACK_SKIP_RANGE_POS)
+/// the trade, and the count of turn signs: the three documented at COMEBACK_STRONG_STAKE_MULT and the exhausted run
+/// at COMEBACK_EXHAUST_EXCURSION. `range` is the hour's (low, high) of minute closes, `range15` the last 15 minutes',
+/// `streak` the signed run of minute closes, `turn` the log return over the last minute, `sigma15` and `sigma60` the
+/// two volatility estimates per square-root second. Returns (skip, signs).
+fn comeback_setup(side: Side, spot: f64, range: Option<(f64, f64)>, range15: Option<(f64, f64)>, streak: Option<i64>, turn: Option<f64>, sigma15: Option<f64>, sigma60: Option<f64>) -> (bool, u32) {
+    comeback_setup_at(side, spot, range, range15, streak, turn, sigma15, sigma60, COMEBACK_SKIP_RANGE_POS)
 }
 
 /// `comeback_setup` with the skip line chosen (Hermes's rule tunes it; above 1 it never skips).
-fn comeback_setup_at(side: Side, spot: f64, range: Option<(f64, f64)>, streak: Option<i64>, sigma15: Option<f64>, sigma60: Option<f64>, skip_pos: f64) -> (bool, bool) {
+fn comeback_setup_at(side: Side, spot: f64, range: Option<(f64, f64)>, range15: Option<(f64, f64)>, streak: Option<i64>, turn: Option<f64>, sigma15: Option<f64>, sigma60: Option<f64>, skip_pos: f64) -> (bool, u32) {
     let pos = range.and_then(|(lo, hi)| range_position(side, spot, lo, hi));
     let skip = pos.map_or(false, |p| p >= skip_pos);
     let with = streak.map_or(0, |s| match side { Side::Yes => s, Side::No => -s });
     let calm = sigma15.zip(sigma60).map_or(false, |(a, b)| b > 0.0 && a / b < COMEBACK_STRONG_CALM_RATIO);
-    let strong = with >= COMEBACK_STRONG_STREAK || pos.map_or(false, |p| p < COMEBACK_STRONG_RANGE_POS) || calm;
-    (skip, strong)
+    let exhausted = range15.zip(turn).map_or(false, |((lo, hi), t)| comeback_exhausted(side, spot, lo, hi, t));
+    let signs = (with >= COMEBACK_STRONG_STREAK) as u32 + pos.map_or(false, |p| p < COMEBACK_STRONG_RANGE_POS) as u32 + calm as u32 + exhausted as u32;
+    (skip, signs)
+}
+
+/// The exhausted run: BTC is COMEBACK_EXHAUST_EXCURSION or more back from the 15-minute extreme on the trade's far side
+/// (the high for YES, the low for NO) and the last minute moved at least COMEBACK_EXHAUST_TURN toward the side.
+fn comeback_exhausted(side: Side, spot: f64, lo15: f64, hi15: f64, turn: f64) -> bool {
+    if spot <= 0.0 {
+        return false;
+    }
+    match side {
+        Side::Yes => (hi15 - spot) / spot >= COMEBACK_EXHAUST_EXCURSION && turn >= COMEBACK_EXHAUST_TURN,
+        Side::No => (spot - lo15) / spot >= COMEBACK_EXHAUST_EXCURSION && turn <= -COMEBACK_EXHAUST_TURN,
+    }
+}
+
+/// The stake multiplier for a count of turn signs near the strike: none x1, one x3, two or more x5.
+fn comeback_mult(signs: u32) -> f64 {
+    match signs {
+        0 => 1.0,
+        1 => COMEBACK_STRONG_STAKE_MULT,
+        _ => COMEBACK_TWO_SIGN_STAKE_MULT,
+    }
 }
 
 /// Whether a comeback rule may buy `side` in a window where it already holds `held`: never against its own position.
@@ -1818,12 +1855,13 @@ async fn run_window(
         // ---- the comeback idea on paper: the trailing side the chart still gives a real chance -------
         let comeback_hour = chrono::Timelike::hour(&chrono::Utc::now());
         let comeback_open = rem >= COMEBACK_MIN_SECS_LEFT && rem <= COMEBACK_MAX_SECS_LEFT && !COMEBACK_QUIET_HOURS_UTC.contains(&comeback_hour);
-        let (sigma, turn, sigma60, range60, streak) = if comeback_open { let v = ctx.vol.lock().unwrap(); (v.sigma_per_sec_over(now, COMEBACK_VOL_MINUTES, COMEBACK_MIN_RETURNS), v.momentum(COMEBACK_TURN_SECS), v.sigma_per_sec_over(now, COMEBACK_RANGE_MINUTES, COMEBACK_RANGE_MIN_CLOSES), v.range_over(now, COMEBACK_RANGE_MINUTES, COMEBACK_RANGE_MIN_CLOSES), v.streak(now)) } else { (None, None, None, None, None) };
-        let comeback_detail = |edge: &models::Edge, p_side: f64, n: u32, strong: bool| format!("{:.0}s left | chart gives it {:.0}% against an ask of {:.0}c | BTC {:+.3}% from the strike, turned {:+.3}% its way in the last minute | sigma {:.3}% a minute | entry {} this side{}", rem, p_side * 100.0, edge.price * 100.0, (spot / strike - 1.0) * 100.0, turn.unwrap_or(0.0) * 100.0, sigma.unwrap_or(0.0) * 60f64.sqrt() * 100.0, n, if strong { format!(" | strong turn, stake x{:.0}", COMEBACK_STRONG_STAKE_MULT) } else { String::new() });
-        let comeback_read = |edge: &models::Edge| { let (skip, strong) = comeback_setup(edge.side, spot, range60, streak, sigma, sigma60); (skip, strong && comeback_near(spot, strike)) };
+        let (sigma, turn, sigma60, range60, range15, streak) = if comeback_open { let v = ctx.vol.lock().unwrap(); (v.sigma_per_sec_over(now, COMEBACK_VOL_MINUTES, COMEBACK_MIN_RETURNS), v.momentum(COMEBACK_TURN_SECS), v.sigma_per_sec_over(now, COMEBACK_RANGE_MINUTES, COMEBACK_RANGE_MIN_CLOSES), v.range_over(now, COMEBACK_RANGE_MINUTES, COMEBACK_RANGE_MIN_CLOSES), v.range_over(now, COMEBACK_EXHAUST_RANGE_MINUTES, COMEBACK_EXHAUST_MIN_CLOSES), v.streak(now)) } else { (None, None, None, None, None, None) };
+        let comeback_detail = |edge: &models::Edge, p_side: f64, n: u32, signs: u32, mult: f64| format!("{:.0}s left | chart gives it {:.0}% against an ask of {:.0}c | BTC {:+.3}% from the strike, turned {:+.3}% its way in the last minute | sigma {:.3}% a minute | entry {} this side{}", rem, p_side * 100.0, edge.price * 100.0, (spot / strike - 1.0) * 100.0, turn.unwrap_or(0.0) * 100.0, sigma.unwrap_or(0.0) * 60f64.sqrt() * 100.0, n, if signs > 0 { format!(" | {} sign{} of a turn, stake x{:.0}", signs, if signs == 1 { "" } else { "s" }, mult) } else { String::new() });
+        // Signs only count near the strike (COMEBACK_STRONG_MAX_DIST); farther out every entry stakes the base.
+        let comeback_read = |edge: &models::Edge| { let (skip, signs) = comeback_setup(edge.side, spot, range60, range15, streak, turn, sigma, sigma60); (skip, if comeback_near(spot, strike) { signs } else { 0 }) };
         if adaptive.comeback_enabled && comeback_open && comeback_last.map_or(true, |t| now - t >= COMEBACK_REPEAT_SECS) {
             if let Some(edge) = yes_bid.zip(yes_ask).zip(sigma).zip(turn).and_then(|(((bid, ask), s), m)| comeback_entry(bid, ask, spot, strike, rem, s, m, COMEBACK_MIN_EDGE, COMEBACK_MAX_PRICE)) {
-                let (skip, strong) = comeback_read(&edge);
+                let (skip, signs) = comeback_read(&edge);
                 let n = match edge.side { Side::Yes => &mut comeback_n.0, Side::No => &mut comeback_n.1 };
                 let paper = !(COMEBACK_LIVE && ctx.is_live() && ctx.funded());
                 if skip {
@@ -1834,8 +1872,8 @@ async fn run_window(
                     *n += 1;
                     comeback_last = Some(now);
                     let p_side = match edge.side { Side::Yes => edge.p_yes, Side::No => 1.0 - edge.p_yes };
-                    let mult = if strong { COMEBACK_STRONG_STAKE_MULT } else { 1.0 };
-                    let detail = comeback_detail(&edge, p_side, *n, strong);
+                    let mult = comeback_mult(signs);
+                    let detail = comeback_detail(&edge, p_side, *n, signs, mult);
                     if paper {
                         shadow_at(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "comeback", &format!("paper comeback | {}", detail), SHADOW_DOLLARS * mult).await;
                         comeback_paper_side = Some(edge.side);
@@ -1863,14 +1901,14 @@ async fn run_window(
         // ---- the second comeback, paper only: 8c of edge, the same skip and stake rules ------------------
         if comeback_open && comeback8_last.map_or(true, |t| now - t >= COMEBACK_REPEAT_SECS) {
             if let Some(edge) = yes_bid.zip(yes_ask).zip(sigma).zip(turn).and_then(|(((bid, ask), s), m)| comeback_entry(bid, ask, spot, strike, rem, s, m, COMEBACK8_MIN_EDGE, COMEBACK8_MAX_PRICE)) {
-                let (skip, strong) = comeback_read(&edge);
+                let (skip, signs) = comeback_read(&edge);
                 let n = match edge.side { Side::Yes => &mut comeback8_n.0, Side::No => &mut comeback8_n.1 };
                 if !skip && same_side_as_held(comeback8_side, edge.side) && *n < COMEBACK_MAX_PER_SIDE {
                     *n += 1;
                     comeback8_last = Some(now);
                     let p_side = match edge.side { Side::Yes => edge.p_yes, Side::No => 1.0 - edge.p_yes };
-                    let mult = if strong { COMEBACK_STRONG_STAKE_MULT } else { 1.0 };
-                    shadow_at(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "comeback8", &format!("paper comeback8 | {}", comeback_detail(&edge, p_side, *n, strong)), SHADOW_DOLLARS * mult).await;
+                    let mult = comeback_mult(signs);
+                    shadow_at(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "comeback8", &format!("paper comeback8 | {}", comeback_detail(&edge, p_side, *n, signs, mult)), SHADOW_DOLLARS * mult).await;
                     comeback8_side = Some(edge.side);
                 }
             }
@@ -1879,14 +1917,15 @@ async fn run_window(
         // ---- Hermes's paper rule: the comeback with the constants its research last got past the gates ---
         if let Some(t) = hermes.as_ref() {
             if rem >= t.min_secs && rem <= t.max_secs && !t.quiet_hours.contains(&comeback_hour) && hermes_last.map_or(true, |x| now - x >= COMEBACK_REPEAT_SECS) {
-                let (sigma, turn, sigma60, range60, streak) = { let v = ctx.vol.lock().unwrap(); (v.sigma_per_sec_over(now, COMEBACK_VOL_MINUTES, COMEBACK_MIN_RETURNS), v.momentum(COMEBACK_TURN_SECS), v.sigma_per_sec_over(now, COMEBACK_RANGE_MINUTES, COMEBACK_RANGE_MIN_CLOSES), v.range_over(now, COMEBACK_RANGE_MINUTES, COMEBACK_RANGE_MIN_CLOSES), v.streak(now)) };
+                let (sigma, turn, sigma60, range60, range15, streak) = { let v = ctx.vol.lock().unwrap(); (v.sigma_per_sec_over(now, COMEBACK_VOL_MINUTES, COMEBACK_MIN_RETURNS), v.momentum(COMEBACK_TURN_SECS), v.sigma_per_sec_over(now, COMEBACK_RANGE_MINUTES, COMEBACK_RANGE_MIN_CLOSES), v.range_over(now, COMEBACK_RANGE_MINUTES, COMEBACK_RANGE_MIN_CLOSES), v.range_over(now, COMEBACK_EXHAUST_RANGE_MINUTES, COMEBACK_EXHAUST_MIN_CLOSES), v.streak(now)) };
                 let entry = yes_bid.zip(yes_ask).zip(sigma).zip(turn).and_then(|(((bid, ask), s), m)| {
                     let at = |m: f64| comeback_entry_in(bid, ask, spot, strike, rem, s, m, t.min_edge, t.min_price, t.max_price);
                     if t.need_turn { at(m) } else { at(1.0).or_else(|| at(-1.0)) }
                 });
                 if let Some(edge) = entry {
-                    let (skip, strong) = comeback_setup_at(edge.side, spot, range60, streak, sigma, sigma60, t.skip_range_pos);
-                    let strong = strong && comeback_near(spot, strike);
+                    let (skip, signs) = comeback_setup_at(edge.side, spot, range60, range15, streak, turn, sigma, sigma60, t.skip_range_pos);
+                    let signs = if comeback_near(spot, strike) { signs } else { 0 };
+                    let strong = signs >= 1;
                     let n = match edge.side { Side::Yes => &mut hermes_n.0, Side::No => &mut hermes_n.1 };
                     if !skip && same_side_as_held(hermes_side, edge.side) && *n < t.max_per_side {
                         *n += 1;
@@ -2854,7 +2893,7 @@ mod tests {
         let sigma = 0.001 / 60f64.sqrt();
         assert!(comeback_entry_in(0.24, 0.25, 49_950.0, 50_000.0, 480.0, sigma, 1.0, 0.10, 0.10, 0.29).is_some());
         assert!(comeback_entry_in(0.24, 0.25, 49_950.0, 50_000.0, 480.0, sigma, 1.0, 0.10, 0.26, 0.29).is_none(), "under the band's floor");
-        assert_eq!(comeback_setup_at(Side::Yes, 49_900.0, Some((49_000.0, 50_000.0)), Some(1), None, None, 1.01), (false, false), "a skip line above 1 never skips");
+        assert_eq!(comeback_setup_at(Side::Yes, 49_900.0, Some((49_000.0, 50_000.0)), None, Some(1), None, None, None, 1.01), (false, 0), "a skip line above 1 never skips");
     }
 
     #[test]
@@ -2862,16 +2901,40 @@ mod tests {
         let range = Some((49_000.0, 50_000.0));
         // The hour's closes ran 49,000 to 50,000. A YES bought with BTC at 49,100 is a turn from the bottom of the range;
         // one bought at 49,900 has BTC at the top of its range yet still under the strike, the setup that lost on both halves.
-        assert_eq!(comeback_setup(Side::Yes, 49_100.0, range, Some(1), None, None), (false, true), "bottom fifth the trade's way is a strong turn");
-        assert_eq!(comeback_setup(Side::Yes, 49_900.0, range, Some(1), None, None), (true, false), "top fifth against the trade is skipped");
-        assert_eq!(comeback_setup(Side::No, 49_900.0, range, Some(-1), None, None), (false, true), "NO with BTC at the top of the range: strong");
-        assert_eq!(comeback_setup(Side::No, 49_100.0, range, Some(-1), None, None), (true, false), "NO with BTC at the bottom: skipped");
-        assert_eq!(comeback_setup(Side::Yes, 49_500.0, range, Some(3), None, None), (false, true), "three closes up in a row");
-        assert_eq!(comeback_setup(Side::Yes, 49_500.0, range, Some(-3), None, None), (false, false), "three closes down is not a turn up");
-        assert_eq!(comeback_setup(Side::No, 49_500.0, range, Some(-3), None, None), (false, true));
-        assert_eq!(comeback_setup(Side::Yes, 49_500.0, range, Some(2), Some(0.7), Some(1.0)), (false, true), "volatility calming to 0.7 of the hour's");
-        assert_eq!(comeback_setup(Side::Yes, 49_500.0, range, Some(2), Some(0.9), Some(1.0)), (false, false));
-        assert_eq!(comeback_setup(Side::Yes, 49_500.0, None, None, None, None), (false, false), "no chart history: plain entry");
+        let read = |side, spot, streak, s15, s60| comeback_setup(side, spot, range, None, streak, None, s15, s60);
+        assert_eq!(read(Side::Yes, 49_100.0, Some(1), None, None), (false, 1), "bottom fifth the trade's way is a sign");
+        assert_eq!(read(Side::Yes, 49_900.0, Some(1), None, None), (true, 0), "top fifth against the trade is skipped");
+        assert_eq!(read(Side::No, 49_900.0, Some(-1), None, None), (false, 1), "NO with BTC at the top of the range: a sign");
+        assert_eq!(read(Side::No, 49_100.0, Some(-1), None, None), (true, 0), "NO with BTC at the bottom: skipped");
+        assert_eq!(read(Side::Yes, 49_500.0, Some(3), None, None), (false, 1), "three closes up in a row");
+        assert_eq!(read(Side::Yes, 49_500.0, Some(-3), None, None), (false, 0), "three closes down is not a turn up");
+        assert_eq!(read(Side::No, 49_500.0, Some(-3), None, None), (false, 1));
+        assert_eq!(read(Side::Yes, 49_500.0, Some(2), Some(0.7), Some(1.0)), (false, 1), "volatility calming to 0.7 of the hour's");
+        assert_eq!(read(Side::Yes, 49_500.0, Some(2), Some(0.9), Some(1.0)), (false, 0));
+        assert_eq!(read(Side::Yes, 49_100.0, Some(3), Some(0.7), Some(1.0)), (false, 3), "bottom fifth, three closes up and calm: three signs");
+        assert_eq!(comeback_setup(Side::Yes, 49_500.0, None, None, None, None, None, None), (false, 0), "no chart history: plain entry");
+    }
+
+    #[test]
+    fn an_exhausted_run_back_is_the_fourth_sign_and_two_signs_stake_x5() {
+        // The last 15 minutes' closes ran 49,400 to 49,800. A YES with BTC at 49,580 is 0.44% under that high and the
+        // last minute rose 0.06%: the run up is spent and coming back. At 0.03% a minute, or from 49,700 (0.20% under
+        // the high), it is not. NO mirrors it against the low.
+        assert!(comeback_exhausted(Side::Yes, 49_580.0, 49_400.0, 49_800.0, 0.0006));
+        assert!(!comeback_exhausted(Side::Yes, 49_580.0, 49_400.0, 49_800.0, 0.0003), "a turn under 0.05% a minute is not enough");
+        assert!(!comeback_exhausted(Side::Yes, 49_700.0, 49_400.0, 49_800.0, 0.0006), "0.20% from the high is no excursion");
+        assert!(!comeback_exhausted(Side::Yes, 49_580.0, 49_400.0, 49_800.0, -0.0006), "still falling: not a turn");
+        assert!(comeback_exhausted(Side::No, 49_620.0, 49_400.0, 49_800.0, -0.0006));
+        assert!(!comeback_exhausted(Side::No, 49_620.0, 49_400.0, 49_800.0, 0.0006));
+        assert!(!comeback_exhausted(Side::Yes, 0.0, 49_400.0, 49_800.0, 0.0006));
+        let r15 = Some((49_400.0, 49_800.0));
+        assert_eq!(comeback_setup(Side::Yes, 49_580.0, None, r15, None, Some(0.0006), None, None), (false, 1), "the exhausted run alone is one sign");
+        assert_eq!(comeback_setup(Side::Yes, 49_580.0, None, r15, Some(3), Some(0.0006), None, None), (false, 2), "with three closes up: two");
+        assert_eq!(comeback_setup(Side::Yes, 49_580.0, None, r15, Some(3), None, None, None), (false, 1), "no turn reading: the run cannot count");
+        assert_eq!(comeback_mult(0), 1.0);
+        assert_eq!(comeback_mult(1), COMEBACK_STRONG_STAKE_MULT);
+        assert_eq!(comeback_mult(2), COMEBACK_TWO_SIGN_STAKE_MULT);
+        assert_eq!(comeback_mult(4), COMEBACK_TWO_SIGN_STAKE_MULT, "more than two signs stakes the same x5");
     }
 
     #[test]
