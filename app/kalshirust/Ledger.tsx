@@ -35,7 +35,7 @@ const SHOW: Record<Filter, (r: LedgerRow) => boolean> = {
 const CHIP_ON: Record<Filter, string> = {
   all: 'bg-white/20 text-white',
   traded: 'bg-vitae-magenta text-black',
-  live: 'bg-vitae-green text-black',
+  live: 'bg-vitae-magenta text-black',
   liveWon: 'bg-vitae-green text-black',
   liveLost: 'bg-vitae-red text-black',
   paper: 'bg-white text-black',
@@ -43,7 +43,7 @@ const CHIP_ON: Record<Filter, string> = {
 const CHIP_OFF: Record<Filter, string> = {
   all: 'text-white/60 hover:text-white',
   traded: 'text-white/60 hover:text-white',
-  live: 'text-vitae-green/80 hover:text-vitae-green',
+  live: 'text-vitae-magenta/80 hover:text-vitae-magenta',
   liveWon: 'text-vitae-green/80 hover:text-vitae-green',
   liveLost: 'text-vitae-red/80 hover:text-vitae-red',
   paper: 'text-white/60 hover:text-white',
@@ -270,8 +270,8 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
           {(
             [
               ['all', `All windows (${stats.windows})`],
-              ['traded', `Traded only (${stats.traded})`],
               ['live', `Live trades (${stats.liveWindows})`],
+              ['traded', `Traded only (${stats.traded})`],
               ['liveWon', `Live wins (${stats.liveWon})`],
               ['liveLost', `Live losses (${stats.liveLost})`],
               ['paper', `Paper trades (${stats.paperWindows})`],
