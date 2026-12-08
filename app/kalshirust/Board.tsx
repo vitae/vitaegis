@@ -418,7 +418,7 @@ function Pill({
   const { ring, dot } = PILL_TONES[tone];
   return (
     <span
-      className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 ${on ? ring : 'border-white/15 text-white/60'}`}
+      className={`inline-flex items-center gap-2 whitespace-nowrap rounded-full border px-3 py-1 ${on ? ring : 'border-white/15 text-white/60'}`}
     >
       <span
         className={`inline-block h-2 w-2 rounded-full ${on ? dot : 'bg-white/30'} ${pulse ? kalshiStyles.pulse : ''}`}
@@ -448,7 +448,6 @@ function HostPill({
     ? Math.max(0, Math.round((now - Date.parse(config.hostSeenAt)) / 1000))
     : null;
   const detail = [
-    config.hostName,
     uptime,
     made == null ? null : `${made} trade${made === 1 ? '' : 's'}`,
     seenAgo == null ? null : `seen ${seenAgo < 3600 ? `${seenAgo}s ago` : hst(config.hostSeenAt)}`,
