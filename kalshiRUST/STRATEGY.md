@@ -803,3 +803,27 @@ windows).
 more, x1 below. `live_window_room` holds each idea's real spend in a window to the paper cap ($15, $45 from an 85%
 read); before it a x3 stake could spend three times the cap, because the paper record counts $5 an entry. The window
 caps and the 75% bar are unchanged. Worst replay window: -$43 (was -$33), inside the $50 daily stop.
+
+## Dec 8: the comebacks share a real-money cap a window
+
+09:12 UTC. At 08:42 UTC three comeback orders of $75.62, $75.62 and $50.35 went out in two seconds on a $205 balance
+(none filled). Asked whether to cap the comeback and Hermes rules' real spend a window, the owner: "Yes".
+
+`COMEBACK_WINDOW_SHARE` 0.5: comeback, comeback8 and Hermes's rule together may put half the balance into one window,
+and never more than the daily loss stop (`comeback_window_room`). A stake larger than the room is shrunk to it.
+
+The mirrored ideas' $15 cap was not used, because the replay says what it costs (`comeback_cap.js`, the three rules
+with their Kelly stake and x3 / x5 turn signs, fixed $100 bank, fills at the ask):
+
+| Cap a window | First half | Second half | Worst window |
+|---|---|---|---|
+| The whole balance (what ran before) | +$4,025 | +$5,455 | -$106 |
+| 75% of the balance | +$3,018 | +$4,089 | -$80 |
+| Half the balance (now) | +$1,905 | +$2,857 | -$53 |
+| 25% | +$1,063 | +$1,514 | -$27 |
+| 15%, about the mirrored ideas' $15 | +$655 | +$1,093 | -$16 |
+
+The family won 50 of 195 windows on the first half and 30 of 103 on the second: it loses about three windows in four
+and is paid by the rest, so every dollar a cap holds back comes off the profit in proportion. The cap buys a bounded
+worst window, nothing else. These totals assume every order fills at the ask; the 08:42 orders show that at 10c to 29c
+on a moving book many do not. Raise the share only with the daily stop in mind: above it a single window ends the day.

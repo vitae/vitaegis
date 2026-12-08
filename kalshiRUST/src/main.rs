@@ -212,6 +212,19 @@ const COMEBACK_TWO_SIGN_STAKE_MULT: f64 = 5.0;
 /// flat $5 made +$1,351 on the test half (worst window -$83); a quarter of Kelly on a $100 bankroll +$1,463 (worst -$83);
 /// half Kelly +$2,397 (worst -$132). Removing the cap lost money on every variant. COMEBACK_KELLY in .env; 0 turns it off.
 const COMEBACK_KELLY_DEFAULT: f64 = 0.25;
+/// The real dollars the comeback family (comeback, comeback8 and Hermes's rule together) may put into one window: this
+/// share of the balance, and never more than the daily loss stop, so one window cannot lose more than the day may.
+/// Dec 8, 08:42 UTC: three comeback orders of $75, $75 and $50 went out in two seconds on a $205 balance (none
+/// filled), and the owner agreed to a cap. Replay, fixed $100 bank, three rules: the cap costs profit at every level,
+/// because the family loses about 73% of its windows and is paid by the rest. Whole balance +$4,025 / +$5,455 by
+/// half, worst window -$106; half the balance +$1,905 / +$2,857, worst -$53; the mirrored ideas' $15 +$655 /
+/// +$1,093, worst -$16. Half is the level where a losing window cannot also end the day.
+const COMEBACK_WINDOW_SHARE: f64 = 0.5;
+/// What is left of that cap after `spent`. A stake is shrunk to it, not skipped: a Kelly stake can be larger than the cap.
+fn comeback_window_room(spent: f64, balance: f64, daily_stop: f64) -> f64 {
+    let cap = COMEBACK_WINDOW_SHARE * balance;
+    (if daily_stop > 0.0 { cap.min(daily_stop) } else { cap } - spent).max(0.0)
+}
 /// Hermes's paper rule: the comeback with constants Hermes (the research agent on the other box) last got past the
 /// replay gates in `research/learn/tune.js`. The file is written by the unprivileged `hermes` user on this box, read at
 /// the start of every window, and every value is clamped here whatever the file says. Live since Dec 8 at the owner's
@@ -607,7 +620,7 @@ fn rules_line() -> String {
     let stake = format!("flat, x{:.0} from a {:.0}% read", IDEAS_LIVE_SURE_MULT, IDEAS_LIVE_SURE_P * 100.0);
     let live = |on: bool| if on { "live" } else { "paper" };
     format!(
-        "Pullback and chart trade for real from a {:.0}% read | Stake {} | ${:.0} a window, ${:.0} from a {:.0}% read | Every position holds to the close | comeback8 {} | Hermes's rule {} | Buy buttons pay up to {:.0}c over the ask",
+        "Pullback and chart trade for real from a {:.0}% read | Stake {} | ${:.0} a window, ${:.0} from a {:.0}% read | Every position holds to the close | comeback8 {} | Hermes's rule {} | Comebacks up to {:.0}% of the balance a window | Buy buttons pay up to {:.0}c over the ask",
         IDEAS_LIVE_MIN_P * 100.0,
         stake,
         IDEA_WINDOW_DOLLARS,
@@ -615,6 +628,7 @@ fn rules_line() -> String {
         IDEAS_LIVE_TRIPLE_P * 100.0,
         live(COMEBACK8_LIVE),
         live(HERMES_LIVE),
+        COMEBACK_WINDOW_SHARE * 100.0,
         MANUAL_CUSHION * 100.0
     )
 }
@@ -664,20 +678,24 @@ async fn mirror_live(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, s
 /// the call), and keeps the funded check, the daily stop, the ledger and the comeback's stake (base, quarter-Kelly near
 /// the strike, times its sign multiplier). It only sets the window's side when no rule has picked one yet.
 #[allow(clippy::too_many_arguments)]
-async fn comeback_rule_live(ctx: &Arc<Ctx>, rule: &'static str, ticker: &str, strike: f64, close_ts: i64, spot: f64, edge: models::Edge, p_side: f64, note: &str, mult: f64, window_side: &mut Option<&'static str>) {
+async fn comeback_rule_live(ctx: &Arc<Ctx>, rule: &'static str, ticker: &str, strike: f64, close_ts: i64, spot: f64, edge: models::Edge, p_side: f64, note: &str, mult: f64, window_side: &mut Option<&'static str>, comeback_spent: &mut f64) {
     if !(ctx.is_live() && ctx.funded()) || edge.cents <= 0.0 {
         return;
     }
     let balance = *ctx.balance.lock().unwrap();
     let kelly = if comeback_near(spot, strike) { ctx.comeback_kelly } else { 0.0 };
     let dollars = comeback_stake(live_stake(ctx.mode().max_order_dollars, true, ctx.stake_fraction, balance), kelly, p_side, edge.price, balance, true) * mult;
+    let dollars = dollars.min(comeback_window_room(*comeback_spent, balance, ctx.daily_loss_limit));
     let allowed = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
     if (dollars / edge.price).floor() < 1.0 || !allowed {
         println!("[LIVE] {} | {} {} @ {:.0}c: no room for a real trade (stake ${:.2}, ledger {})", ticker, rule, edge.side.as_str().to_uppercase(), edge.price * 100.0, dollars, if allowed { "open" } else { "closed" });
         return;
     }
-    if enter(ctx, ticker, strike, close_ts, spot, edge.p_yes, edge.p_yes, 0.0, edge, dollars, &format!("BTC 15 min ({})", rule), rule, note).await && window_side.is_none() {
-        *window_side = Some(edge.side.as_str());
+    if enter(ctx, ticker, strike, close_ts, spot, edge.p_yes, edge.p_yes, 0.0, edge, dollars, &format!("BTC 15 min ({})", rule), rule, note).await {
+        *comeback_spent += (dollars / edge.price).floor() * edge.price;
+        if window_side.is_none() {
+            *window_side = Some(edge.side.as_str());
+        }
     }
 }
 
@@ -1842,6 +1860,7 @@ async fn run_window(
     let mut last_settle_entry = 0i64;
     let mut window_side: Option<&'static str> = None;
     let mut live_spent: std::collections::HashMap<&'static str, f64> = std::collections::HashMap::new();
+    let mut comeback_spent = 0.0_f64;
     let mut last_early_attempt = 0i64;
     let mut last_status = 0i64;
     let mut last_print = 0i64;
@@ -2060,10 +2079,14 @@ async fn run_window(
                         // The Kelly uplift, like the strong-turn stake, only with BTC near the strike (COMEBACK_STRONG_MAX_DIST).
                         let kelly = if comeback_near(spot, strike) { ctx.comeback_kelly } else { 0.0 };
                         let dollars = comeback_stake(live_stake(mode.max_order_dollars, ctx.is_live(), ctx.stake_fraction, balance), kelly, p_side, edge.price, balance, ctx.is_live()) * mult;
+                        let dollars = dollars.min(comeback_window_room(comeback_spent, balance, ctx.daily_loss_limit));
                         let allowed = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
                         if (dollars / edge.price).floor() >= 1.0 && allowed {
-                            if enter(ctx, &ticker, strike, close_ts, spot, edge.p_yes, edge.p_yes, 0.0, edge, dollars, "BTC 15 min (comeback)", "comeback", &format!("comeback | {}", detail)).await && window_side.is_none() {
-                                window_side = Some(edge.side.as_str());
+                            if enter(ctx, &ticker, strike, close_ts, spot, edge.p_yes, edge.p_yes, 0.0, edge, dollars, "BTC 15 min (comeback)", "comeback", &format!("comeback | {}", detail)).await {
+                                comeback_spent += (dollars / edge.price).floor() * edge.price;
+                                if window_side.is_none() {
+                                    window_side = Some(edge.side.as_str());
+                                }
                             }
                         } else {
                             println!("[COMEBACK] {} | {:.0}s left | {} @ {:.0}c: no room for a trade in this window", ticker, rem, edge.side.as_str().to_uppercase(), edge.price * 100.0);
@@ -2086,7 +2109,7 @@ async fn run_window(
                     let note = format!("comeback8 | {}", comeback_detail(&edge, p_side, *n, signs, mult));
                     shadow_at(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "comeback8", &format!("paper {}", note), SHADOW_DOLLARS * mult).await;
                     if COMEBACK8_LIVE {
-                        comeback_rule_live(ctx, "comeback8", &ticker, strike, close_ts, spot, edge, p_side, &note, mult, &mut window_side).await;
+                        comeback_rule_live(ctx, "comeback8", &ticker, strike, close_ts, spot, edge, p_side, &note, mult, &mut window_side, &mut comeback_spent).await;
                     }
                     comeback8_side = Some(edge.side);
                 }
@@ -2115,7 +2138,7 @@ async fn run_window(
                         let note = format!("paper hermes | tune {} | {:.0}s left | chart gives it {:.0}% against an ask of {:.0}c | BTC {:+.3}% from the strike, turned {:+.3}% in the last minute | sigma {:.3}% a minute | entry {} this side{}", t.version, rem, p_side * 100.0, edge.price * 100.0, (spot / strike - 1.0) * 100.0, turn.unwrap_or(0.0) * 100.0, sigma.unwrap_or(0.0) * 60f64.sqrt() * 100.0, n, if strong && mult > 1.0 { format!(" | strong turn, stake x{:.1}", mult) } else { String::new() });
                         shadow_at(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "hermes", &note, SHADOW_DOLLARS * mult).await;
                         if HERMES_LIVE {
-                            comeback_rule_live(ctx, "hermes", &ticker, strike, close_ts, spot, edge, p_side, note.trim_start_matches("paper "), mult, &mut window_side).await;
+                            comeback_rule_live(ctx, "hermes", &ticker, strike, close_ts, spot, edge, p_side, note.trim_start_matches("paper "), mult, &mut window_side, &mut comeback_spent).await;
                         }
                     }
                 }
@@ -3088,8 +3111,18 @@ mod tests {
     }
 
     #[test]
+    fn the_comebacks_share_one_real_money_cap_a_window() {
+        assert!((comeback_window_room(0.0, 76.8, 50.0) - 38.4).abs() < 1e-9, "half the balance");
+        assert_eq!(comeback_window_room(0.0, 205.5, 50.0), 50.0, "never more than the daily stop: Dec 8, 08:42 UTC sent $200 on this balance");
+        assert!((comeback_window_room(30.0, 76.8, 50.0) - 8.4).abs() < 1e-9, "a stake is shrunk to what is left");
+        assert_eq!(comeback_window_room(60.0, 205.5, 50.0), 0.0);
+        assert_eq!(comeback_window_room(0.0, 200.0, 0.0), 100.0, "with no daily stop, half the balance");
+    }
+
+    #[test]
     fn the_rules_line_says_what_the_constants_say() {
         let line = rules_line();
+        assert!(line.contains("Comebacks up to 50% of the balance a window"), "{}", line);
         assert!(line.starts_with("Pullback and chart trade for real from a 75% read | Stake flat, x3 from a 90% read | $15 a window, $45 from a 85% read"), "{}", line);
         assert!(line.ends_with("Buy buttons pay up to 3c over the ask"), "{}", line);
     }
