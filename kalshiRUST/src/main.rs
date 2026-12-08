@@ -1849,6 +1849,84 @@ async fn discover_active_kxbtc15m(client: &reqwest::Client, rest_base: &str) -> 
     Ok(None)
 }
 
+/// Kalshi's order book for the open window, from the `orderbook_delta` channel: the resting bids on each side, keyed by
+/// price in hundredths of a cent. Dec 8: the ticker channel's quote was up to a second old (`book_age_ms` in the lag
+/// log), so signals fired on asks that were gone: every real comeback order of the day got no fill at 2c over the
+/// quoted ask, and one signal read "YES at 19c" with BTC already past the strike. The book is current to the message.
+/// A gap in `seq` drops it back to the ticker quote until the next window's snapshot.
+#[derive(Default)]
+struct Book {
+    yes: std::collections::BTreeMap<i64, f64>,
+    no: std::collections::BTreeMap<i64, f64>,
+    seq: Option<u64>,
+    live: bool,
+}
+
+/// A level smaller than this many contracts is dust and does not make the quote.
+const BOOK_MIN_QTY: f64 = 1.0;
+
+impl Book {
+    fn key(v: &serde_json::Value) -> Option<i64> {
+        v.as_str().and_then(|s| s.parse::<f64>().ok()).map(|p| (p * 10_000.0).round() as i64)
+    }
+
+    fn levels(v: &serde_json::Value) -> std::collections::BTreeMap<i64, f64> {
+        v.as_array()
+            .map(|rows| rows.iter().filter_map(|r| Some((Self::key(&r[0])?, r[1].as_str()?.parse::<f64>().ok()?))).collect())
+            .unwrap_or_default()
+    }
+
+    /// Applies one feed message; false when it is not an order book message.
+    fn apply(&mut self, v: &serde_json::Value) -> bool {
+        let m = &v["msg"];
+        match v["type"].as_str() {
+            Some("orderbook_snapshot") => {
+                self.yes = Self::levels(&m["yes_dollars_fp"]);
+                self.no = Self::levels(&m["no_dollars_fp"]);
+                self.seq = v["seq"].as_u64();
+                self.live = true;
+                true
+            }
+            Some("orderbook_delta") => {
+                let seq = v["seq"].as_u64();
+                if seq.is_none() || seq != self.seq.map(|s| s + 1) {
+                    self.live = false;
+                }
+                self.seq = seq;
+                let delta = m["delta_fp"].as_str().and_then(|s| s.parse::<f64>().ok());
+                match (Self::key(&m["price_dollars"]), delta, m["side"].as_str()) {
+                    (Some(k), Some(d), Some(side @ ("yes" | "no"))) => {
+                        let levels = if side == "yes" { &mut self.yes } else { &mut self.no };
+                        let q = levels.entry(k).or_insert(0.0);
+                        *q += d;
+                        if *q < 1e-6 {
+                            levels.remove(&k);
+                        }
+                    }
+                    _ => self.live = false,
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn best(levels: &std::collections::BTreeMap<i64, f64>) -> Option<i64> {
+        levels.iter().rev().find(|(_, q)| **q >= BOOK_MIN_QTY).map(|(k, _)| *k)
+    }
+
+    /// The YES bid and ask in dollars, in whole cents rounded against the trader (bid down, ask up). The ask is what
+    /// the best NO bid leaves. None while the book is not live or a side is empty at a tradable price.
+    fn quote(&self) -> Option<(f64, f64)> {
+        if !self.live {
+            return None;
+        }
+        let bid = (Self::best(&self.yes)? as f64 / 100.0 + 1e-9).floor() / 100.0;
+        let ask = ((10_000 - Self::best(&self.no)?) as f64 / 100.0 - 1e-9).ceil() / 100.0;
+        (bid > 0.0 && ask < 1.0 && bid < ask).then_some((bid, ask))
+    }
+}
+
 fn price_field(msg: &serde_json::Value, dollars: &str, cents: &str) -> Option<f64> {
     msg[dollars]
         .as_str()
@@ -1893,6 +1971,11 @@ async fn run_window(
     write
         .send(Message::Text(json!({ "id": 2, "cmd": "subscribe", "params": { "channels": ["fill"] } }).to_string()))
         .await?;
+    write
+        .send(Message::Text(json!({ "id": 3, "cmd": "subscribe", "params": { "channels": ["orderbook_delta"], "market_tickers": [ticker] } }).to_string()))
+        .await?;
+    let mut book = Book::default();
+    let mut book_notes = 0u32;
 
     let mut yes_ask: Option<f64> = None;
     let mut yes_bid: Option<f64> = None;
@@ -1964,11 +2047,27 @@ async fn run_window(
                     Some(Err(e)) => return Err(e.into()),
                     Some(Ok(Message::Text(txt))) => {
                         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
-                            if v["type"].as_str() == Some("ticker") {
-                                let m = &v["msg"];
+                            let is_ticker = v["type"].as_str() == Some("ticker");
+                            let was_live = book.live;
+                            if is_ticker || book.apply(&v) {
                                 book_updated = Instant::now();
-                                if let Some(a) = price_field(m, "yes_ask_dollars", "yes_ask") { yes_ask = Some(a); }
-                                if let Some(b) = price_field(m, "yes_bid_dollars", "yes_bid") { yes_bid = Some(b); }
+                                if was_live && !book.live {
+                                    println!("[BOOK] {} | the order book feed skipped a message; back on the ticker quote for this window", ticker);
+                                }
+                                if let Some((b, a)) = book.quote() {
+                                    if is_ticker {
+                                        if let Some(t) = price_field(&v["msg"], "yes_ask_dollars", "yes_ask").filter(|t| (t - a).abs() >= 0.02 && book_notes < 5) {
+                                            book_notes += 1;
+                                            println!("[BOOK] {} | the ticker says YES asks {:.0}c, the order book {:.0}c: trading on the book", ticker, t * 100.0, a * 100.0);
+                                        }
+                                    }
+                                    yes_bid = Some(b);
+                                    yes_ask = Some(a);
+                                } else if is_ticker {
+                                    let m = &v["msg"];
+                                    if let Some(a) = price_field(m, "yes_ask_dollars", "yes_ask") { yes_ask = Some(a); }
+                                    if let Some(b) = price_field(m, "yes_bid_dollars", "yes_bid") { yes_bid = Some(b); }
+                                }
                                 *ctx.quote.lock().unwrap() = Some(LiveQuote { ticker: ticker.clone(), strike, close_ts, yes_bid, yes_ask, at: book_updated });
                                 if let (Some((resting, until)), Some(bid), Some(ask)) = (fav_resting, yes_bid, yes_ask) {
                                     let now = chrono::Utc::now().timestamp();
@@ -3757,6 +3856,22 @@ mod tests {
         let short: VecDeque<(i64, f64)> = vec![(now - 5, 0.54), (now, 0.60)].into();
         assert!(side_is_falling(&short, Side::Yes, now));
         assert!(side_is_falling(&VecDeque::new(), Side::Yes, now));
+    }
+
+    #[test]
+    fn the_order_book_gives_the_quote_and_falls_back_on_a_gap() {
+        let mut b = Book::default();
+        assert!(!b.apply(&json!({"type": "ticker", "msg": {}})));
+        assert!(b.apply(&json!({"type": "orderbook_snapshot", "seq": 1, "msg": {
+            "yes_dollars_fp": [["0.5400", "120.00"], ["0.5460", "0.50"], ["0.5300", "40.00"]],
+            "no_dollars_fp": [["0.4400", "75.00"], ["0.4350", "10.00"]]}})));
+        assert_eq!(b.quote(), Some((0.54, 0.56)), "dust at 54.6c is ignored; the best NO bid of 44c leaves YES at 56c");
+        assert!(b.apply(&json!({"type": "orderbook_delta", "seq": 2, "msg": {"price_dollars": "0.4400", "delta_fp": "-75.00", "side": "no"}})));
+        assert_eq!(b.quote(), Some((0.54, 0.57)), "the 44c NO bid is gone: 43.5c leaves 56.5c, rounded up to 57c");
+        assert!(b.apply(&json!({"type": "orderbook_delta", "seq": 3, "msg": {"price_dollars": "0.5500", "delta_fp": "30.00", "side": "yes"}})));
+        assert_eq!(b.quote(), Some((0.55, 0.57)));
+        assert!(b.apply(&json!({"type": "orderbook_delta", "seq": 5, "msg": {"price_dollars": "0.5500", "delta_fp": "1.00", "side": "yes"}})));
+        assert_eq!(b.quote(), None, "a skipped message: the book cannot be trusted, the ticker quote takes over");
     }
 
     #[test]
