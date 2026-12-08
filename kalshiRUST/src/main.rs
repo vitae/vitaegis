@@ -3060,6 +3060,9 @@ async fn enter(
         println!("[LIVE] {} {} signal skipped: {}", ticker, tag, waiting_message(*ctx.balance.lock().unwrap()));
         return false;
     }
+    if ctx.is_live() && cashed_out(ticker) {
+        return false;
+    }
     let limit = if !ctx.is_live() { edge.price } else if tag == "dip" || tag == "chart" { dip_limit(edge.price) } else if matches!(tag, "comeback" | "comeback8" | "hermes") { comeback_limit(edge.price, edge.cents) } else { ioc_limit(edge.price) };
     let mut count = (dollars / limit).floor() as u32;
     let mut price = edge.price;
@@ -3304,6 +3307,20 @@ async fn manual_orders_loop(ctx: Arc<Ctx>, supa: Supa, spot_rx: tokio::sync::wat
     }
 }
 
+/// The window the owner last cashed out of. Dec 8, the owner: "make a cashout block the bot from buying again that
+/// window". Every real order of the bot's own passes `place_order`, which refuses that window; the site's Buy buttons
+/// still work. A restart forgets it.
+static CASHED_OUT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn cashed_out(ticker: &str) -> bool {
+    CASHED_OUT.lock().unwrap().as_deref() == Some(ticker)
+}
+
+/// Whether `place_order` refuses this order because its window was cashed out: the bot's orders, not the site's.
+fn blocked_by_cashout(cashed: Option<&str>, ticker: &str, client_order_id: &str) -> bool {
+    cashed == Some(ticker) && !client_order_id.starts_with("manual-")
+}
+
 /// The lowest price a cash-out accepts: the bid less the same cushion a buy pays over the ask, never under 1c.
 fn cashout_limit(bid: f64) -> f64 {
     ((bid - MANUAL_CUSHION).max(0.01) * 100.0).round() / 100.0
@@ -3365,9 +3382,10 @@ async fn manual_cashout(ctx: &Arc<Ctx>, row: &serde_json::Value) -> Result<serde
     }
     let price = proceeds / sold as f64;
     ctx.book.lock().await.cash_out(&ticker, side.as_str(), sold, price, fee, &order_ids, now);
+    *CASHED_OUT.lock().unwrap() = Some(ticker.clone());
     ctx.spend(fee - proceeds);
     println!("[CASHOUT] {} | sold {} x{} of {} at {:.1}c, fee ${:.2}, ${:.2} back", ticker, side.as_str().to_uppercase(), sold, held, price * 100.0, fee, proceeds - fee);
-    Ok(json!({ "status": "filled", "price_cents": (price * 100.0).round() as i64, "count": sold, "order_id": order_ids.join(","), "message": format!("cashed out {} x{} at {:.0}c: ${:.2} back after the ${:.2} fee{}", if side == Side::Yes { "UP" } else { "DOWN" }, sold, price * 100.0, proceeds - fee, fee, if sold < held { format!(", {} still held", held - sold) } else { String::new() }) }))
+    Ok(json!({ "status": "filled", "price_cents": (price * 100.0).round() as i64, "count": sold, "order_id": order_ids.join(","), "message": format!("cashed out {} x{} at {:.0}c: ${:.2} back after the ${:.2} fee{}. The bot buys nothing more this window", if side == Side::Yes { "UP" } else { "DOWN" }, sold, price * 100.0, proceeds - fee, fee, if sold < held { format!(", {} still held", held - sold) } else { String::new() }) }))
 }
 
 /// Accept a limit request: it must be a fresh one for the window the bot has open, live, with a stake that buys a contract.
@@ -3692,6 +3710,9 @@ async fn place_order(ctx: &Ctx, ticker: &str, side: Side, cost: f64, count: u32,
     if !ctx.funded() {
         return Err(waiting_message(*ctx.balance.lock().unwrap()).into());
     }
+    if blocked_by_cashout(CASHED_OUT.lock().unwrap().as_deref(), ticker, client_order_id) {
+        return Err("the owner cashed out of this window: the bot buys nothing more in it".into());
+    }
     let fill = post_order(ctx, ticker, v2_order_terms(side, cost), count, client_order_id, rest_until, false).await?;
     if rest_until.is_none() && fill.filled > 0.0 {
         ctx.spend(fill.filled * (fill.average_price.unwrap_or(cost) + fill.fee_per_contract.unwrap_or(0.0)));
@@ -3869,6 +3890,10 @@ mod tests {
         // Selling YES at 69c is an ask at 69c on the YES book; selling NO at 24c is a bid at 76c.
         assert_eq!(v2_order_terms(Side::No, 1.0 - 0.69), ("ask", "0.6900".to_string()));
         assert_eq!(v2_order_terms(Side::Yes, 1.0 - 0.24), ("bid", "0.7600".to_string()));
+        // A cashed-out window takes no more of the bot's orders; the site's own buys and other windows are untouched.
+        assert!(blocked_by_cashout(Some("KXBTC15M-X"), "KXBTC15M-X", "pullback-KXBTC15M-X-1"));
+        assert!(!blocked_by_cashout(Some("KXBTC15M-X"), "KXBTC15M-X", "manual-KXBTC15M-X-1"));
+        assert!(!blocked_by_cashout(Some("KXBTC15M-X"), "KXBTC15M-Y", "pullback-KXBTC15M-Y-1") && !blocked_by_cashout(None, "KXBTC15M-X", "fav-1"));
     }
 
     #[test]
