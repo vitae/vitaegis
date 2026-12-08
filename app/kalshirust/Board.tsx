@@ -200,7 +200,7 @@ export default function Board() {
                 on={online}
                 pulse={online && status?.live === true}
                 tone={mode === 'RISK' ? 'red' : 'green'}
-                label={mode === 'RISK' ? 'RISK +10%' : 'SAFE'}
+                label={mode === 'RISK' ? 'RISK' : 'SAFE'}
                 detail={online ? (status?.live ? 'trading' : 'paper') : undefined}
               />
               <Pill
@@ -575,7 +575,9 @@ function Controls({
           type="button"
           disabled={busy}
           onClick={() => act('mode')}
-          aria-label={risk ? 'Switch to SAFE: normal stakes' : 'Switch to RISK: stakes 10% larger'}
+          aria-label={
+            risk ? 'Switch to SAFE: the standard rules' : 'Switch to RISK: more trades a window'
+          }
           className={`rounded-2xl px-4 py-2.5 text-base font-bold sm:px-6 sm:py-3 sm:text-lg uppercase tracking-[0.2em] transition disabled:opacity-60 ${
             risk
               ? 'border-2 border-vitae-green bg-vitae-green/10 text-vitae-green hover:bg-vitae-green hover:text-black'
@@ -625,8 +627,10 @@ function Controls({
           left: a 25¢+ rise over the prior minute into 30–49¢ or 66–82¢, only in the direction BTC
           moved over the prior hour, never while its price is falling. Live trading pauses for the
           UTC day after a $10 loss and stops for good once the live run is $30 down, after which
-          only paper trades are recorded. RISK: the same rules with every stake, and each
-          rule&apos;s spend a window, 10% larger ($5.50 a trade). Press SAFE to go back.
+          only paper trades are recorded. RISK: the same stakes with more trades a window. The
+          pullback also buys leaders asking up to 90¢ and down to 2 minutes left, with 3 more
+          entries a window. It wins more often but a loss at 90¢ costs about nine wins. Press SAFE
+          to go back.
         </p>
       </details>
     </div>

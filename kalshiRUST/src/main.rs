@@ -301,7 +301,7 @@ const NORMAL_PRICE_BANDS: &[(f64, f64)] = &[(0.50, 0.82)];
 const BIG_WIN_MAX_PRICE: f64 = 0.625;
 
 /// Entry rules for one mode. NORMAL (SAFE on the HUD) is the measured-edge default; RISK is the same rules with
-/// stakes RISK_STEP larger, switched by the HUD's RISK / SAFE button.
+/// a wider pullback (RISK_LEADER_MAX_PRICE), switched by the HUD's RISK / SAFE button.
 #[derive(Debug, Clone)]
 struct ModeParams {
     name: String,
@@ -339,16 +339,21 @@ struct ModeParams {
     price_bands: &'static [(f64, f64)],
 }
 
-/// RISK is SAFE (stored as NORMAL) with every real stake, and each idea's real-money cap a window, this much larger
-/// (Dec 8, the owner: "slightly increase the risk and profit by 10%"). The entry rules are the same on purpose: on the
-/// 1,732-window replay $5.50 stakes made +$4.64 / +$32.77 by half against +$0.28 / +$31.03 at $5, while lowering the
-/// 75% win-chance floor to 72.5% added 34 entries that won 56% and lost $37 on the first half alone.
-const RISK_STEP: f64 = 0.10;
+/// RISK is SAFE (stored as NORMAL) with a wider pullback, at the same stakes (Dec 8, the owner: "more trades per window
+/// with a slightly riskier win rate while still winning and being profitable more often than not"). In RISK the
+/// pullback also buys leaders asking up to RISK_LEADER_MAX_PRICE, down to RISK_LEADER_MIN_SECS_LEFT, with
+/// RISK_EXTRA_ENTRIES more entries a window. Replay, $10 and $15 entries: 3.8 trades a window against 2.4, 82% won
+/// against 77%, +$302 against +$26 on the later half and +$527 against +$242 on the last 7 days, but -$133 against
+/// -$83 on the earlier half: a loss at 90c costs nine wins. A lower win-chance floor lost on every sample (72%: -$39
+/// later half; 70%: -$70), so the floor stays at 75%.
+const RISK_LEADER_MAX_PRICE: f64 = 0.90;
+const RISK_LEADER_MIN_SECS_LEFT: f64 = 120.0;
+const RISK_EXTRA_ENTRIES: f64 = 3.0;
 fn mode_params(name: &str) -> ModeParams {
     let f = |k: &str, d: f64| env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
     if name.eq_ignore_ascii_case("RISK") {
         let safe = mode_params("NORMAL");
-        ModeParams { name: "RISK".into(), max_order_dollars: safe.max_order_dollars * (1.0 + RISK_STEP), ..safe }
+        ModeParams { name: "RISK".into(), ..safe }
     } else {
         ModeParams {
             name: "NORMAL".into(),
@@ -691,14 +696,18 @@ fn confidence_mult(p_side: f64) -> f64 {
 
 /// Whether a mirrored idea has room for `cost` more real dollars this window: the entries of `idea_due_at` at
 /// `entry_dollars` each (the stake after its multiplier), and never more than IDEAS_WINDOW_SHARE of the balance.
-fn live_window_room(spent: f64, cost: f64, p_side: f64, entry_dollars: f64, balance: f64) -> bool {
-    let entries = if p_side >= IDEAS_LIVE_TRIPLE_P { IDEA_BASE_ENTRIES * IDEA_SURE_WINDOW_MULT } else { IDEA_BASE_ENTRIES };
+fn live_window_room(spent: f64, cost: f64, p_side: f64, entry_dollars: f64, balance: f64, extra_entries: f64) -> bool {
+    let entries = if p_side >= IDEAS_LIVE_TRIPLE_P { IDEA_BASE_ENTRIES * IDEA_SURE_WINDOW_MULT } else { IDEA_BASE_ENTRIES } + extra_entries;
     spent + cost <= (entries * entry_dollars).min(IDEAS_WINDOW_SHARE * balance) + 1e-9
 }
 
 /// The live rules this build runs, in one line for the HUD's learning log. Built from the constants, so it cannot
 /// say something the bot does not do.
 fn rules_line() -> String {
+    format!("{} | RISK: pullback also buys asks up to {:.0}c, down to {:.0} s left, {:.0} more entries a window, same stakes", rules_line_safe(), RISK_LEADER_MAX_PRICE * 100.0, RISK_LEADER_MIN_SECS_LEFT, RISK_EXTRA_ENTRIES)
+}
+
+fn rules_line_safe() -> String {
     let stake = format!("x{:.0} from a {:.0}% read, x{:.0} from {:.0}%, up to {:.0}% of the balance a window", IDEAS_LIVE_DOUBLE_MULT, IDEAS_LIVE_DOUBLE_P * 100.0, IDEAS_LIVE_SURE_MULT, IDEAS_LIVE_SURE_P * 100.0, IDEAS_WINDOW_SHARE * 100.0);
     let live = |on: bool| if on { "live" } else { "paper" };
     format!(
@@ -747,7 +756,7 @@ async fn mirror_live(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, s
     }
     let cost = (dollars / price).floor() * price;
     let spent = live_spent.get(rule).copied().unwrap_or(0.0);
-    if !live_window_room(spent, cost, p_side, dollars, balance) {
+    if !live_window_room(spent, cost, p_side, dollars, balance, if rule == "pullback" && ctx.mode().name == "RISK" { RISK_EXTRA_ENTRIES } else { 0.0 }) {
         println!("[LIVE] {} | {} {} @ {:.0}c skipped: ${:.2} more would pass the window's real-money cap (${:.2} spent)", ticker, rule, side.as_str().to_uppercase(), price * 100.0, cost, spent);
         return;
     }
@@ -1039,11 +1048,11 @@ fn comeback_entry_in(yes_bid: f64, yes_ask: f64, spot: f64, strike: f64, secs_le
 
 /// The leader the pullback and one-cross ideas buy: the side asking 55c to 80c with BTC 0.12% or more past the strike
 /// its way, and 5 to 14.5 minutes left.
-fn leader(yes_bid: f64, yes_ask: f64, spot: f64, strike: f64, secs_left: f64) -> Option<(Side, f64)> {
-    if !(spot > 0.0 && strike > 0.0) || secs_left < LEADER_MIN_SECS_LEFT || secs_left > LEADER_MAX_SECS_LEFT {
+fn leader(yes_bid: f64, yes_ask: f64, spot: f64, strike: f64, secs_left: f64, max_price: f64, min_secs_left: f64) -> Option<(Side, f64)> {
+    if !(spot > 0.0 && strike > 0.0) || secs_left < min_secs_left || secs_left > LEADER_MAX_SECS_LEFT {
         return None;
     }
-    let in_band = |p: f64| p >= LEADER_MIN_PRICE - 1e-9 && p <= LEADER_MAX_PRICE + 1e-9;
+    let in_band = |p: f64| p >= LEADER_MIN_PRICE - 1e-9 && p <= max_price + 1e-9;
     let lead = spot / strike - 1.0;
     if in_band(yes_ask) && lead >= LEADER_MIN_LEAD - 1e-12 {
         Some((Side::Yes, yes_ask))
@@ -1191,9 +1200,9 @@ fn fitted_entry(yes_bid: f64, yes_ask: f64, p_yes: f64, secs_left: f64) -> Optio
 /// only IDEA_REPEAT_SECS after the last and when the walk gives the current ask IDEA_REPEAT_MIN_EV_CENTS or more.
 /// With the walk's chance for the side at IDEAS_LIVE_TRIPLE_P or more the window's cost cap is three times
 /// IDEA_WINDOW_DOLLARS: the owner's "no cap on a likely win", bounded at $45 of paper (and the live mirror's stake) an idea.
-fn idea_due_at(last: Option<i64>, spent: f64, price: f64, ev_cents: Option<f64>, now: i64, p_side: Option<f64>) -> bool {
+fn idea_due_at(last: Option<i64>, spent: f64, price: f64, ev_cents: Option<f64>, now: i64, p_side: Option<f64>, extra_entries: f64) -> bool {
     let cost = (SHADOW_DOLLARS / price).floor().max(1.0) * price;
-    let cap = if p_side.map_or(false, |p| p >= IDEAS_LIVE_TRIPLE_P) { IDEA_SURE_WINDOW_MULT * IDEA_WINDOW_DOLLARS } else { IDEA_WINDOW_DOLLARS };
+    let cap = if p_side.map_or(false, |p| p >= IDEAS_LIVE_TRIPLE_P) { IDEA_SURE_WINDOW_MULT * IDEA_WINDOW_DOLLARS } else { IDEA_WINDOW_DOLLARS } + extra_entries * SHADOW_DOLLARS;
     if spent + cost > cap + 1e-9 {
         return false;
     }
@@ -2453,7 +2462,8 @@ async fn run_window(
         crosses = track_cross(crosses, spot, strike);
         if let Some((bid, ask)) = yes_bid.zip(yes_ask) {
             let (sigma, range) = { let v = ctx.vol.lock().unwrap(); (v.sigma_per_sec_over(now, IDEA_VOL_MINUTES, IDEA_MIN_RETURNS), v.range_over(now, PULLBACK_RANGE_MINUTES, PULLBACK_MIN_CLOSES)) };
-            let lead = leader(bid, ask, spot, strike, rem);
+            let risk = ctx.mode().name == "RISK";
+            let lead = if risk { leader(bid, ask, spot, strike, rem, RISK_LEADER_MAX_PRICE, RISK_LEADER_MIN_SECS_LEFT) } else { leader(bid, ask, spot, strike, rem, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT) };
             let pullback = lead.and_then(|(side, price)| range.and_then(|(lo, hi)| range_position(side, spot, lo, hi)).filter(|p| *p < PULLBACK_MAX_POS).map(|p| (side, price, format!("{:.0}% up its 15-minute range", p * 100.0))));
             let p_yes = sigma.and_then(|s| walk_p_yes(spot, strike, rem, s));
             let late = sigma.and_then(|s| late_entry(bid, ask, spot, strike, rem, s)).map(|(side, price)| (side, price, format!("BTC {:.1}+ sigmas past the strike", LATE_MIN_Z)));
@@ -2466,7 +2476,7 @@ async fn run_window(
                     continue;
                 }
                 let p_side = p_yes.map(|p| match side { Side::Yes => p, Side::No => 1.0 - p });
-                if !idea_due_at(st.0, st.1, price, ev, now, p_side) {
+                if !idea_due_at(st.0, st.1, price, ev, now, p_side, if risk && rule == "pullback" { RISK_EXTRA_ENTRIES } else { 0.0 }) {
                     continue;
                 }
                 st.0 = Some(now);
@@ -3581,7 +3591,7 @@ mod tests {
         let line = rules_line();
         assert!(line.contains("Comebacks up to 50% of the balance a window"), "{}", line);
         assert!(line.starts_with("Pullback and late trade for real from a 75% read; chart, the early favourite and the fitted rule are paper | Stake x2 from a 75% read, x3 from 85%, up to 50% of the balance a window | Pullback's base stake is 6.5% of the balance while 87% of its last 30 real trades won, flat under 80% | 3 entries a window, 6 from a 85% read"), "{}", line);
-        assert!(line.ends_with("Buy buttons pay up to 3c over the ask"), "{}", line);
+        assert!(line.ends_with("Buy buttons pay up to 3c over the ask | RISK: pullback also buys asks up to 90c, down to 120 s left, 3 more entries a window, same stakes"), "{}", line);
     }
 
     #[test]
@@ -3997,9 +4007,12 @@ mod tests {
     }
 
     #[test]
-    fn risk_is_safe_with_stakes_a_tenth_larger() {
+    fn risk_is_safe_with_a_wider_pullback_at_the_same_stakes() {
         let (safe, risk) = (mode_params("NORMAL"), mode_params("RISK"));
-        assert!((risk.max_order_dollars - safe.max_order_dollars * 1.1).abs() < 1e-9);
+        assert!((risk.max_order_dollars - safe.max_order_dollars).abs() < 1e-9);
+        assert!(leader(0.87, 0.88, 50_070.0, 50_000.0, 150.0, RISK_LEADER_MAX_PRICE, RISK_LEADER_MIN_SECS_LEFT).is_some(), "RISK buys an 88c leader with 150 s left");
+        assert!(leader(0.91, 0.92, 50_070.0, 50_000.0, 150.0, RISK_LEADER_MAX_PRICE, RISK_LEADER_MIN_SECS_LEFT).is_none(), "but not at 92c");
+        assert!(idea_due_at(Some(985), 25.0, 0.70, Some(5.0), 1_000, None, RISK_EXTRA_ENTRIES) && !idea_due_at(Some(985), 29.4, 0.70, Some(5.0), 1_000, None, RISK_EXTRA_ENTRIES), "RISK: six entries under an 85% read");
         assert_eq!((risk.settle_min_pwin, risk.settle_trades, risk.early_engine, risk.sharp_slot), (safe.settle_min_pwin, safe.settle_trades, safe.early_engine, safe.sharp_slot));
     }
 
@@ -4081,12 +4094,12 @@ mod tests {
 
     #[test]
     fn the_leader_is_the_55_to_80c_side_btc_already_sits_past_the_strike_for() {
-        assert!(matches!(leader(0.62, 0.63, 50_070.0, 50_000.0, 600.0), Some((Side::Yes, p)) if (p - 0.63).abs() < 1e-9));
-        assert!(matches!(leader(0.30, 0.31, 49_930.0, 50_000.0, 600.0), Some((Side::No, p)) if (p - 0.70).abs() < 1e-9));
-        assert!(leader(0.62, 0.63, 50_040.0, 50_000.0, 600.0).is_none(), "0.08% is not a lead");
-        assert!(leader(0.62, 0.63, 50_070.0, 50_000.0, 200.0).is_none(), "under 5 minutes");
-        assert!(leader(0.62, 0.63, 50_070.0, 50_000.0, 890.0).is_none(), "the first 30 seconds");
-        assert!(leader(0.85, 0.86, 50_070.0, 50_000.0, 600.0).is_none(), "over 80c");
+        assert!(matches!(leader(0.62, 0.63, 50_070.0, 50_000.0, 600.0, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT), Some((Side::Yes, p)) if (p - 0.63).abs() < 1e-9));
+        assert!(matches!(leader(0.30, 0.31, 49_930.0, 50_000.0, 600.0, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT), Some((Side::No, p)) if (p - 0.70).abs() < 1e-9));
+        assert!(leader(0.62, 0.63, 50_040.0, 50_000.0, 600.0, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT).is_none(), "0.08% is not a lead");
+        assert!(leader(0.62, 0.63, 50_070.0, 50_000.0, 200.0, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT).is_none(), "under 5 minutes");
+        assert!(leader(0.62, 0.63, 50_070.0, 50_000.0, 890.0, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT).is_none(), "the first 30 seconds");
+        assert!(leader(0.85, 0.86, 50_070.0, 50_000.0, 600.0, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT).is_none(), "over 80c");
     }
 
     #[test]
@@ -4109,23 +4122,23 @@ mod tests {
 
     #[test]
     fn a_paper_idea_repeats_only_on_fresh_edge_and_within_its_window_limit() {
-        assert!(idea_due_at(None, 0.0, 0.70, None, 1_000, None), "the first buy is the rule alone");
-        assert!(!idea_due_at(Some(990), 4.9, 0.70, Some(5.0), 1_000, None), "too soon");
-        assert!(idea_due_at(Some(985), 4.9, 0.70, Some(5.0), 1_000, None));
-        assert!(!idea_due_at(Some(985), 4.9, 0.70, Some(0.5), 1_000, None), "the walk no longer pays at this ask");
-        assert!(!idea_due_at(Some(985), 4.9, 0.70, None, 1_000, None), "no volatility, no repeat");
-        assert!(!idea_due_at(Some(985), 10.5, 0.70, Some(5.0), 1_000, None), "a third $4.90 would pass $15");
-        assert!(!idea_due_at(None, 14.0, 0.97, None, 1_000, None));
-        assert!(idea_due_at(Some(985), 14.0, 0.97, Some(1.0), 1_000, Some(0.99)), "a likely win may pass $15");
-        assert!(!idea_due_at(Some(985), 29.5, 0.97, Some(1.0), 1_000, Some(0.99)), "but not $30: entries 7 and later lost on every replay sample");
+        assert!(idea_due_at(None, 0.0, 0.70, None, 1_000, None, 0.0), "the first buy is the rule alone");
+        assert!(!idea_due_at(Some(990), 4.9, 0.70, Some(5.0), 1_000, None, 0.0), "too soon");
+        assert!(idea_due_at(Some(985), 4.9, 0.70, Some(5.0), 1_000, None, 0.0));
+        assert!(!idea_due_at(Some(985), 4.9, 0.70, Some(0.5), 1_000, None, 0.0), "the walk no longer pays at this ask");
+        assert!(!idea_due_at(Some(985), 4.9, 0.70, None, 1_000, None, 0.0), "no volatility, no repeat");
+        assert!(!idea_due_at(Some(985), 10.5, 0.70, Some(5.0), 1_000, None, 0.0), "a third $4.90 would pass $15");
+        assert!(!idea_due_at(None, 14.0, 0.97, None, 1_000, None, 0.0));
+        assert!(idea_due_at(Some(985), 14.0, 0.97, Some(1.0), 1_000, Some(0.99), 0.0), "a likely win may pass $15");
+        assert!(!idea_due_at(Some(985), 29.5, 0.97, Some(1.0), 1_000, Some(0.99), 0.0), "but not $30: entries 7 and later lost on every replay sample");
         assert_eq!(confidence_mult(0.74), 1.0);
         assert_eq!(confidence_mult(0.80), 2.0, "Dec 8, 10:10 UTC, the owner: recreate the 07:00 hour");
         assert_eq!(confidence_mult(0.85), 3.0);
-        assert!(live_window_room(20.0, 10.0, 0.80, 10.0, 1_000.0) && !live_window_room(30.0, 10.0, 0.80, 10.0, 1_000.0), "three x2 entries, $30 a window under an 85% read");
-        assert!(live_window_room(75.0, 15.0, 0.92, 15.0, 1_000.0) && !live_window_room(90.0, 15.0, 0.92, 15.0, 1_000.0), "six x3 entries, $90");
-        assert!(live_window_room(15.0, 15.0, 0.92, 15.0, 65.0) && !live_window_room(30.0, 15.0, 0.92, 15.0, 65.0), "never more than half the balance: $32.50 on $65");
-        assert!(live_window_room(22.0, 11.0, 0.80, 11.0, 1_000.0) && !live_window_room(33.0, 11.0, 0.80, 11.0, 1_000.0), "RISK: three $11 entries, $33 a window");
-        assert!(live_window_room(52.0, 26.0, 0.80, 26.0, 400.0) && !live_window_room(78.0, 26.0, 0.80, 26.0, 400.0), "a hot stake of $26 keeps its three entries");
+        assert!(live_window_room(20.0, 10.0, 0.80, 10.0, 1_000.0, 0.0) && !live_window_room(30.0, 10.0, 0.80, 10.0, 1_000.0, 0.0), "three x2 entries, $30 a window under an 85% read");
+        assert!(live_window_room(75.0, 15.0, 0.92, 15.0, 1_000.0, 0.0) && !live_window_room(90.0, 15.0, 0.92, 15.0, 1_000.0, 0.0), "six x3 entries, $90");
+        assert!(live_window_room(15.0, 15.0, 0.92, 15.0, 65.0, 0.0) && !live_window_room(30.0, 15.0, 0.92, 15.0, 65.0, 0.0), "never more than half the balance: $32.50 on $65");
+        assert!(live_window_room(50.0, 10.0, 0.80, 10.0, 1_000.0, RISK_EXTRA_ENTRIES) && !live_window_room(60.0, 10.0, 0.80, 10.0, 1_000.0, RISK_EXTRA_ENTRIES), "RISK: six $10 entries, $60 a window");
+        assert!(live_window_room(52.0, 26.0, 0.80, 26.0, 400.0, 0.0) && !live_window_room(78.0, 26.0, 0.80, 26.0, 400.0, 0.0), "a hot stake of $26 keeps its three entries");
     }
 
     #[test]
