@@ -168,10 +168,10 @@ const COMEBACK_LIVE: bool = true;
 /// shares the live rule's skip and stake rules below, so the only difference between them is the edge asked.
 const COMEBACK8_MIN_EDGE: f64 = 0.08;
 const COMEBACK8_MAX_PRICE: f64 = 0.29;
-/// comeback8 and Hermes's rule can trade live through `comeback_rule_live`. Off (Dec 8): the owner asked for high win
-/// probabilities only, and a comeback wins 20% to 35% of legs; waiting on the owner's call whether comebacks are exempt.
-const COMEBACK8_LIVE: bool = false;
-const HERMES_LIVE: bool = false;
+/// comeback8 and Hermes's rule trade live through `comeback_rule_live`, exempt from IDEAS_LIVE_MIN_P (Dec 8, the owner:
+/// "75% as the standard, and maximize on all big profit opportunities"); false puts each back to paper.
+const COMEBACK8_LIVE: bool = true;
+const HERMES_LIVE: bool = true;
 /// Dec 7 study of the comeback's entries over 1,686 windows (train, test and the last 7 days agree on each point).
 /// Asks of 30c to 49c lost on both halves (-$8 then -$82) and are out of both comeback rules: the same money on a
 /// third fewer trades. BTC in the top fifth of its 60-minute range against the trade lost on both halves (-$50, -$38)
@@ -577,8 +577,8 @@ fn live_stake(max: f64, live: bool, fraction: f64, balance: f64) -> f64 {
 /// (`idea_due`, three times IDEA_WINDOW_DOLLARS). The walk is a coin flip near the strike and the ask is sharper than it
 /// by 1c to 2c (STRATEGY.md, Dec 7 calibration), so these tiers are the place to tune as the live record comes in.
 const IDEAS_LIVE: bool = true;
-/// 0.90 since Dec 8 02:08 UTC: the value set on the server, brought into the repo so a deploy keeps it.
-const IDEAS_LIVE_MIN_P: f64 = 0.90;
+/// 0.75 from Dec 8 05:41 UTC, the owner's standard (the server had run 0.90 since 02:08 UTC).
+const IDEAS_LIVE_MIN_P: f64 = 0.75;
 const IDEAS_LIVE_DOUBLE_P: f64 = 0.75;
 const IDEAS_LIVE_TRIPLE_P: f64 = 0.85;
 

@@ -683,3 +683,9 @@ losses." So `mirror_live` keeps its win-chance floor (90%, the value already set
 hermes stay paper (`COMEBACK8_LIVE`, `HERMES_LIVE` false, `comeback_rule_live` ready) until the owner says whether
 comebacks, which win 20% to 35% of legs but made money on the replay, are exempt. The live comeback is unchanged from
 before Dec 8. What ships: onecross, late and the favourite paper pair removed.
+
+**Later still (05:41 UTC).** The owner: "75% as the standard and it should maximize on all big profit opportunities".
+`IDEAS_LIVE_MIN_P` is 0.75 (the server had run 0.90 since 02:08 UTC), so every mirrored live idea now stakes at least x2
+(`IDEAS_LIVE_DOUBLE_P` 0.75) and x3 from 85%. comeback8 and hermes go live through `comeback_rule_live`, exempt from the
+floor: their own edge test (8c, or Hermes's tune) is the gate, about a third of legs win, and they may buy against a
+side another rule holds but never against their own.
