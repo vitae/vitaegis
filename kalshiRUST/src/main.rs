@@ -163,7 +163,8 @@ const COMEBACK_QUIET_HOURS_UTC: [u32; 4] = [22, 23, 0, 1];
 /// With LIVE_TRADING=true the comeback idea places real orders once the account holds MIN_LIVE_BALANCE (checked
 /// every window); until then, and in paper mode, it logs paper trades. Real entries respect the window's bet
 /// limit and the daily stop, and never bet against a side already held in the window.
-const COMEBACK_LIVE: bool = true;
+/// Paper only from Dec 8 (the owner, asked to raise the win rate): 3 real trades, none won, -$41.87.
+const COMEBACK_LIVE: bool = false;
 /// A second comeback (live since Dec 8, see `comeback8_live`): the same idea taking 8c of edge (asks 10c to 29c since the Dec 7 study). The learn
 /// loop's scan of Dec 6 had it ahead of the live constants on every cut (train +$1,194 against +$700, test +$1,009
 /// against +$851, last 7 days +$897 against +$813, 14 of 20 days positive) with more entries and a lower win rate
@@ -173,7 +174,8 @@ const COMEBACK8_MIN_EDGE: f64 = 0.08;
 const COMEBACK8_MAX_PRICE: f64 = 0.29;
 /// comeback8 and Hermes's rule trade live through `comeback_rule_live`, exempt from IDEAS_LIVE_MIN_P (Dec 8, the owner:
 /// "75% as the standard, and maximize on all big profit opportunities"); false puts each back to paper.
-const COMEBACK8_LIVE: bool = true;
+/// comeback8 back to paper Dec 8 with the first comeback (3 real trades, 1 won, -$4.98); Hermes's rule stays live.
+const COMEBACK8_LIVE: bool = false;
 const HERMES_LIVE: bool = true;
 /// Dec 7 study of the comeback's entries over 1,686 windows (train, test and the last 7 days agree on each point).
 /// Asks of 30c to 49c lost on both halves (-$8 then -$82) and are out of both comeback rules: the same money on a
