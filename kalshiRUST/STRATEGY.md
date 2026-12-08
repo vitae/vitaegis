@@ -765,7 +765,8 @@ from migration `20261208090000_kalshirust_learn.sql`.
 
 **Fresh start.** The book (`trades.jsonl`, `settle_calib.jsonl`, `lag_log.jsonl`) was archived under
 `/var/lib/kalshirust/archive/` and `kalshirust_config.shown_since` moved to the restart, so every number on the HUD
-counts from there. The tuner still reads the journal, so its scorecard keeps the history it learned from.
+counts from there (08:53:42 UTC). The tuner's on/off decisions replay 30 days of the journal, so they keep their history; its rule
+scorecard reads `trades.jsonl`, so every rule's score and its count toward proven also start over.
 
 **Gold on the HUD.** Section 10, the last one, shows KXGOLD15M's open window and its last 24 closed ones from Kalshi's
 public market data. It is a view of the same market `src/gold.rs` records; no gold order is placed.

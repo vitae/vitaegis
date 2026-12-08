@@ -19,7 +19,7 @@ pub struct Journal {
 }
 
 fn row(title: &str, subtitle: &str, message: &str) -> Value {
-    json!({ "kind": "learn", "title": title, "subtitle": subtitle, "message": message })
+    json!({ "kind": "learn", "source": "bot", "title": title, "subtitle": subtitle, "message": message })
 }
 
 fn evidence(score: &Value) -> String {
@@ -111,7 +111,7 @@ mod tests {
         let tune = r#"{"version":"20261207-2105","params":{"min_edge_c":10}}"#;
         let rows = j.notes(Some(&tuner(1, "off", false)), Some(tune), "live bar 75% | stake flat");
         assert_eq!(heads(&rows), ["rules: Rules in force", "tuner: favourite 00-06 UTC off", "tuner: chart on", "scorecard: 1220 windows replayed", "hermes: Hermes tune 20261207-2105 in force"]);
-        assert!(rows.iter().all(|r| r["kind"] == "learn"));
+        assert!(rows.iter().all(|r| r["kind"] == "learn" && r["source"] == "bot"));
         assert_eq!(rows[1]["message"], "31 trades, 32 wins, $-3.42 paying 1c more");
         assert_eq!(rows[4]["message"], r#"{"min_edge_c":10}"#);
         assert!(j.notes(Some(&tuner(1, "off", false)), Some(tune), "live bar 75% | stake flat").is_empty());
