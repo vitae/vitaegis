@@ -253,6 +253,15 @@ const PULLBACK_MIN_CLOSES: usize = 10;
 const PULLBACK_MAX_POS: f64 = 0.9;
 /// A strike cross counts once BTC is this far past the strike on the other side, so jitter at the strike is not a cross.
 const CROSS_BAND: f64 = 0.0002;
+/// The late idea, back for real on Dec 8 at the owner's direction (the high win rate rules, live), on a tighter cut
+/// than the one retired that morning: the side asking 50c to 94c with 75 s to 4 minutes left and BTC 2.5 or more
+/// 15-minute sigmas past the strike, once a window. Replay, first entry a window, $5 paying 1c more: 21 of 21 won
+/// +$10.39 before Nov 24, 8 of 8 +$2.81 after. The retired cut (2 sigmas, asks to 98c) won 96% and lost $14.53 on
+/// the later half: above 94c one loss costs more than the wins around it pay. 29 trades is a thin record.
+const LATE_MIN_SECS_LEFT: f64 = 75.0;
+const LATE_MAX_SECS_LEFT: f64 = 240.0;
+const LATE_MIN_Z: f64 = 2.5;
+const LATE_MAX_ASK: f64 = 0.94;
 const IDEA_VOL_MINUTES: i64 = 15;
 const IDEA_MIN_RETURNS: usize = 12;
 const IDEA_REPEAT_SECS: i64 = 15;
@@ -282,12 +291,11 @@ const FALLING_MOVE: f64 = 0.01;
 const FALLING_MIN_HISTORY_SECS: i64 = 15;
 /// NORMAL places no settlement or early trades, so these bands only mark its range.
 const NORMAL_PRICE_BANDS: &[(f64, f64)] = &[(0.50, 0.82)];
-const ALL_PRICES: &[(f64, f64)] = &[(0.0, 1.0)];
 /// At or below this price a $5 stake wins at least $3 (5 * (1 - p) / p >= 3).
 const BIG_WIN_MAX_PRICE: f64 = 0.625;
 
-/// Entry rules for one mode. NORMAL is the measured-edge default; RISK is the turbo mode
-/// the HUD's red button switches on.
+/// Entry rules for one mode. NORMAL (SAFE on the HUD) is the measured-edge default; RISK is the same rules with
+/// stakes RISK_STEP larger, switched by the HUD's RISK / SAFE button.
 #[derive(Debug, Clone)]
 struct ModeParams {
     name: String,
@@ -325,30 +333,21 @@ struct ModeParams {
     price_bands: &'static [(f64, f64)],
 }
 
+/// RISK is SAFE (stored as NORMAL) with every real stake, and each idea's real-money cap a window, this much larger
+/// (Dec 8, the owner: "slightly increase the risk and profit by 10%"). The entry rules are the same on purpose: on the
+/// 1,732-window replay $5.50 stakes made +$4.64 / +$32.77 by half against +$0.28 / +$31.03 at $5, while lowering the
+/// 75% win-chance floor to 72.5% added 34 entries that won 56% and lost $37 on the first half alone.
+const RISK_STEP: f64 = 0.10;
+/// The factor RISK applies to stakes and window caps; 1 in SAFE.
+fn risk_scale(mode: &ModeParams) -> f64 {
+    if mode.name == "RISK" { 1.0 + RISK_STEP } else { 1.0 }
+}
+
 fn mode_params(name: &str) -> ModeParams {
     let f = |k: &str, d: f64| env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
     if name.eq_ignore_ascii_case("RISK") {
-        ModeParams {
-            name: "RISK".into(),
-            max_order_dollars: f("RISK_MAX_ORDER_DOLLARS", 100.0),
-            min_edge_cents: f("RISK_MIN_EDGE_CENTS", 1.0),
-            bets_per_window: 2,
-            min_secs_left: f("RISK_MIN_SECS_LEFT", 30.0),
-            max_secs_left: f("RISK_MAX_SECS_LEFT", 420.0),
-            settle_min_pwin: f("RISK_SETTLE_MIN_PWIN", 0.6),
-            settle_min_known: f("RISK_SETTLE_MIN_KNOWN", 0.0) as usize,
-            settle_min_edge_cents: f("RISK_SETTLE_MIN_EDGE_CENTS", 5.0),
-            settle_second_min_pwin: f("RISK_SETTLE_SECOND_MIN_PWIN", 0.7),
-            settle_second_min_known: f("RISK_SETTLE_SECOND_MIN_KNOWN", 0.0) as usize,
-            kelly_mult: f("RISK_KELLY_MULT", 0.75),
-            sure_mult: 1.0,
-            settle_trades: 2,
-            early_engine: env::var("RISK_EARLY_ENGINE").map(|v| !v.eq_ignore_ascii_case("false")).unwrap_or(true),
-            max_price: f("RISK_SETTLE_MAX_PRICE", 0.97),
-            min_ev_dollars: f("RISK_MIN_EV_DOLLARS", 0.5),
-            sharp_slot: false,
-            price_bands: ALL_PRICES,
-        }
+        let safe = mode_params("NORMAL");
+        ModeParams { name: "RISK".into(), max_order_dollars: safe.max_order_dollars * (1.0 + RISK_STEP), ..safe }
     } else {
         ModeParams {
             name: "NORMAL".into(),
@@ -529,6 +528,14 @@ fn ioc_limit(price: f64) -> f64 {
     ((price + IOC_CUSHION).min(0.99) * 100.0).round() / 100.0
 }
 
+/// The comeback family's limit: a quarter of the walk's edge over the ask, between IOC_CUSHION and 6c. Dec 8: the
+/// family made the paper profit (+$407 comeback8, +$356 Hermes's rule in ten hours) and no real money, because all
+/// nine real orders at 2c over the ask found the ask gone; the cheap side reprices fastest on the turn the rule
+/// buys. The order still fills at the book's price, and the entry keeps three quarters of its edge at worst.
+fn comeback_limit(price: f64, edge_cents: f64) -> f64 {
+    ((price + (edge_cents / 400.0).clamp(IOC_CUSHION, 0.06)).min(0.99) * 100.0).round() / 100.0
+}
+
 /// Strikes of the windows seen, and of the recent ones fetched at startup, by close time. A strike is
 /// BTC at the window's open, so two of them an hour apart give the hour's move.
 #[derive(Default)]
@@ -609,9 +616,9 @@ fn confidence_mult(p_side: f64) -> f64 {
 
 /// Whether a mirrored idea has room for `cost` more real dollars this window: the cap of `idea_due_at`, in real money.
 /// The paper record counts $5 an entry, so without this a x3 stake would spend three times the window's cap.
-fn live_window_room(spent: f64, cost: f64, p_side: f64) -> bool {
+fn live_window_room(spent: f64, cost: f64, p_side: f64, scale: f64) -> bool {
     let cap = if p_side >= IDEAS_LIVE_TRIPLE_P { 3.0 * IDEA_WINDOW_DOLLARS } else { IDEA_WINDOW_DOLLARS };
-    spent + cost <= cap + 1e-9
+    spent + cost <= cap * scale + 1e-9
 }
 
 /// The live rules this build runs, in one line for the HUD's learning log. Built from the constants, so it cannot
@@ -620,7 +627,7 @@ fn rules_line() -> String {
     let stake = format!("flat, x{:.0} from a {:.0}% read", IDEAS_LIVE_SURE_MULT, IDEAS_LIVE_SURE_P * 100.0);
     let live = |on: bool| if on { "live" } else { "paper" };
     format!(
-        "Pullback and chart trade for real from a {:.0}% read | Stake {} | ${:.0} a window, ${:.0} from a {:.0}% read | Every position holds to the close | comeback8 {} | Hermes's rule {} | Comebacks up to {:.0}% of the balance a window | Buy buttons pay up to {:.0}c over the ask",
+        "Pullback, chart and late trade for real from a {:.0}% read | Stake {} | ${:.0} a window, ${:.0} from a {:.0}% read | Every position holds to the close | comeback8 {} | Hermes's rule {} | Comebacks up to {:.0}% of the balance a window | Buy buttons pay up to {:.0}c over the ask",
         IDEAS_LIVE_MIN_P * 100.0,
         stake,
         IDEA_WINDOW_DOLLARS,
@@ -659,7 +666,7 @@ async fn mirror_live(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, s
     }
     let cost = (dollars / price).floor() * price;
     let spent = live_spent.get(rule).copied().unwrap_or(0.0);
-    if !live_window_room(spent, cost, p_side) {
+    if !live_window_room(spent, cost, p_side, risk_scale(&ctx.mode())) {
         println!("[LIVE] {} | {} {} @ {:.0}c skipped: ${:.2} more would pass the window's real-money cap (${:.2} spent)", ticker, rule, side.as_str().to_uppercase(), price * 100.0, cost, spent);
         return;
     }
@@ -1034,6 +1041,22 @@ fn comeback_near(spot: f64, strike: f64) -> bool {
 /// the time left.
 fn walk_p_yes(spot: f64, strike: f64, secs_left: f64, sigma: f64) -> Option<f64> {
     (spot > 0.0 && strike > 0.0 && sigma > 0.0 && secs_left > 0.0).then(|| models::norm_cdf((spot / strike).ln() / (sigma * secs_left.sqrt())))
+}
+
+/// The late idea's side and ask at this quote, if any (LATE_MIN_Z).
+fn late_entry(yes_bid: f64, yes_ask: f64, spot: f64, strike: f64, secs_left: f64, sigma: f64) -> Option<(Side, f64)> {
+    if !(spot > 0.0 && strike > 0.0 && sigma > 0.0) || secs_left < LATE_MIN_SECS_LEFT || secs_left > LATE_MAX_SECS_LEFT {
+        return None;
+    }
+    let z = (spot / strike).ln() / (sigma * secs_left.sqrt());
+    let in_band = |p: f64| p >= 0.5 && p <= LATE_MAX_ASK + 1e-9;
+    if z >= LATE_MIN_Z && in_band(yes_ask) {
+        Some((Side::Yes, yes_ask))
+    } else if -z >= LATE_MIN_Z && in_band(1.0 - yes_bid) {
+        Some((Side::No, 1.0 - yes_bid))
+    } else {
+        None
+    }
 }
 
 /// Whether a paper idea may buy again: past the window's cost limit never; the first buy on the rule alone; a repeat
@@ -1647,7 +1670,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tokio::spawn(manual_orders_loop(ctx.clone(), s, spot_rx.clone()));
     }
 
-    // Mode: the HUD's RISK button writes kalshirust_config; poll it every 10 s.
+    // Mode: the HUD's RISK / SAFE button writes kalshirust_config; poll it every 2 s, heartbeat every 10 s.
     if let Some(s) = ctx.supa.clone() {
         let c = ctx.clone();
         // Startup stamp for the HUD's uptime and trades-since-start readout.
@@ -1658,6 +1681,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "host_seen_at": chrono::Utc::now().to_rfc3339(),
         }));
         tokio::spawn(async move {
+            let mut beat = 0u32;
             loop {
                 if let Some(m) = s.mode().await {
                     let m = m.to_uppercase();
@@ -1668,12 +1692,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 // Heartbeat for the HUD's RUN / STOP control: this host, this bot, alive now.
-                s.patch_config(json!({
-                    "host_name": host_label(),
-                    "host_status": "running",
-                    "host_seen_at": chrono::Utc::now().to_rfc3339(),
-                }));
-                sleep(Duration::from_secs(10)).await;
+                if beat % 5 == 0 {
+                    s.patch_config(json!({
+                        "host_name": host_label(),
+                        "host_status": "running",
+                        "host_seen_at": chrono::Utc::now().to_rfc3339(),
+                    }));
+                }
+                beat = beat.wrapping_add(1);
+                sleep(Duration::from_secs(2)).await;
             }
         });
     }
@@ -1913,7 +1940,7 @@ async fn run_window(
     let mut falling_logged = false;
     let mut maker_logged = false;
     let mut calib_marks: Vec<i64> = vec![60, 45, 30, 15, 5];
-    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    let mut tick = tokio::time::interval(Duration::from_millis(500));
 
     loop {
         let from_feed = tokio::select! {
@@ -2145,17 +2172,22 @@ async fn run_window(
             }
         }
 
-        // ---- pullback (Dec 6 study); one cross and late were removed Dec 8 for losing on paper ----
+        // ---- pullback (Dec 6 study) and the tighter late (LATE_MIN_Z); one cross was removed Dec 8 for losing on paper ----
         crosses = track_cross(crosses, spot, strike);
         if let Some((bid, ask)) = yes_bid.zip(yes_ask) {
             let (sigma, range) = { let v = ctx.vol.lock().unwrap(); (v.sigma_per_sec_over(now, IDEA_VOL_MINUTES, IDEA_MIN_RETURNS), v.range_over(now, PULLBACK_RANGE_MINUTES, PULLBACK_MIN_CLOSES)) };
             let lead = leader(bid, ask, spot, strike, rem);
             let pullback = lead.and_then(|(side, price)| range.and_then(|(lo, hi)| range_position(side, spot, lo, hi)).filter(|p| *p < PULLBACK_MAX_POS).map(|p| (side, price, format!("{:.0}% up its 15-minute range", p * 100.0))));
             let p_yes = sigma.and_then(|s| walk_p_yes(spot, strike, rem, s));
-            for (rule, hit) in [("pullback", pullback)] {
+            let late = sigma.and_then(|s| late_entry(bid, ask, spot, strike, rem, s)).map(|(side, price)| (side, price, format!("BTC {:.1}+ sigmas past the strike", LATE_MIN_Z)));
+            for (rule, hit) in [("pullback", pullback), ("late", late)] {
                 let Some((side, price, why)) = hit else { continue };
                 let ev = p_yes.map(|p| models::ev_cents(p, side, price));
                 let st = ideas.entry(rule).or_insert((None, 0.0, 0));
+                // The late idea was scored on one entry a window.
+                if rule == "late" && st.2 >= 1 {
+                    continue;
+                }
                 let p_side = p_yes.map(|p| match side { Side::Yes => p, Side::No => 1.0 - p });
                 if !idea_due_at(st.0, st.1, price, ev, now, p_side) {
                     continue;
@@ -2433,7 +2465,7 @@ async fn run_window(
             );
             last_print = now;
         }
-        if now - last_status >= 15 {
+        if now - last_status >= 5 {
             if let Some(s) = &ctx.supa {
                 s.event(json!({
                     "kind": "status", "source": "bot", "mode": ctx.mode_label(), "live": ctx.is_live(),
@@ -2527,7 +2559,7 @@ async fn enter(
         println!("[LIVE] {} {} signal skipped: {}", ticker, tag, waiting_message(*ctx.balance.lock().unwrap()));
         return false;
     }
-    let limit = if !ctx.is_live() { edge.price } else if tag == "dip" || tag == "chart" { dip_limit(edge.price) } else { ioc_limit(edge.price) };
+    let limit = if !ctx.is_live() { edge.price } else if tag == "dip" || tag == "chart" { dip_limit(edge.price) } else if matches!(tag, "comeback" | "comeback8" | "hermes") { comeback_limit(edge.price, edge.cents) } else { ioc_limit(edge.price) };
     let mut count = (dollars / limit).floor() as u32;
     let mut price = edge.price;
     let mut fee = if tag == "fav" { 0.0 } else { taker_fee(edge.price) * count as f64 };
@@ -2636,6 +2668,11 @@ impl LiveQuote {
         if self.ticker != ticker || now.saturating_duration_since(self.at) > LIVE_QUOTE_MAX_AGE {
             return None;
         }
+        self.side_ask(side)
+    }
+
+    /// The last ask the stream gave for `side`, however old: a quiet book has not moved.
+    fn side_ask(&self, side: Side) -> Option<f64> {
         match side {
             Side::Yes => self.yes_ask,
             Side::No => self.yes_bid.map(|b| ((1.0 - b) * 100.0).round() / 100.0),
@@ -2647,9 +2684,88 @@ fn manual_limit(ask: f64) -> f64 {
     ((ask + MANUAL_CUSHION).min(0.99) * 100.0).round() / 100.0
 }
 
+/// A limit buy from the site (a row with `limit_cents`) that is waiting for its price. Dec 8, the owner: "if it
+/// reaches X then buy at that price". The bot holds it (status `waiting`) and, once the stream's ask for the side is
+/// at the limit or under, sends an immediate-or-cancel order at the limit, so it never pays more than the price asked.
+/// It waits until it fills, the site cancels it, or the window closes. A touch that gets no fill keeps waiting and
+/// tries again after MANUAL_LIMIT_RETRY.
+struct WaitingLimit {
+    id: String,
+    ticker: String,
+    side: Side,
+    dollars: f64,
+    limit: f64,
+    next_try: Instant,
+}
+const MANUAL_LIMIT_RETRY: Duration = Duration::from_millis(1_000);
+
+/// The limit a row asks for, in dollars: none for a buy at the ask, 1c to 99c otherwise.
+fn manual_limit_price(row: &serde_json::Value) -> Result<Option<f64>, String> {
+    match &row["limit_cents"] {
+        serde_json::Value::Null => Ok(None),
+        v => v.as_i64().filter(|c| (1..=99).contains(c)).map(|c| Some(c as f64 / 100.0)).ok_or_else(|| "the limit must be 1c to 99c".to_string()),
+    }
+}
+
+fn waiting_from(row: &serde_json::Value) -> Option<WaitingLimit> {
+    let side = match row["side"].as_str()? { "yes" => Side::Yes, "no" => Side::No, _ => return None };
+    let dollars = row["dollars"].as_f64().or_else(|| row["dollars"].as_str().and_then(|d| d.parse().ok()))?;
+    Some(WaitingLimit { id: row["id"].as_str()?.to_string(), ticker: row["ticker"].as_str()?.to_string(), side, dollars, limit: manual_limit_price(row).ok()??, next_try: Instant::now() })
+}
+
+/// Whether a waiting limit buy should be sent now: the side's ask is at its limit or under.
+fn limit_touched(ask: Option<f64>, limit: f64) -> bool {
+    ask.map_or(false, |a| a <= limit + 1e-9)
+}
+
 async fn manual_orders_loop(ctx: Arc<Ctx>, supa: Supa, spot_rx: tokio::sync::watch::Receiver<f64>) {
+    let finish = |id: String, mut patch: serde_json::Value, only_if: &'static str| {
+        let supa = supa.clone();
+        async move {
+            println!("[MANUAL] order {} -> {}", id, patch);
+            patch["updated_at"] = json!(chrono::Utc::now().to_rfc3339());
+            supa.patch_returning(&format!("kalshirust_orders?id=eq.{}{}", id, only_if), patch).await
+        }
+    };
+    // Limit buys a restart left waiting are picked up again.
+    let mut waiting: Vec<WaitingLimit> = supa.get_json("kalshirust_orders?status=eq.waiting&order=created_at.asc&limit=20").await.map_or(Vec::new(), |rows| rows.as_array().into_iter().flatten().filter_map(waiting_from).collect());
     loop {
         sleep(MANUAL_POLL).await;
+        let quote = ctx.quote.lock().unwrap().clone();
+        if let Some(q) = quote.as_ref() {
+            let now = chrono::Utc::now().timestamp();
+            for mut w in std::mem::take(&mut waiting) {
+                let what = format!("{} at {:.0}c or less", if w.side == Side::Yes { "UP" } else { "DOWN" }, w.limit * 100.0);
+                if q.ticker != w.ticker || q.close_ts - now < 5 {
+                    finish(w.id, json!({ "status": "failed", "message": format!("the window closed before the price reached {}", what) }), "&status=eq.waiting").await;
+                    continue;
+                }
+                if !limit_touched(q.side_ask(w.side), w.limit) || Instant::now() < w.next_try {
+                    waiting.push(w);
+                    continue;
+                }
+                // A row the site cancelled is no longer `waiting`, so the claim finds nothing and it is dropped.
+                let claimed = supa.patch_returning(&format!("kalshirust_orders?id=eq.{}&status=eq.waiting", w.id), json!({ "status": "placing" })).await;
+                if claimed.as_ref().and_then(|v| v.as_array()).map_or(true, |a| a.is_empty()) {
+                    continue;
+                }
+                let ask = q.side_ask(w.side).unwrap_or(w.limit);
+                let spot = *spot_rx.borrow();
+                match manual_buy(&ctx, &w.ticker, w.side, w.dollars, w.limit, q.close_ts, q.strike, spot, None, &format!("limit buy at {:.0}c", w.limit * 100.0)).await {
+                    Ok(Some(done)) => {
+                        finish(w.id, done, "").await;
+                    }
+                    Ok(None) => {
+                        finish(w.id.clone(), json!({ "status": "waiting", "message": format!("the ask touched {:.0}c but the order got no fill; still waiting for {}", ask * 100.0, what) }), "").await;
+                        w.next_try = Instant::now() + MANUAL_LIMIT_RETRY;
+                        waiting.push(w);
+                    }
+                    Err(message) => {
+                        finish(w.id, json!({ "status": "failed", "message": message }), "").await;
+                    }
+                }
+            }
+        }
         let Some(rows) = supa.get_json("kalshirust_orders?status=eq.pending&order=created_at.asc&limit=5").await else { continue };
         for row in rows.as_array().into_iter().flatten() {
             let Some(id) = row["id"].as_str() else { continue };
@@ -2658,15 +2774,38 @@ async fn manual_orders_loop(ctx: Arc<Ctx>, supa: Supa, spot_rx: tokio::sync::wat
                 continue;
             }
             let spot = *spot_rx.borrow();
-            let mut patch = match manual_order(&ctx, row, spot).await {
-                Ok(done) => done,
+            let patch = match manual_limit_price(row) {
+                Ok(Some(limit)) => match manual_wait(&ctx, row, limit) {
+                    Ok(w) => {
+                        let patch = json!({ "status": "waiting", "message": format!("waiting for {} at {:.0}c or less", if w.side == Side::Yes { "UP" } else { "DOWN" }, limit * 100.0) });
+                        waiting.push(w);
+                        patch
+                    }
+                    Err(message) => json!({ "status": "failed", "message": message }),
+                },
+                Ok(None) => manual_order(&ctx, row, spot).await.unwrap_or_else(|message| json!({ "status": "failed", "message": message })),
                 Err(message) => json!({ "status": "failed", "message": message }),
             };
-            println!("[MANUAL] order {} -> {}", id, patch);
-            patch["updated_at"] = json!(chrono::Utc::now().to_rfc3339());
-            supa.patch_returning(&format!("kalshirust_orders?id=eq.{}", id), patch).await;
+            finish(id.to_string(), patch, "").await;
         }
     }
+}
+
+/// Accept a limit request: it must be a fresh one for the window the bot has open, live, with a stake that buys a contract.
+fn manual_wait(ctx: &Arc<Ctx>, row: &serde_json::Value, limit: f64) -> Result<WaitingLimit, String> {
+    let now = chrono::Utc::now().timestamp();
+    let (ticker, side, dollars) = manual_request(row, now)?;
+    if !ctx.is_live() {
+        return Err("the bot is in paper mode".into());
+    }
+    let open = ctx.quote.lock().unwrap().as_ref().map_or(false, |q| q.ticker == ticker && q.close_ts - now >= 5);
+    if !open {
+        return Err("that window is not the one open now".into());
+    }
+    if (dollars / limit).floor() < 1.0 {
+        return Err(format!("${:.0} buys no contract at {:.0}c", dollars, limit * 100.0));
+    }
+    Ok(WaitingLimit { id: row["id"].as_str().unwrap_or_default().to_string(), ticker, side, dollars, limit, next_try: Instant::now() })
 }
 
 /// What a queued request asks for, if it is one this bot will place: (ticker, side, dollars).
@@ -2710,23 +2849,32 @@ async fn manual_order(ctx: &Arc<Ctx>, row: &serde_json::Value, spot: f64) -> Res
         return Err("the window is closing".into());
     }
     let limit = manual_limit(ask);
+    manual_buy(ctx, &ticker, side, dollars, limit, close_ts, strike, spot, Some(MANUAL_RETRY), "manual buy")
+        .await?
+        .ok_or_else(|| format!("no fill up to {:.0}c over {:.1}s, the ask was {:.0}c", limit * 100.0, MANUAL_RETRY.as_secs_f64(), ask * 100.0))
+}
+
+/// Send a site buy at `limit` and record what filled: `None` when nothing did. With `retry` an order that gets no fill
+/// is sent again at the same limit for that long.
+#[allow(clippy::too_many_arguments)]
+async fn manual_buy(ctx: &Arc<Ctx>, ticker: &str, side: Side, dollars: f64, limit: f64, close_ts: i64, strike: f64, spot: f64, retry: Option<Duration>, what: &str) -> Result<Option<serde_json::Value>, String> {
+    let now = chrono::Utc::now().timestamp();
+    let ticker = ticker.to_string();
     let count = (dollars / limit).floor() as u32;
     if count < 1 {
         return Err(format!("${:.0} buys no contract at {:.0}c", dollars, limit * 100.0));
     }
     let started = Instant::now();
-    let mut tries = 0u32;
     let (fill, client_order_id) = loop {
-        tries += 1;
         let client_order_id = format!("manual-{}-{}", ticker, chrono::Utc::now().timestamp_millis());
         let fill = place_order(ctx, &ticker, side, limit, count, &client_order_id, None).await.map_err(|e| e.to_string())?;
-        if fill.filled > 0.0 || started.elapsed() >= MANUAL_RETRY {
+        if fill.filled > 0.0 || retry.map_or(true, |r| started.elapsed() >= r) {
             break (fill, client_order_id);
         }
         sleep(MANUAL_RETRY_GAP).await;
     };
     if fill.filled <= 0.0 {
-        return Err(format!("no fill up to {:.0}c in {} tries over {:.1}s, the ask was {:.0}c", limit * 100.0, tries, started.elapsed().as_secs_f64(), ask * 100.0));
+        return Ok(None);
     }
     let count = (fill.filled.round() as u32).max(1);
     let price = fill.average_price.map_or(limit, |avg| v2_fill_cost(side, avg, limit));
@@ -2759,9 +2907,9 @@ async fn manual_order(ctx: &Arc<Ctx>, row: &serde_json::Value, spot: f64) -> Res
             exit: None,
         },
         ctx.supa.as_ref(),
-        &format!("manual buy | ${:.0} from the site | {:.0}s left", dollars, (close_ts - now) as f64),
+        &format!("{} | ${:.0} from the site | {:.0}s left", what, dollars, (close_ts - now) as f64),
     );
-    Ok(json!({ "status": "filled", "price_cents": (price * 100.0).round() as i64, "count": count, "order_id": fill.order_id, "message": format!("bought {} x{} at {:.0}c, fee ${:.2}", side.as_str().to_uppercase(), count, price * 100.0, fee) }))
+    Ok(Some(json!({ "status": "filled", "price_cents": (price * 100.0).round() as i64, "count": count, "order_id": fill.order_id, "message": format!("bought {} x{} at {:.0}c, fee ${:.2}", side.as_str().to_uppercase(), count, price * 100.0, fee) })))
 }
 
 /// Kalshi's taker fee on `count` contracts at `price`, rounded up to the cent as Kalshi charges it.
@@ -3123,7 +3271,7 @@ mod tests {
     fn the_rules_line_says_what_the_constants_say() {
         let line = rules_line();
         assert!(line.contains("Comebacks up to 50% of the balance a window"), "{}", line);
-        assert!(line.starts_with("Pullback and chart trade for real from a 75% read | Stake flat, x3 from a 90% read | $15 a window, $45 from a 85% read"), "{}", line);
+        assert!(line.starts_with("Pullback, chart and late trade for real from a 75% read | Stake flat, x3 from a 90% read | $15 a window, $45 from a 85% read"), "{}", line);
         assert!(line.ends_with("Buy buttons pay up to 3c over the ask"), "{}", line);
     }
 
@@ -3131,6 +3279,13 @@ mod tests {
     fn a_site_order_pays_up_to_3c_over_the_streams_ask() {
         assert_eq!(manual_limit(0.63), 0.66, "Dec 8: four clicks failed at a 65c limit on a 63c REST ask");
         assert_eq!(manual_limit(0.98), 0.99);
+        assert_eq!(manual_limit_price(&json!({ "limit_cents": null })), Ok(None), "no limit is a buy at the ask");
+        assert_eq!(manual_limit_price(&json!({ "limit_cents": 40 })), Ok(Some(0.40)));
+        assert!(manual_limit_price(&json!({ "limit_cents": 0 })).is_err() && manual_limit_price(&json!({ "limit_cents": 100 })).is_err());
+        assert!(limit_touched(Some(0.40), 0.40) && limit_touched(Some(0.38), 0.40), "at the limit or under");
+        assert!(!limit_touched(Some(0.41), 0.40) && !limit_touched(None, 0.40), "above it, or no quote, it waits");
+        let w = waiting_from(&json!({ "id": "a", "ticker": "KXBTC15M-X", "side": "no", "dollars": "10", "limit_cents": 35 })).unwrap();
+        assert!(w.side == Side::No && w.dollars == 10.0 && w.limit == 0.35);
         let at = Instant::now();
         let q = LiveQuote { ticker: "KXBTC15M-A".into(), strike: 1.0, close_ts: 9, yes_bid: Some(0.61), yes_ask: Some(0.63), at };
         assert_eq!(q.ask("KXBTC15M-A", Side::Yes, at), Some(0.63));
@@ -3496,6 +3651,9 @@ mod tests {
     #[test]
     fn live_orders_are_sent_a_little_above_the_ask_and_sized_to_that_limit() {
         assert!((ioc_limit(0.75) - 0.77).abs() < 1e-9);
+        assert!((comeback_limit(0.19, 42.96) - 0.25).abs() < 1e-9, "a big edge pays up to 6c over");
+        assert!((comeback_limit(0.27, 10.79) - 0.30).abs() < 1e-9, "a quarter of the edge");
+        assert!((comeback_limit(0.27, 4.0) - 0.29).abs() < 1e-9, "never under the usual cushion");
         assert!((ioc_limit(0.98) - 0.99).abs() < 1e-9);
         assert_eq!((5.0 / ioc_limit(0.75)).floor() as u32, 6);
     }
@@ -3530,9 +3688,11 @@ mod tests {
     }
 
     #[test]
-    fn risk_sizes_by_kelly_whatever_the_sure_flag_says() {
-        let m = mode_params("RISK");
-        assert_eq!(settle_size(&m, 0.97, 0.90, 100.0, true), settle_size(&m, 0.97, 0.90, 100.0, false));
+    fn risk_is_safe_with_stakes_a_tenth_larger() {
+        let (safe, risk) = (mode_params("NORMAL"), mode_params("RISK"));
+        assert!((risk.max_order_dollars - safe.max_order_dollars * 1.1).abs() < 1e-9);
+        assert_eq!((risk.settle_min_pwin, risk.settle_trades, risk.early_engine, risk.sharp_slot), (safe.settle_min_pwin, safe.settle_trades, safe.early_engine, safe.sharp_slot));
+        assert_eq!((risk_scale(&safe), risk_scale(&risk)), (1.0, 1.1));
     }
 
     #[test]
@@ -3586,15 +3746,8 @@ mod tests {
     }
 
     #[test]
-    fn risk_has_no_price_ranges() {
-        let bands = mode_params("RISK").price_bands;
-        assert!(in_price_band(bands, 0.65) && in_price_band(bands, 0.95));
-    }
-
-    #[test]
-    fn only_normal_runs_the_sharp_slot() {
+    fn normal_runs_the_sharp_slot() {
         assert!(mode_params("NORMAL").sharp_slot);
-        assert!(!mode_params("RISK").sharp_slot);
     }
 
     #[test]
@@ -3621,6 +3774,16 @@ mod tests {
     }
 
     #[test]
+    fn the_late_idea_needs_a_far_strike_and_an_ask_that_still_pays() {
+        // 0.3% past the strike with 120 s left at 0.01% a root second is 2.7 sigmas.
+        assert_eq!(late_entry(0.90, 0.92, 50_150.0, 50_000.0, 120.0, 0.0001), Some((Side::Yes, 0.92)));
+        assert_eq!(late_entry(0.06, 0.08, 49_850.0, 50_000.0, 120.0, 0.0001), Some((Side::No, 0.94)));
+        assert_eq!(late_entry(0.94, 0.96, 50_150.0, 50_000.0, 120.0, 0.0001), None, "above 94c a loss costs too much");
+        assert_eq!(late_entry(0.90, 0.92, 50_100.0, 50_000.0, 120.0, 0.0001), None, "1.8 sigmas is not far enough");
+        assert_eq!(late_entry(0.90, 0.92, 50_150.0, 50_000.0, 300.0, 0.0001), None, "too early");
+    }
+
+    #[test]
     fn a_paper_idea_repeats_only_on_fresh_edge_and_within_its_window_limit() {
         assert!(idea_due_at(None, 0.0, 0.70, None, 1_000, None), "the first buy is the rule alone");
         assert!(!idea_due_at(Some(990), 4.9, 0.70, Some(5.0), 1_000, None), "too soon");
@@ -3634,8 +3797,9 @@ mod tests {
         assert_eq!(confidence_mult(0.80), 1.0, "Dec 8, the owner: flat");
         assert_eq!(confidence_mult(0.89), 1.0, "85% to 90% reads lost on the first half of the replay");
         assert_eq!(confidence_mult(0.90), 3.0, "Dec 8, the owner: increase the stakes when really confident");
-        assert!(live_window_room(0.0, 15.0, 0.80) && !live_window_room(15.0, 5.0, 0.80), "$15 of real money a window under an 85% read");
-        assert!(live_window_room(30.0, 15.0, 0.92) && !live_window_room(45.0, 15.0, 0.92), "a x3 stake still stops at $45");
+        assert!(live_window_room(0.0, 15.0, 0.80, 1.0) && !live_window_room(15.0, 5.0, 0.80, 1.0), "$15 of real money a window under an 85% read");
+        assert!(live_window_room(30.0, 15.0, 0.92, 1.0) && !live_window_room(45.0, 15.0, 0.92, 1.0), "a x3 stake still stops at $45");
+        assert!(live_window_room(11.0, 5.5, 0.80, 1.1) && !live_window_room(16.5, 5.5, 0.80, 1.1), "RISK: three $5.50 entries, $16.50 a window");
     }
 
     #[test]
