@@ -168,9 +168,10 @@ const COMEBACK_LIVE: bool = true;
 /// shares the live rule's skip and stake rules below, so the only difference between them is the edge asked.
 const COMEBACK8_MIN_EDGE: f64 = 0.08;
 const COMEBACK8_MAX_PRICE: f64 = 0.29;
-/// comeback8 and Hermes's rule trade live through `comeback_rule_live` (Dec 8); false puts each back to paper only.
-const COMEBACK8_LIVE: bool = true;
-const HERMES_LIVE: bool = true;
+/// comeback8 and Hermes's rule can trade live through `comeback_rule_live`. Off (Dec 8): the owner asked for high win
+/// probabilities only, and a comeback wins 20% to 35% of legs; waiting on the owner's call whether comebacks are exempt.
+const COMEBACK8_LIVE: bool = false;
+const HERMES_LIVE: bool = false;
 /// Dec 7 study of the comeback's entries over 1,686 windows (train, test and the last 7 days agree on each point).
 /// Asks of 30c to 49c lost on both halves (-$8 then -$82) and are out of both comeback rules: the same money on a
 /// third fewer trades. BTC in the top fifth of its 60-minute range against the trade lost on both halves (-$50, -$38)
@@ -566,15 +567,17 @@ fn live_stake(max: f64, live: bool, fraction: f64, balance: f64) -> f64 {
 /// Every paper idea also trades for real (Dec 7, at the owner's direction: everything from now on is a live trade, with
 /// the paper records kept alongside). After a rule's paper record, `mirror_live` buys the same side at the same price
 /// with the live stake (`live_stake`, times the rule's multiplier) under the live run's guards: the account funded, the
-/// daily stop and the ledger open. Each idea keeps its own cap on
+/// daily stop, the ledger open, and never against a side already held in the window. Each idea keeps its own cap on
 /// entries a window (one look, one a side, or IDEA_WINDOW_DOLLARS), so like the live comeback it is not held to the
 /// mode's bets a window, which was written for one rule. Off, the ideas are paper only, as before.
-/// Dec 8, the owner: every trade live, no paper-only trades. The 60% win-chance floor, the after-fee check and the
-/// one-side-a-window guard are gone from the mirror; each rule's own entry conditions decide. From IDEAS_LIVE_DOUBLE_P
+/// Dec 8, the owner: "accept high probability win rates, don't enter trades that are losses". An idea trades only
+/// when the walk gives its side IDEAS_LIVE_MIN_P or more and the ask still pays after the fee, and never against a
+/// side already held in the window; otherwise it is skipped and logged. From IDEAS_LIVE_DOUBLE_P
 /// the stake doubles and from IDEAS_LIVE_TRIPLE_P it triples (or the rule's own multiplier, whichever is larger). The leader ideas may also pass their window cost cap on a triple-tier read
 /// (`idea_due`, three times IDEA_WINDOW_DOLLARS). The walk is a coin flip near the strike and the ask is sharper than it
 /// by 1c to 2c (STRATEGY.md, Dec 7 calibration), so these tiers are the place to tune as the live record comes in.
 const IDEAS_LIVE: bool = true;
+const IDEAS_LIVE_MIN_P: f64 = 0.60;
 const IDEAS_LIVE_DOUBLE_P: f64 = 0.75;
 const IDEAS_LIVE_TRIPLE_P: f64 = 0.85;
 
@@ -588,9 +591,17 @@ async fn mirror_live(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, s
     if !(IDEAS_LIVE && ctx.is_live() && ctx.funded()) || !(0.01..=0.99).contains(&price) {
         return;
     }
+    if window_side.map_or(false, |w| w != side.as_str()) {
+        println!("[LIVE] {} | {} {} @ {:.0}c is against the side already held this window, skipped", ticker, rule, side.as_str().to_uppercase(), price * 100.0);
+        return;
+    }
     let p_side = p_win.unwrap_or(price);
     let p_yes = match side { Side::Yes => p_side, Side::No => 1.0 - p_side };
     let edge = models::Edge { side, price, cents: models::ev_cents(p_yes, side, price), p_yes };
+    if p_side < IDEAS_LIVE_MIN_P || edge.cents <= 0.0 {
+        println!("[LIVE] {} | {} {} @ {:.0}c skipped: win chance {:.0}%, {:+.1}c a contract after the fee", ticker, rule, side.as_str().to_uppercase(), price * 100.0, p_side * 100.0, edge.cents);
+        return;
+    }
     let mult = mult.max(confidence_mult(p_side));
     let balance = *ctx.balance.lock().unwrap();
     let dollars = live_stake(ctx.mode().max_order_dollars, true, ctx.stake_fraction, balance) * mult;
@@ -1986,6 +1997,8 @@ async fn run_window(
                     if paper {
                         shadow_at(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "comeback", &format!("paper comeback | {}", detail), SHADOW_DOLLARS * mult).await;
                         comeback_paper_side = Some(edge.side);
+                    } else if window_side.map_or(false, |w| w != edge.side.as_str()) {
+                        println!("[COMEBACK] {} | {:.0}s left | {} @ {:.0}c is against the trade already made, skipped", ticker, rem, edge.side.as_str().to_uppercase(), edge.price * 100.0);
                     } else {
                         comeback_paper_side = Some(edge.side);
                         let balance = *ctx.balance.lock().unwrap();

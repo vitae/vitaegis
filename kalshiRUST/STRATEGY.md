@@ -677,3 +677,9 @@ its one-side-a-window guard, so chart and pullback trade every signal. The live 
 rule holds. Each rule still never buys against its own side in a window. Guards kept: funded balance, $50 daily and
 $100 total stop, the ledger, per-rule caps and the 95c take-profit. Known gap: the daily stop is undercounting (7 fills
 missed on Dec 7), and three comeback rules can now stack on the same window.
+
+**Same night, revised.** The owner, an hour later: "Accept high probability win rates. Don't enter trades that are
+losses." So `mirror_live` keeps its 60% win-chance floor, its after-fee check and its one-side guard; comeback8 and
+hermes stay paper (`COMEBACK8_LIVE`, `HERMES_LIVE` false, `comeback_rule_live` ready) until the owner says whether
+comebacks, which win 20% to 35% of legs but made money on the replay, are exempt. The live comeback is unchanged from
+before Dec 8. What ships: onecross, late and the favourite paper pair removed.
