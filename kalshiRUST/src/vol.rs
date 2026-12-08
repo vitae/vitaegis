@@ -144,6 +144,16 @@ impl VolState {
         Some(run)
     }
 
+    /// The plain average of the last `minutes` completed one-minute closes, or None on fewer than `min_closes`.
+    pub fn mean_close(&self, now: i64, minutes: i64, min_closes: usize) -> Option<f64> {
+        let cur = now.div_euclid(60);
+        let px: Vec<f64> = self.minute_closes.iter().filter(|(m, p)| *m < cur && *m >= cur - minutes && *p > 0.0).map(|(_, p)| *p).collect();
+        if px.len() < min_closes {
+            return None;
+        }
+        Some(px.iter().sum::<f64>() / px.len() as f64)
+    }
+
     /// Low and high of the one-minute closes of the last `minutes`, the current minute included, or None on fewer
     /// than `min_closes` of them.
     pub fn range_over(&self, now: i64, minutes: i64, min_closes: usize) -> Option<(f64, f64)> {

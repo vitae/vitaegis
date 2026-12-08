@@ -257,6 +257,24 @@ const LEADER_MAX_SECS_LEFT: f64 = 870.0;
 const PULLBACK_RANGE_MINUTES: i64 = 15;
 const PULLBACK_MIN_CLOSES: usize = 10;
 const PULLBACK_MAX_POS: f64 = 0.9;
+/// Dec 8, after the 06:45 window: the pullback also needs BTC on its side of the plain average of the last
+/// PULLBACK_AVG_MINUTES one-minute closes, and PULLBACK_EARLY_LEAD past the strike while more than
+/// PULLBACK_EARLY_SECS are left. Replay against the 0.20% lead alone, earlier half / later half / last 7 days:
+/// SAFE +$1 / +$250 / +$290 against -$71 / +$207 / +$287; RISK -$129 / +$629 / +$711 against -$215 / +$563 / +$682,
+/// on about three quarters of the trades. Scored with a volume-weighted average too (better still), but the bot
+/// keeps closes without volume.
+const PULLBACK_AVG_MINUTES: i64 = 30;
+const PULLBACK_AVG_MIN_CLOSES: usize = 24;
+const PULLBACK_EARLY_SECS: f64 = 600.0;
+const PULLBACK_EARLY_LEAD: f64 = 0.0025;
+/// Whether the pullback may buy `side`: BTC on that side of its recent average, and far enough past the strike for
+/// the time left.
+fn pullback_ok(side: Side, spot: f64, strike: f64, secs_left: f64, avg: Option<f64>) -> bool {
+    let sign = match side { Side::Yes => 1.0, Side::No => -1.0 };
+    let with_avg = avg.map_or(false, |a| a > 0.0 && sign * (spot / a - 1.0) >= 0.0);
+    let lead = sign * (spot / strike - 1.0);
+    with_avg && (secs_left <= PULLBACK_EARLY_SECS || lead >= PULLBACK_EARLY_LEAD - 1e-12)
+}
 /// A strike cross counts once BTC is this far past the strike on the other side, so jitter at the strike is not a cross.
 const CROSS_BAND: f64 = 0.0002;
 /// The late idea, back for real on Dec 8 at the owner's direction (the high win rate rules, live), on a tighter cut
@@ -2467,7 +2485,8 @@ async fn run_window(
             let (sigma, range) = { let v = ctx.vol.lock().unwrap(); (v.sigma_per_sec_over(now, IDEA_VOL_MINUTES, IDEA_MIN_RETURNS), v.range_over(now, PULLBACK_RANGE_MINUTES, PULLBACK_MIN_CLOSES)) };
             let risk = ctx.mode().name == "RISK";
             let lead = if risk { leader(bid, ask, spot, strike, rem, RISK_LEADER_MAX_PRICE, RISK_LEADER_MIN_SECS_LEFT) } else { leader(bid, ask, spot, strike, rem, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT) };
-            let pullback = lead.and_then(|(side, price)| range.and_then(|(lo, hi)| range_position(side, spot, lo, hi)).filter(|p| *p < PULLBACK_MAX_POS).map(|p| (side, price, format!("{:.0}% up its 15-minute range", p * 100.0))));
+            let avg = ctx.vol.lock().unwrap().mean_close(now, PULLBACK_AVG_MINUTES, PULLBACK_AVG_MIN_CLOSES);
+            let pullback = lead.filter(|(side, _)| pullback_ok(*side, spot, strike, rem, avg)).and_then(|(side, price)| range.and_then(|(lo, hi)| range_position(side, spot, lo, hi)).filter(|p| *p < PULLBACK_MAX_POS).map(|p| (side, price, format!("{:.0}% up its 15-minute range", p * 100.0))));
             let p_yes = sigma.and_then(|s| walk_p_yes(spot, strike, rem, s));
             let late = sigma.and_then(|s| late_entry(bid, ask, spot, strike, rem, s)).map(|(side, price)| (side, price, format!("BTC {:.1}+ sigmas past the strike", LATE_MIN_Z)));
             for (rule, hit) in [("pullback", pullback), ("late", late)] {
@@ -4007,6 +4026,16 @@ mod tests {
     fn sharp_slot_only_trades_with_positive_expected_profit() {
         let e = sharp_entry(0.30, 0.48, 0.49).unwrap();
         assert!(e.cents > 0.0 && e.cents < SHARP_EDGE * 100.0);
+    }
+
+    #[test]
+    fn the_pullback_needs_the_average_behind_it_and_a_bigger_lead_early() {
+        assert!(pullback_ok(Side::Yes, 50_110.0, 50_000.0, 500.0, Some(50_050.0)), "over the average, 0.22% up, 500 s left");
+        assert!(!pullback_ok(Side::Yes, 50_110.0, 50_000.0, 500.0, Some(50_150.0)), "under its 30-minute average");
+        assert!(!pullback_ok(Side::Yes, 50_110.0, 50_000.0, 700.0, Some(50_050.0)), "0.22% is not enough with over 10 minutes left");
+        assert!(pullback_ok(Side::Yes, 50_130.0, 50_000.0, 700.0, Some(50_050.0)), "0.26% is");
+        assert!(pullback_ok(Side::No, 49_870.0, 50_000.0, 700.0, Some(49_950.0)) && !pullback_ok(Side::No, 49_870.0, 50_000.0, 700.0, Some(49_800.0)), "NO mirrors it");
+        assert!(!pullback_ok(Side::Yes, 50_130.0, 50_000.0, 500.0, None), "no average, no trade");
     }
 
     #[test]
