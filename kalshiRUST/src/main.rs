@@ -577,7 +577,8 @@ fn live_stake(max: f64, live: bool, fraction: f64, balance: f64) -> f64 {
 /// (`idea_due`, three times IDEA_WINDOW_DOLLARS). The walk is a coin flip near the strike and the ask is sharper than it
 /// by 1c to 2c (STRATEGY.md, Dec 7 calibration), so these tiers are the place to tune as the live record comes in.
 const IDEAS_LIVE: bool = true;
-const IDEAS_LIVE_MIN_P: f64 = 0.60;
+/// 0.90 since Dec 8 02:08 UTC: the value set on the server, brought into the repo so a deploy keeps it.
+const IDEAS_LIVE_MIN_P: f64 = 0.90;
 const IDEAS_LIVE_DOUBLE_P: f64 = 0.75;
 const IDEAS_LIVE_TRIPLE_P: f64 = 0.85;
 

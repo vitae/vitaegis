@@ -679,7 +679,7 @@ $100 total stop, the ledger, per-rule caps and the 95c take-profit. Known gap: t
 missed on Dec 7), and three comeback rules can now stack on the same window.
 
 **Same night, revised.** The owner, an hour later: "Accept high probability win rates. Don't enter trades that are
-losses." So `mirror_live` keeps its 60% win-chance floor, its after-fee check and its one-side guard; comeback8 and
+losses." So `mirror_live` keeps its win-chance floor (90%, the value already set on the server), its after-fee check and its one-side guard; comeback8 and
 hermes stay paper (`COMEBACK8_LIVE`, `HERMES_LIVE` false, `comeback_rule_live` ready) until the owner says whether
 comebacks, which win 20% to 35% of legs but made money on the replay, are exempt. The live comeback is unchanged from
 before Dec 8. What ships: onecross, late and the favourite paper pair removed.
