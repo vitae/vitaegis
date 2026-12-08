@@ -644,3 +644,14 @@ which matched all 179 windows with a settle row): the first time a side bid 95c+
 test -0.47c, standard error about 0.45c): close to a fair price for the insurance. On the bot's 62 live trades the
 exit would have lifted the win rate from 63% to 68% and the P&L from -$30.44 to -$26.14. The bot's own model sits far
 under the market near 95c (88% against 96c), so "sell when the model is below the bid" adds nothing.
+
+## Dec 8: automatic top-up of exchange 2
+
+KXBTC15M orders only spend the cash on exchange 2 (Kalshi's crypto shard), and on Dec 8 that held $2 to $4 while
+the main balance sat on exchange 0, so stakes (15% of the exchange 2 balance) were cents. The owner asked for the bot
+to move money into exchange 2 itself. With AUTO_TOPUP=true, at each window start (live only) the bot reads the
+per-exchange balance and, if exchange 2 holds under TOPUP_FLOOR_DOLLARS, calls POST
+/portfolio/intra_exchange_instance_transfer (event_contract to event_contract, shard 0 to 2, amount in centicents) to
+fill it to TOPUP_TARGET_DOLLARS. It never moves more than exchange 0 holds or more than TOPUP_DAILY_CAP_DOLLARS in a
+UTC day, nor under $1. Each transfer is a line in topups.jsonl (keeps the daily cap across restarts), a [TOPUP] log
+line and a HUD status row. Off by default; the amounts are the owner's to set.

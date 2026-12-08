@@ -17,3 +17,4 @@ lag_log.jsonl
 *.pem
 *.key
 target/
+topups.jsonl

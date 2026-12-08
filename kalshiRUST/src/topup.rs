@@ -1,0 +1,161 @@
+//! Moves cash from the main Kalshi balance (exchange 0) to the exchange the BTC market trades on, through
+//! `POST /portfolio/intra_exchange_instance_transfer`. Off unless AUTO_TOPUP=true. When the BTC exchange holds less
+//! than TOPUP_FLOOR_DOLLARS it is filled back to TOPUP_TARGET_DOLLARS, never moving more than TOPUP_DAILY_CAP_DOLLARS
+//! in a UTC day. Every transfer is a line in topups.jsonl, which carries the daily cap across restarts.
+
+use serde_json::{json, Value};
+use std::fs;
+use std::io::Write;
+
+pub const LEDGER: &str = "topups.jsonl";
+pub const MAIN_EXCHANGE_INDEX: i64 = 0;
+pub const PATH: &str = "/portfolio/intra_exchange_instance_transfer";
+/// No transfer below this many dollars, so a few cents of drift never trigger one.
+pub const MIN_TRANSFER: f64 = 1.0;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TopUp {
+    pub floor: f64,
+    pub target: f64,
+    pub daily_cap: f64,
+}
+
+impl TopUp {
+    /// None unless AUTO_TOPUP=true with a positive target at or above the floor and a positive daily cap.
+    pub fn from_env() -> Option<TopUp> {
+        let on = std::env::var("AUTO_TOPUP").map(|v| v.eq_ignore_ascii_case("true")).unwrap_or(false);
+        let num = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
+        let t = TopUp { floor: num("TOPUP_FLOOR_DOLLARS"), target: num("TOPUP_TARGET_DOLLARS"), daily_cap: num("TOPUP_DAILY_CAP_DOLLARS") };
+        (on && t.target > 0.0 && t.target >= t.floor && t.daily_cap > 0.0).then_some(t)
+    }
+
+    /// Dollars to move, rounded down to the cent: what fills the BTC exchange to the target, limited by the main
+    /// balance and what is left of the daily cap. None while the BTC exchange holds the floor or more.
+    pub fn plan(&self, main: f64, btc: f64, moved_today: f64) -> Option<f64> {
+        if btc >= self.floor {
+            return None;
+        }
+        let amount = (self.target - btc).min(main).min(self.daily_cap - moved_today);
+        let amount = (amount * 100.0 + 1e-6).floor() / 100.0;
+        (amount >= MIN_TRANSFER).then_some(amount)
+    }
+}
+
+/// The dollars on one exchange from a GET /portfolio/balance response, if the breakdown lists it.
+pub fn exchange_balance(v: &Value, index: i64) -> Option<f64> {
+    let b = v["balance_breakdown"].as_array()?.iter().find(|b| b["exchange_index"].as_i64() == Some(index))?;
+    b["balance"].as_str().and_then(|s| s.parse::<f64>().ok()).or_else(|| b["balance"].as_f64())
+}
+
+/// Kalshi takes the amount in centicents: $1 is 10,000.
+pub fn centicents(dollars: f64) -> i64 {
+    (dollars * 10_000.0).round() as i64
+}
+
+pub fn body(dollars: f64, from: i64, to: i64, client_transfer_id: &str) -> Value {
+    json!({
+        "source": "event_contract",
+        "destination": "event_contract",
+        "source_exchange_shard": from,
+        "destination_exchange_shard": to,
+        "amount": centicents(dollars),
+        "client_transfer_id": client_transfer_id,
+    })
+}
+
+/// A random version 4 UUID for `client_transfer_id`.
+pub fn uuid_v4() -> String {
+    use ring::rand::SecureRandom;
+    let mut b = [0u8; 16];
+    ring::rand::SystemRandom::new().fill(&mut b).expect("system random");
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    let h: String = b.iter().map(|x| format!("{:02x}", x)).collect();
+    format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
+}
+
+/// Dollars already moved on `day` (YYYY-MM-DD, UTC) according to the ledger text.
+pub fn moved_on(ledger: &str, day: &str) -> f64 {
+    ledger
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|v| v["ts"].as_str().map_or(false, |t| t.starts_with(day)))
+        .filter_map(|v| v["dollars"].as_f64())
+        .sum()
+}
+
+pub fn moved_today(path: &str) -> f64 {
+    moved_on(&fs::read_to_string(path).unwrap_or_default(), &chrono::Utc::now().format("%Y-%m-%d").to_string())
+}
+
+pub fn record(path: &str, dollars: f64, from: i64, to: i64, transfer_id: &str, client_transfer_id: &str) {
+    let line = json!({
+        "ts": chrono::Utc::now().to_rfc3339(),
+        "dollars": dollars,
+        "from": from,
+        "to": to,
+        "transfer_id": transfer_id,
+        "client_transfer_id": client_transfer_id,
+    });
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{}", line);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cfg() -> TopUp {
+        TopUp { floor: 10.0, target: 30.0, daily_cap: 50.0 }
+    }
+
+    #[test]
+    fn fills_the_btc_exchange_to_the_target_only_below_the_floor() {
+        assert_eq!(cfg().plan(100.0, 10.0, 0.0), None);
+        assert_eq!(cfg().plan(100.0, 3.27, 0.0), Some(26.73));
+        assert_eq!(cfg().plan(100.0, 0.0, 0.0), Some(30.0));
+    }
+
+    #[test]
+    fn never_moves_more_than_the_main_balance_or_what_is_left_of_the_daily_cap() {
+        assert_eq!(cfg().plan(12.345, 2.0, 0.0), Some(12.34));
+        assert_eq!(cfg().plan(100.0, 2.0, 40.0), Some(10.0));
+        assert_eq!(cfg().plan(100.0, 2.0, 49.5), None);
+        assert_eq!(cfg().plan(0.5, 2.0, 0.0), None);
+    }
+
+    #[test]
+    fn reads_each_exchange_from_the_balance_breakdown() {
+        let v = json!({"balance": 2491, "balance_breakdown": [
+            {"balance": "24.5000", "exchange_index": 0}, {"balance": "0.0000", "exchange_index": 1}, {"balance": "0.4155", "exchange_index": 2}]});
+        assert_eq!(exchange_balance(&v, 0), Some(24.5));
+        assert_eq!(exchange_balance(&v, 2), Some(0.4155));
+        assert_eq!(exchange_balance(&v, 3), None);
+        assert_eq!(exchange_balance(&json!({"balance": 2491}), 0), None);
+    }
+
+    #[test]
+    fn the_request_moves_centicents_from_exchange_0_to_2() {
+        let b = body(26.73, 0, 2, "id");
+        assert_eq!(b["amount"], 267_300);
+        assert_eq!(b["source_exchange_shard"], 0);
+        assert_eq!(b["destination_exchange_shard"], 2);
+        assert_eq!(b["source"], "event_contract");
+        assert_eq!(b["destination"], "event_contract");
+    }
+
+    #[test]
+    fn the_daily_total_counts_only_that_utc_day() {
+        let ledger = "{\"ts\":\"2026-12-08T05:00:00+00:00\",\"dollars\":20.0}\n{\"ts\":\"2026-12-07T23:00:00+00:00\",\"dollars\":30.0}\nbad\n{\"ts\":\"2026-12-08T06:00:00+00:00\",\"dollars\":5.5}\n";
+        assert_eq!(moved_on(ledger, "2026-12-08"), 25.5);
+    }
+
+    #[test]
+    fn transfer_ids_are_version_4_uuids() {
+        let id = uuid_v4();
+        assert_eq!(id.len(), 36);
+        assert_eq!(&id[14..15], "4");
+        assert_ne!(id, uuid_v4());
+    }
+}

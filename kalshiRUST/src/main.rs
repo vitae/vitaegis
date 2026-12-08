@@ -15,7 +15,7 @@ use base64::Engine as _;
 use analytics::{ExecutionSignal, KalshiBookTop, KxBtc15mEngine};
 use models::{best_edge, clamp_binding, clamp_prob, prob_above, taker_fee, tradable_price, v2_fill_cost, v2_order_terms, v2_sale_proceeds, v2_sell_terms, Side};
 use paper::{Trade, TradeBook};
-use kalshi_btc_bot::{reconcile, ufc};
+use kalshi_btc_bot::{reconcile, topup, ufc};
 use scanner::ScanConfig;
 use std::collections::VecDeque;
 use supa::Supa;
@@ -401,6 +401,8 @@ struct Ctx {
     balance: std::sync::Mutex<f64>,
     /// Strikes of recent windows for the hour trend.
     strikes: std::sync::Mutex<Strikes>,
+    /// Refills the BTC exchange from the main balance; None unless AUTO_TOPUP=true.
+    topup: Option<topup::TopUp>,
 }
 
 /// Dollars for a settlement trade. A flat stake when the mode's Kelly multiple is 0
@@ -1237,6 +1239,61 @@ async fn kalshi_get(client: &reqwest::Client, rest_base: &str, api_key_id: &str,
     Ok(v)
 }
 
+/// Signed POST against the trade API; `path` is relative to the v2 base.
+async fn kalshi_post(client: &reqwest::Client, rest_base: &str, api_key_id: &str, pem_path: &str, path: &str, body: &serde_json::Value) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    let ts = chrono::Utc::now().timestamp_millis().to_string();
+    let signature = sign_message(pem_path, &format!("{}POST/trade-api/v2{}", ts, path))?;
+    let resp = client
+        .post(format!("{}{}", rest_base, path))
+        .header("KALSHI-ACCESS-KEY", api_key_id)
+        .header("KALSHI-ACCESS-SIGNATURE", &signature)
+        .header("KALSHI-ACCESS-TIMESTAMP", &ts)
+        .json(body)
+        .send()
+        .await?;
+    let status = resp.status();
+    let v: serde_json::Value = resp.json().await.unwrap_or(json!({}));
+    if !status.is_success() {
+        return Err(format!("{} {}", status, v).into());
+    }
+    Ok(v)
+}
+
+/// With AUTO_TOPUP on, moves cash from the main exchange to the BTC exchange once it falls under the floor (see topup.rs).
+/// Kalshi settles the transfer asynchronously, so it waits a few seconds before the caller reads the balance again.
+async fn auto_topup(ctx: &Ctx) {
+    let Some(cfg) = &ctx.topup else { return };
+    let v = match kalshi_get(&ctx.client, ctx.rest_base, &ctx.api_key_id, &ctx.pem_path, "/portfolio/balance").await {
+        Ok(v) => v,
+        Err(e) => return println!("[TOPUP] Could not read the balance ({}); no transfer", e),
+    };
+    let (Some(main), Some(btc)) = (topup::exchange_balance(&v, topup::MAIN_EXCHANGE_INDEX), topup::exchange_balance(&v, BTC_EXCHANGE_INDEX)) else {
+        return println!("[TOPUP] The balance has no per-exchange breakdown; no transfer");
+    };
+    let moved = topup::moved_today(topup::LEDGER);
+    let Some(dollars) = cfg.plan(main, btc, moved) else {
+        if btc < cfg.floor {
+            println!("[TOPUP] Exchange {} holds ${:.2}, under the ${:.2} floor, but nothing can move: ${:.2} on exchange {}, ${:.2} of the ${:.2} daily cap used", BTC_EXCHANGE_INDEX, btc, cfg.floor, main, topup::MAIN_EXCHANGE_INDEX, moved, cfg.daily_cap);
+        }
+        return;
+    };
+    let id = topup::uuid_v4();
+    let body = topup::body(dollars, topup::MAIN_EXCHANGE_INDEX, BTC_EXCHANGE_INDEX, &id);
+    match kalshi_post(&ctx.client, ctx.rest_base, &ctx.api_key_id, &ctx.pem_path, topup::PATH, &body).await {
+        Ok(r) => {
+            let transfer_id = r["transfer_id"].as_str().unwrap_or("unknown");
+            topup::record(topup::LEDGER, dollars, topup::MAIN_EXCHANGE_INDEX, BTC_EXCHANGE_INDEX, transfer_id, &id);
+            let msg = format!("Moved ${:.2} from exchange {} to exchange {} (it held ${:.2}); ${:.2} of the ${:.2} daily cap used; transfer {}", dollars, topup::MAIN_EXCHANGE_INDEX, BTC_EXCHANGE_INDEX, btc, moved + dollars, cfg.daily_cap, transfer_id);
+            println!("[TOPUP] {}", msg);
+            if let Some(s) = &ctx.supa {
+                s.event(json!({ "kind": "status", "source": "bot", "mode": ctx.mode_label(), "live": ctx.is_live(), "seconds_to_close": 0, "message": msg }));
+            }
+            sleep(Duration::from_secs(3)).await;
+        }
+        Err(e) => println!("[TOPUP] Transfer of ${:.2} to exchange {} failed: {}", dollars, BTC_EXCHANGE_INDEX, e),
+    }
+}
+
 async fn kalshi_balance(client: &reqwest::Client, rest_base: &str, api_key_id: &str, pem_path: &str) -> Result<f64, Box<dyn std::error::Error>> {
     let v = kalshi_get(client, rest_base, api_key_id, pem_path, "/portfolio/balance").await?;
     Ok(spendable_balance(&v))
@@ -1396,7 +1453,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         comeback_kelly,
         balance: std::sync::Mutex::new(balance),
         strikes: std::sync::Mutex::new(strikes),
+        topup: topup::TopUp::from_env(),
     });
+    match &ctx.topup {
+        Some(t) => println!("[TOPUP] On: when exchange {} holds under ${:.2}, move up to ${:.2} from exchange {} to fill it to ${:.2}; at most ${:.2} a UTC day (${:.2} moved today)", BTC_EXCHANGE_INDEX, t.floor, t.target, topup::MAIN_EXCHANGE_INDEX, t.target, t.daily_cap, topup::moved_today(topup::LEDGER)),
+        None => println!("[TOPUP] Off (AUTO_TOPUP, TOPUP_FLOOR_DOLLARS, TOPUP_TARGET_DOLLARS, TOPUP_DAILY_CAP_DOLLARS)"),
+    }
 
     {
         let b = ctx.book.lock().await;
@@ -1624,6 +1686,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 ctx.strikes.lock().unwrap().push(close_ts, strike);
                 if ctx.is_live() {
+                    auto_topup(&ctx).await;
                     match kalshi_balance(&ctx.client, ctx.rest_base, &ctx.api_key_id, &ctx.pem_path).await {
                         Ok(bal) => {
                             *ctx.balance.lock().unwrap() = bal;
