@@ -1,7 +1,7 @@
 'use client';
 
 // The comeback idea: its trades as they land, its record against the win rate the chart predicted,
-// and the day-by-day book for real trades, paper trades and the idea itself.
+// and the day-by-day book for real trades and the idea itself.
 
 import { useMemo } from 'react';
 import { signedDollars, sideLabel, type Trade } from '@/lib/kalshirust';
@@ -27,7 +27,7 @@ export default function Comeback({ trades }: { trades: Trade[] }) {
         <Stat
           label="Comeback trades"
           value={String(record.trades)}
-          sub={`${record.live} real, ${record.trades - record.live} paper${pending ? `, ${pending} open` : ''}`}
+          sub={pending ? `${pending} open` : 'real money'}
         />
         <Stat
           label="Won"
@@ -51,11 +51,7 @@ export default function Comeback({ trades }: { trades: Trade[] }) {
           toneClass={tone(record.settled ? record.pnlCents : null)}
           sub="backtest: about +$1.60 a trade at $5"
         />
-        <Stat
-          label="Status"
-          value={record.live ? 'Live' : 'Paper'}
-          sub="real orders start on their own once the account holds $5"
-        />
+        <Stat label="Status" value="Live" sub="real orders while the account holds $5" />
       </div>
 
       <div className="glass-panel rounded-2xl p-4 text-sm leading-relaxed text-white/80">
@@ -97,7 +93,6 @@ export default function Comeback({ trades }: { trades: Trade[] }) {
                   <Th right>Chart</Th>
                   <Th right>BTC vs strike</Th>
                   <Th right>Turn</Th>
-                  <Th>Kind</Th>
                   <Th right>Result</Th>
                 </tr>
               </thead>
@@ -111,7 +106,6 @@ export default function Comeback({ trades }: { trades: Trade[] }) {
                     <Td right>{field(t.note, /gives it (\d+%)/)}</Td>
                     <Td right>{field(t.note, /BTC ([+-][\d.]+%) from the strike/)}</Td>
                     <Td right>{field(t.note, /turned ([+-][\d.]+%)/)}</Td>
-                    <Td>{t.live ? 'real' : 'paper'}</Td>
                     <Td right>
                       {t.pnlCents == null ? (
                         <span className="text-white/50">open</span>
@@ -143,9 +137,6 @@ export default function Comeback({ trades }: { trades: Trade[] }) {
                   <Th right>Real trades</Th>
                   <Th right>Real won</Th>
                   <Th right>Real net</Th>
-                  <Th right>Paper trades</Th>
-                  <Th right>Paper won</Th>
-                  <Th right>Paper net</Th>
                   <Th right>Comeback</Th>
                   <Th right>Comeback won</Th>
                   <Th right>Chart expected</Th>
@@ -165,17 +156,6 @@ export default function Comeback({ trades }: { trades: Trade[] }) {
                     <Td right>
                       <span className={tone(d.real.trades ? d.real.pnlCents : null)}>
                         {d.real.trades ? signedDollars(d.real.pnlCents) : '—'}
-                      </span>
-                    </Td>
-                    <Td right>{d.paper.trades || '—'}</Td>
-                    <Td right>
-                      {d.paper.trades
-                        ? `${d.paper.wins} (${pctOf(d.paper.wins, d.paper.trades)})`
-                        : '—'}
-                    </Td>
-                    <Td right>
-                      <span className={tone(d.paper.trades ? d.paper.pnlCents : null)}>
-                        {d.paper.trades ? signedDollars(d.paper.pnlCents) : '—'}
                       </span>
                     </Td>
                     <Td right>{d.comeback.trades || '—'}</Td>
@@ -198,8 +178,7 @@ export default function Comeback({ trades }: { trades: Trade[] }) {
             </table>
             <p className="mt-2 text-[11px] text-white/50">
               “Chart expected” is the win rate the chart gave the comeback’s entries that day; the
-              idea is working when “won” keeps up with it. Paper columns count every paper idea, the
-              comeback included.
+              idea is working when “won” keeps up with it.
             </p>
           </div>
         )}

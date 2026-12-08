@@ -31,23 +31,19 @@ export async function GET() {
       .limit(limit);
     return since ? q.gte('created_at', since) : q;
   };
-  const [events, closes, tradeRows, btSettles, btSignals, reconcile, hermes] = await Promise.all([
+  const [events, closes, tradeRows, btSettles, btSignals, reconcile] = await Promise.all([
     newest().neq('source', 'backtest'),
     newest(LEDGER_WINDOWS)
       .eq('kind', 'status')
       .eq('source', 'bot')
       .eq('seconds_to_close', 0)
       .like('message', 'settled %'),
-    newest().in('kind', ['signal', 'settle']).neq('source', 'backtest'),
+    newest().in('kind', ['signal', 'settle']).eq('live', true).neq('source', 'backtest'),
     newest().eq('source', 'backtest').eq('kind', 'settle'),
     newest().eq('source', 'backtest').eq('kind', 'signal'),
     newest(1).eq('kind', 'reconcile'),
-    newest(1000)
-      .in('kind', ['signal', 'settle'])
-      .eq('source', 'shadow')
-      .like('client_order_id', 'shadow-hermes-%'),
   ]);
-  const failed = [config, events, closes, tradeRows, btSettles, btSignals, reconcile, hermes].find(
+  const failed = [config, events, closes, tradeRows, btSettles, btSignals, reconcile].find(
     (r) => r.error,
   )?.error;
   if (failed) {
@@ -62,7 +58,10 @@ export async function GET() {
     ...(tradeRows.data ?? []),
     ...(reconcile.data ?? []),
   ];
-  for (const e of rows as KalshirustEvent[]) live.set(e.id, e);
+  for (const e of rows as KalshirustEvent[]) {
+    if ((e.kind === 'signal' || e.kind === 'settle') && !e.live) continue;
+    live.set(e.id, e);
+  }
   return NextResponse.json(
     {
       config: {
@@ -77,7 +76,6 @@ export async function GET() {
         shownSince: since,
       },
       ...summarize(onRecord([...live.values()])),
-      hermesTrades: summarize(onRecord((hermes.data ?? []) as KalshirustEvent[])).trades,
       backtest: summarizeBacktest(
         (btSignals.data ?? []) as KalshirustEvent[],
         (btSettles.data ?? []) as KalshirustEvent[],

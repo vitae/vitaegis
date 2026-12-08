@@ -78,7 +78,6 @@ type Config = HostConfig & {
 
 type Payload = Summary & {
   config: Config;
-  hermesTrades?: Trade[];
   backtest: BacktestSummary;
   generatedAt: string;
 };
@@ -273,7 +272,7 @@ export default function Board() {
               id="comeback"
               index="04"
               title="Comeback idea and the daily book"
-              note="The comeback idea's trades as they land, its win rate against the one the chart predicted, and each day's profit or loss for real trades, paper trades and the idea itself."
+              note="The comeback idea's trades as they land, its win rate against the one the chart predicted, and each day's profit or loss for real trades and the idea itself."
             >
               <Comeback trades={data.trades} />
             </Section>
@@ -328,10 +327,10 @@ export default function Board() {
             <Section
               id="hermes"
               index="08"
-              title="Hermes's paper trades"
-              note="The paper-only rule the research agent tunes from the Coinbase chart, shown once each trade settles. No real money."
+              title="Hermes's live trades"
+              note="The rule the research agent tunes from the Coinbase chart, trading real money since Dec 8."
             >
-              <Hermes trades={data.hermesTrades ?? data.trades} />
+              <Hermes trades={data.trades} />
             </Section>
 
             <Section

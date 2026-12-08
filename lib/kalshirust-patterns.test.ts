@@ -355,6 +355,12 @@ describe("Hermes's paper rule", () => {
     expect(hermesTune(trade({ note: 'paper comeback | 400s left' }))).toBeNull();
   });
 
+  it('counts its live entries and the live comeback8 as their own rules', () => {
+    const live = trade({ live: true, note: 'hermes | tune 20261208-0140 | 200s left' });
+    expect(hermesTrades([live])).toHaveLength(1);
+    expect(comebackTrades([trade({ live: true, note: 'comeback8 | 300s left' })])).toHaveLength(1);
+  });
+
   it('totals the settled entries and leaves the open one out of the money', () => {
     const r = hermesRecord(set);
     expect(r).toMatchObject({ trades: 4, settled: 3, wins: 1, pnlCents: 130, live: 0 });

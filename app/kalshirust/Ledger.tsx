@@ -20,7 +20,7 @@ import {
   usd,
 } from './ui';
 
-type Filter = 'all' | 'traded' | 'live' | 'liveWon' | 'liveLost' | 'paper';
+type Filter = 'all' | 'traded' | 'live' | 'liveWon' | 'liveLost';
 
 const SHOW: Record<Filter, (r: LedgerRow) => boolean> = {
   all: () => true,
@@ -28,7 +28,6 @@ const SHOW: Record<Filter, (r: LedgerRow) => boolean> = {
   live: (r) => liveOutcome(r.trades) != null,
   liveWon: (r) => liveOutcome(r.trades) === 'won',
   liveLost: (r) => liveOutcome(r.trades) === 'lost',
-  paper: (r) => r.paper.length > 0,
 };
 
 /** The chip when it is the one pressed, and its resting colour; live chips keep their colour at rest. */
@@ -38,7 +37,6 @@ const CHIP_ON: Record<Filter, string> = {
   live: 'bg-vitae-magenta text-black',
   liveWon: 'bg-vitae-green text-black',
   liveLost: 'bg-vitae-red text-black',
-  paper: 'bg-vitae-cyan text-black',
 };
 const CHIP_OFF: Record<Filter, string> = {
   all: 'text-white/60 hover:text-white',
@@ -46,7 +44,6 @@ const CHIP_OFF: Record<Filter, string> = {
   live: 'text-vitae-magenta/80 hover:text-vitae-magenta',
   liveWon: 'text-vitae-green/80 hover:text-vitae-green',
   liveLost: 'text-vitae-red/80 hover:text-vitae-red',
-  paper: 'text-vitae-cyan/80 hover:text-vitae-cyan',
 };
 const EMPTY: Record<Filter, string> = {
   all: 'No windows recorded yet.',
@@ -54,7 +51,6 @@ const EMPTY: Record<Filter, string> = {
   live: 'No live trades yet.',
   liveWon: 'No live wins yet.',
   liveLost: 'No live losses yet.',
-  paper: 'No paper trades yet.',
 };
 
 const HEADS: { label: string; right?: boolean }[] = [
@@ -120,9 +116,6 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
     const settled = trades.filter((t) => t.pnlCents != null);
     const wins = settled.filter((t) => (t.pnlCents as number) > 0).length;
     const net = settled.reduce((a, t) => a + (t.pnlCents as number), 0);
-    const paper = rows.flatMap((r) => r.paper);
-    const paperSettled = paper.filter((t) => t.pnlCents != null);
-    const paperWins = paperSettled.filter((t) => (t.pnlCents as number) > 0).length;
     const outcomes = rows.map((r) => liveOutcome(r.trades));
     const hand = trades.filter((t) => t.source === 'manual');
     const handSettled = hand.filter((t) => t.pnlCents != null);
@@ -145,11 +138,6 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
       settled: settled.length,
       wins,
       net,
-      paperWindows: rows.filter((r) => r.paper.length > 0).length,
-      paper: paper.length,
-      paperSettled: paperSettled.length,
-      paperWins,
-      paperNet: paperSettled.reduce((a, t) => a + (t.pnlCents as number), 0),
     };
   }, [rows]);
 
@@ -231,36 +219,14 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
           }
           toneClass={tone(stats.hand.settled ? stats.hand.pnlCents : null)}
         />
-        <Stat
-          label="Paper trades"
-          value={
-            stats.paperSettled ? (
-              <>
-                <span className="text-vitae-green">{stats.paperWins}</span> /{' '}
-                <span className="text-vitae-red">{stats.paperSettled - stats.paperWins}</span>
-              </>
-            ) : (
-              String(stats.paper)
-            )
-          }
-          sub={
-            stats.paperSettled
-              ? `${stats.paper} trades · ${signedDollars(stats.paperNet)} if real`
-              : stats.paper
-                ? 'pending'
-                : undefined
-          }
-          toneClass="text-white/80"
-        />
       </div>
 
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
         <p className="flex items-center gap-2 text-xs text-white/60">
           <span className="inline-block h-3 w-3 rounded-sm bg-vitae-magenta" aria-hidden />
-          Magenta rows are windows the bot traded. Rows marked paper trade are ideas the bot scored
-          without money. A green LIVE tag is a real-money trade; the live filters show only windows
-          with one, won or lost by their total. The box under a window is its total after fees,
-          green for profit and red for loss; a paper box adds up its paper trades.
+          Magenta rows are windows the bot traded with real money; the live filters show only those
+          windows, won or lost by their total. The box under a window is its total after fees, green
+          for profit and red for loss.
         </p>
         <div
           className="flex rounded-lg border border-white/15 text-xs"
@@ -274,7 +240,6 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
               ['traded', `Traded only (${stats.traded})`],
               ['liveWon', `Live wins (${stats.liveWon})`],
               ['liveLost', `Live losses (${stats.liveLost})`],
-              ['paper', `Paper trades (${stats.paperWindows})`],
             ] as [Filter, string][]
           ).map(([key, label]) => (
             <button

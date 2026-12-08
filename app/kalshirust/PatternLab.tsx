@@ -4,23 +4,17 @@
 // and what the market's own record says about every price and time pocket.
 
 import { useEffect, useMemo, useState } from 'react';
-import { sideLabel, signedDollars, type Trade } from '@/lib/kalshirust';
+import { signedDollars, type Trade } from '@/lib/kalshirust';
 import {
   breakdowns,
   CALIBRATION_MIN_SAMPLE,
   cellSignal,
   edgeMath,
   findings,
-  leadFraction,
-  leadSetupRecord,
-  paperByLead,
-  paperIdeaLabel,
-  paperIdeas,
-  topPaperTrades,
   type Bucket,
   type CalibrationCell,
 } from '@/lib/kalshirust-patterns';
-import { cents, hst, mmss, pct, signedPct, Stat, SubHead, tone } from './ui';
+import { hst, pct, Stat, SubHead, tone } from './ui';
 
 interface Calibration {
   cells: CalibrationCell[];
@@ -201,10 +195,6 @@ export default function PatternLab({ trades }: { trades: Trade[] }) {
   );
   const edge = useMemo(() => edgeMath(own), [own]);
   const cuts = useMemo(() => breakdowns(own), [own]);
-  const paper = useMemo(() => paperIdeas(trades), [trades]);
-  const topPaper = useMemo(() => topPaperTrades(trades), [trades]);
-  const byLead = useMemo(() => paperByLead(trades), [trades]);
-  const lead = useMemo(() => leadSetupRecord(trades), [trades]);
   const notes = useMemo(
     () => findings(edge, cuts, calibration?.cells ?? []),
     [edge, cuts, calibration],
@@ -318,108 +308,11 @@ export default function PatternLab({ trades }: { trades: Trade[] }) {
         <BucketTable title="By BTC distance from strike" rows={cuts.byGap} />
         <BucketTable title="By time of day" rows={cuts.byHour} />
         <BucketTable title="By rule" rows={cuts.byRule} />
-        <BucketTable title="Paper ideas (no real money, after fees)" rows={paper} />
       </div>
       <p className="text-[11px] text-white/60">
         “Needs” is the win rate that pays for the price and fee in that row. Red means the row is
         winning less often than it needs to.
       </p>
-
-      <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
-        <div className="glass-panel rounded-2xl p-4">
-          <SubHead>Top paper trades, after fees</SubHead>
-          {topPaper.length === 0 ? (
-            <p className="mt-3 text-sm text-white/60">No settled paper trades yet.</p>
-          ) : (
-            <table className="mt-2 w-full text-left text-sm">
-              <thead className="text-[10px] uppercase tracking-[0.15em] text-white/60">
-                <tr>
-                  <th className="py-1.5 text-right font-medium">Made</th>
-                  <th className="py-1.5 pl-3 font-medium">Idea</th>
-                  <th className="py-1.5 pl-3 font-medium">Side</th>
-                  <th className="py-1.5 pl-3 text-right font-medium">Bought at</th>
-                  <th className="py-1.5 pl-3 text-right font-medium">BTC lead</th>
-                  <th className="py-1.5 pl-3 text-right font-medium">Left</th>
-                  <th className="py-1.5 pl-3 font-medium">When</th>
-                </tr>
-              </thead>
-              <tbody>
-                {topPaper.map((t) => (
-                  <tr key={t.id} className="border-t border-white/10 text-white/80">
-                    <td className={`py-1.5 text-right font-semibold ${tone(t.pnlCents)}`}>
-                      {signedDollars(t.pnlCents)}
-                    </td>
-                    <td className="py-1.5 pl-3">{paperIdeaLabel(t.note)}</td>
-                    <td
-                      className={`py-1.5 pl-3 font-semibold ${t.side === 'yes' ? 'text-vitae-green' : 'text-vitae-red'}`}
-                    >
-                      {sideLabel(t.side, t.ticker)}
-                    </td>
-                    <td className="py-1.5 pl-3 text-right">{cents(t.priceCents)}</td>
-                    <td className={`py-1.5 pl-3 text-right ${tone(leadFraction(t))}`}>
-                      {signedPct(leadFraction(t), 2)}
-                    </td>
-                    <td className="py-1.5 pl-3 text-right text-white/60">
-                      {t.secondsToClose == null ? '—' : mmss(t.secondsToClose)}
-                    </td>
-                    <td className="py-1.5 pl-3 text-white/60">{hst(t.at)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-          <p className="mt-3 text-[11px] text-white/60">
-            BTC lead is how far BTC sat past the strike in the trade’s direction when it was bought.
-          </p>
-        </div>
-        <div className="space-y-4">
-          <BucketTable title="Paper trades by BTC lead at entry" rows={byLead} />
-          <div className="glass-panel rounded-2xl p-4 text-sm leading-relaxed text-white/80">
-            <SubHead>What the winners share</SubHead>
-            <p className="mt-3">
-              The big paper wins bought the leading side at 55–80¢ with 8 to 14 minutes left while
-              BTC already sat 0.12% or more past the strike its way. The idea that fired mattered
-              less than the lead: with it, the first paper trade a window and side went 15 of 15 on
-              Dec 5–6; under it, 4 of 13.
-            </p>
-            <p className="mt-2">
-              Lead setup so far:{' '}
-              <span className="font-semibold text-white">
-                {lead.trades
-                  ? `${lead.wins} of ${lead.trades} won, ${signedDollars(lead.pnlCents)}`
-                  : 'no trades yet'}
-              </span>
-              . The bot ran this setup on paper as the “lead” idea for twelve hours on Dec 6, buying
-              the moment the edge formed and again every 30 seconds while it held. It went 408 of
-              629 (65%) for −$258.63 while BTC ran from $43.6k to $47k: a 65% win rate at 70¢ loses
-              after fees, and the repeat entries piled up in the 22 windows where BTC crossed back
-              through the strike (−$496 of the loss). It was retired that evening, after the jump
-              and momentum ideas that morning. No paper idea buys the 55–80¢ leader now.
-            </p>
-            <p className="mt-2">
-              What replaced it, the “comeback” idea, came from a backtest of Coinbase one-minute
-              candles against the 1,591 windows the bot quoted from Nov 2 to Dec 6. Every classic
-              chart pattern lost on both halves of that data: momentum, breakouts, streaks, VWAP,
-              trend and range fades are already in the Kalshi price. What was not priced was the
-              trailing side. When a random walk at BTC’s realized volatility over the last 15
-              minutes gives the 10–49¢ side 10¢ or more above its ask, with 2 to 10 minutes left,
-              buying it at $5 a trade went 719 entries, 30% won, +$518 through Nov 23 and 298
-              entries, 29% won, +$574 after, 13 of 20 days positive, both sides in profit. It wins
-              three times in ten and pays four to one when it does.
-            </p>
-            <p className="mt-2">
-              Tuned the same evening on the same split: it waits for BTC to turn back toward the
-              strike over the last minute (with BTC still running away the trailing side won 26% and
-              made a sixth of the money), and it sits out 22:00 to 23:59 UTC, which lost on both
-              halves. With that it buys again every 15 seconds while the gap holds, at most eight
-              times a side: 468 entries, 34% won, +$700 through Nov 23 and 206 entries, 35% won,
-              +$851 after. Selling early to lift the win rate was tested and rejected: every
-              take-profit level turned a profit into a loss through the second fee and the
-              four-to-one payout given up.
-            </p>
-          </div>
-        </div>
-      </div>
 
       {calibration ? (
         <Grid calibration={calibration} />

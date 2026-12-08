@@ -25,7 +25,7 @@ export default function Hermes({ trades }: { trades: Trade[] }) {
     <div className="space-y-6">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <Stat
-          label="Settled paper trades"
+          label="Settled live trades"
           value={String(record.settled)}
           sub={open ? open + ' more still open' : 'none open right now'}
         />
@@ -43,12 +43,12 @@ export default function Hermes({ trades }: { trades: Trade[] }) {
           label="Net after fees"
           value={record.settled ? signedDollars(record.pnlCents) : '—'}
           toneClass={tone(record.settled ? record.pnlCents : null)}
-          sub="paper money, $5 a trade, more on a strong turn"
+          sub="real money, more on a strong turn"
         />
         <Stat
           label="Latest tune traded"
           value={<span className="text-base">{tunes[0]?.tune ?? '—'}</span>}
-          sub="the tune its most recent paper trade ran under"
+          sub="the tune its most recent trade ran under"
         />
       </div>
 

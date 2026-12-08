@@ -240,10 +240,10 @@ const PAPER_IDEAS = [
 const paperTrades = (trades: Trade[]) =>
   trades.filter((t) => t.source === 'shadow' && t.ticker?.startsWith(BTC_WINDOW));
 
-/** Every comeback entry, paper ("paper comeback | …") or real ("comeback | …"), newest first. */
+/** Every comeback entry, paper ("paper comeback | …") or real ("comeback | …", "comeback8 | …"), newest first. */
 export function comebackTrades(trades: Trade[]): Trade[] {
   return trades
-    .filter((t) => /^(paper )?comeback \|/.test(t.note ?? ''))
+    .filter((t) => /^(paper )?comeback8? \|/.test(t.note ?? ''))
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 }
 
@@ -264,10 +264,10 @@ export function comebackRecord(trades: Trade[]): ComebackRecord {
   return recordOf(comebackTrades(trades));
 }
 
-/** Every entry of Hermes's paper rule ("paper hermes | tune <version> | …"), newest first. */
+/** Every entry of Hermes's rule, paper ("paper hermes | tune <version> | …") or real ("hermes | …"), newest first. */
 export function hermesTrades(trades: Trade[]): Trade[] {
   return trades
-    .filter((t) => /^paper hermes \|/.test(t.note ?? ''))
+    .filter((t) => /^(paper )?hermes \|/.test(t.note ?? ''))
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 }
 
@@ -345,7 +345,7 @@ export function dailyRecord(trades: Trade[], dayOf: (ms: number) => string): Day
   }
   return [...days.entries()]
     .map(([day, list]) => {
-      const comeback = list.filter((t) => /^(paper )?comeback \|/.test(t.note ?? ''));
+      const comeback = list.filter((t) => /^(paper )?comeback8? \|/.test(t.note ?? ''));
       return {
         day,
         real: tally(list.filter((t) => t.source !== 'shadow')),
