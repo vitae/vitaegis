@@ -168,6 +168,8 @@ pub fn v2_sale_proceeds(side: Side, average_fill_price: f64, limit: f64) -> f64 
 /// The take-profit exit: a held side is sold once its bid reaches this, so a late reversal cannot
 /// take back a won window. It sits on top of every entry rule and changes none of them.
 pub const TAKE_PROFIT_BID: f64 = 0.95;
+/// Trades bought at this price or more hold to the close: the exit would only trade pennies of upside for a second fee.
+pub const TAKE_PROFIT_MAX_ENTRY: f64 = 0.90;
 
 /// True when selling at `bid` after the taker fee beats what one contract cost with its buy fee,
 /// and the bid has reached the take-profit level.

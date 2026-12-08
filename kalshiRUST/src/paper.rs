@@ -98,6 +98,7 @@ impl Trade {
             && self.result.is_none()
             && self.order_id.is_some()
             && !self.client_order_id.starts_with("settle-")
+            && self.price < crate::models::TAKE_PROFIT_MAX_ENTRY - 1e-9
             && self.sold() < self.count
             && self.count > 0
             && crate::models::take_profit_due(bid, self.price + self.fee / self.count as f64)
@@ -390,6 +391,15 @@ mod tests {
         assert!((lost - (2.0 * 0.25 - 2.0 * 0.70 - 0.07 - 0.02)).abs() < 1e-9);
         assert!((t.settled_pnl(true) - (2.0 * 0.25 + 2.0 * 0.30 - 0.07 - 0.02)).abs() < 1e-9);
         assert!((b.trades[4].settled_pnl(true) - b.trades[4].hold_pnl(true)).abs() < 1e-12);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn trades_bought_at_90c_or_more_hold_to_the_close() {
+        let path = std::env::temp_dir().join(format!("tp90-{}.jsonl", std::process::id()));
+        let mut b = TradeBook::load(path.to_str().unwrap(), 100, 100);
+        b.trades = vec![trade("yes", 0.89, 4, 1, "pullback-T-1"), trade("yes", 0.90, 5, 2, "late-T-1"), trade("yes", 0.96, 3, 3, "late-T-2")];
+        assert_eq!(b.exit_count("T", "yes", 0.99), 4);
         let _ = std::fs::remove_file(path);
     }
 }

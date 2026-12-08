@@ -708,3 +708,8 @@ anything else is outside the bot. The report carries `bot_net`, `bot_net_today` 
 total stops take the worse of the book and Kalshi's figure for the bot's own orders, so an archived or lost trade
 still counts, while bets placed by hand still do not. The total runs from `RECONCILE_SINCE`, so a fresh start
 should move that too. The HUD's Live P&L shows Kalshi's figure for the bot's orders once a check has run.
+
+**No cash-out on 90c+ entries (Dec 8).** From 02:06 to 06:24 UTC the exit sold 16 of the bot's trades, all of which
+went on to win: +$9.71 against +$14.96 held. The "late" rule's ten 91-98c buys sold at 95-99c for +$2.85 against
++$7.50 held, since a near-certain entry has a cent or two left to protect and the sale pays a second fee. The owner
+agreed to hold any trade bought at 90c or more to the close (`TAKE_PROFIT_MAX_ENTRY`); cheaper entries still sell at 95c.
