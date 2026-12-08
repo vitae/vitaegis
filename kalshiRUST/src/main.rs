@@ -84,6 +84,9 @@ const FAV_REST_POLL_SECS: u64 = 2;
 /// With no measured edge the favourite still bids this many dollars live (PROBE_DOLLARS, 0 turns it off), so
 /// the owner can watch real fills. It is a cost, not a strategy: the measured expectation is about -1c a contract.
 const PROBE_DOLLARS_DEFAULT: f64 = 1.0;
+/// Off since Dec 8, 11:00 UTC: with real money the favourite took 8 trades, won 6 and lost $8.04, and at 95c to 98c
+/// one loss costs twenty or more wins. A live bot skips the slot; a paper bot still runs it.
+const FAV_LIVE: bool = false;
 /// Paper trades (source "shadow") record what each idea would have made after the taker fee, at this stake.
 /// They take no room in a window and never reach Kalshi.
 const SHADOW_DOLLARS: f64 = 5.0;
@@ -341,11 +344,6 @@ struct ModeParams {
 /// 1,732-window replay $5.50 stakes made +$4.64 / +$32.77 by half against +$0.28 / +$31.03 at $5, while lowering the
 /// 75% win-chance floor to 72.5% added 34 entries that won 56% and lost $37 on the first half alone.
 const RISK_STEP: f64 = 0.10;
-/// The factor RISK applies to stakes and window caps; 1 in SAFE.
-fn risk_scale(mode: &ModeParams) -> f64 {
-    if mode.name == "RISK" { 1.0 + RISK_STEP } else { 1.0 }
-}
-
 fn mode_params(name: &str) -> ModeParams {
     let f = |k: &str, d: f64| env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
     if name.eq_ignore_ascii_case("RISK") {
@@ -620,6 +618,66 @@ const IDEAS_LIVE_DOUBLE_MULT: f64 = 2.0;
 const IDEAS_LIVE_SURE_P: f64 = 0.85;
 const IDEAS_LIVE_SURE_MULT: f64 = 3.0;
 const IDEAS_WINDOW_SHARE: f64 = 0.5;
+/// Entries a window an idea may make: IDEA_WINDOW_DOLLARS of $5 paper entries, and twice that from a read of
+/// IDEAS_LIVE_TRIPLE_P. It was three times until Dec 8, 11:00 UTC. Replay of the live pullback with the caps lifted,
+/// by entry number in the window (train / test / last 7 days, return per $100 staked): entries 1 to 3 -1.3 / +0.6 /
+/// +5.0, entries 4 to 6 -15.0 / +3.3 / +4.1, entries 7 to 9 -44.2 / -15.5 / -14.8 (43% to 64% won), 10 and later
+/// -45 on every sample. The seventh entry and on is where a window that is turning keeps getting bought.
+const IDEA_BASE_ENTRIES: f64 = 3.0;
+const IDEA_SURE_WINDOW_MULT: f64 = 2.0;
+/// The pullback's stake follows its own real record (Dec 8, the owner: "scale more trades per window with that high
+/// 87% win rate, grow profit"). Over its last FORM_TRADES settled real trades: FORM_HOT or more won and the base
+/// stake is the larger of the mode's stake and FORM_HOT_SHARE of the balance, so winnings raise the next stake and
+/// losses lower it; under FORM_COLD (about what an 80c entry needs to pay) the x2 and x3 tiers are off. Fewer than
+/// FORM_TRADES on the ledger is the base. The replay does not support a fixed raise: the live rule won 75% to 79% of
+/// 120 to 230 windows a sample, about break-even, and a bank staking a share of itself fell 66% to 99% from its peak
+/// on every setting tried, so the raise is paid for by the record and taken back by it.
+const FORM_TRADES: usize = 30;
+const FORM_HOT: f64 = 0.87;
+const FORM_COLD: f64 = 0.80;
+const FORM_HOT_SHARE: f64 = 0.065;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Form {
+    Hot,
+    Base,
+    Cold,
+}
+
+impl Form {
+    fn label(self) -> &'static str {
+        match self {
+            Form::Hot => "hot",
+            Form::Base => "base",
+            Form::Cold => "cold",
+        }
+    }
+}
+
+/// The form of a rule from its settled real results, oldest first.
+fn form_of(results: &[bool]) -> Form {
+    if results.len() < FORM_TRADES {
+        return Form::Base;
+    }
+    let last = &results[results.len() - FORM_TRADES..];
+    let rate = last.iter().filter(|w| **w).count() as f64 / FORM_TRADES as f64;
+    if rate >= FORM_HOT - 1e-9 {
+        Form::Hot
+    } else if rate < FORM_COLD - 1e-9 {
+        Form::Cold
+    } else {
+        Form::Base
+    }
+}
+
+/// A rule's settled real trades on the ledger, oldest first: won or lost.
+fn live_results(trades: &[paper::Trade], rule: &str) -> Vec<bool> {
+    let title = format!("BTC 15 min ({})", rule);
+    let mut settled: Vec<(i64, bool)> = trades.iter().filter(|t| t.live() && t.title == title).filter_map(|t| t.pnl.map(|p| (t.placed_ts, p > 0.0))).collect();
+    settled.sort_by_key(|(ts, _)| *ts);
+    settled.into_iter().map(|(_, won)| won).collect()
+}
+
 /// The stake multiplier for a win chance: x3 from IDEAS_LIVE_SURE_P, x2 from IDEAS_LIVE_DOUBLE_P, otherwise 1.
 fn confidence_mult(p_side: f64) -> f64 {
     if p_side >= IDEAS_LIVE_SURE_P {
@@ -631,11 +689,11 @@ fn confidence_mult(p_side: f64) -> f64 {
     }
 }
 
-/// Whether a mirrored idea has room for `cost` more real dollars this window: the cap of `idea_due_at`, in real money.
-/// The paper record counts $5 an entry, so without this a x3 stake would spend three times the window's cap.
-fn live_window_room(spent: f64, cost: f64, p_side: f64, scale: f64, balance: f64) -> bool {
-    let cap = if p_side >= IDEAS_LIVE_TRIPLE_P { 3.0 * IDEA_WINDOW_DOLLARS } else { IDEA_WINDOW_DOLLARS };
-    spent + cost <= (cap * confidence_mult(p_side) * scale).min(IDEAS_WINDOW_SHARE * balance) + 1e-9
+/// Whether a mirrored idea has room for `cost` more real dollars this window: the entries of `idea_due_at` at
+/// `entry_dollars` each (the stake after its multiplier), and never more than IDEAS_WINDOW_SHARE of the balance.
+fn live_window_room(spent: f64, cost: f64, p_side: f64, entry_dollars: f64, balance: f64) -> bool {
+    let entries = if p_side >= IDEAS_LIVE_TRIPLE_P { IDEA_BASE_ENTRIES * IDEA_SURE_WINDOW_MULT } else { IDEA_BASE_ENTRIES };
+    spent + cost <= (entries * entry_dollars).min(IDEAS_WINDOW_SHARE * balance) + 1e-9
 }
 
 /// The live rules this build runs, in one line for the HUD's learning log. Built from the constants, so it cannot
@@ -644,11 +702,15 @@ fn rules_line() -> String {
     let stake = format!("x{:.0} from a {:.0}% read, x{:.0} from {:.0}%, up to {:.0}% of the balance a window", IDEAS_LIVE_DOUBLE_MULT, IDEAS_LIVE_DOUBLE_P * 100.0, IDEAS_LIVE_SURE_MULT, IDEAS_LIVE_SURE_P * 100.0, IDEAS_WINDOW_SHARE * 100.0);
     let live = |on: bool| if on { "live" } else { "paper" };
     format!(
-        "Pullback, chart and late trade for real from a {:.0}% read | Stake {} | ${:.0} a window, ${:.0} from a {:.0}% read | Every position holds to the close | comeback8 {} | Hermes's rule {} | Comebacks up to {:.0}% of the balance a window | Buy buttons pay up to {:.0}c over the ask",
+        "Pullback and late trade for real from a {:.0}% read; chart, the early favourite and the fitted rule are paper | Stake {} | Pullback's base stake is {:.1}% of the balance while {:.0}% of its last {} real trades won, flat under {:.0}% | {:.0} entries a window, {:.0} from a {:.0}% read | Every position holds to the close | comeback8 {} | Hermes's rule {} | Comebacks up to {:.0}% of the balance a window | Buy buttons pay up to {:.0}c over the ask",
         IDEAS_LIVE_MIN_P * 100.0,
         stake,
-        IDEA_WINDOW_DOLLARS,
-        3.0 * IDEA_WINDOW_DOLLARS,
+        FORM_HOT_SHARE * 100.0,
+        FORM_HOT * 100.0,
+        FORM_TRADES,
+        FORM_COLD * 100.0,
+        IDEA_BASE_ENTRIES,
+        IDEA_BASE_ENTRIES * IDEA_SURE_WINDOW_MULT,
         IDEAS_LIVE_TRIPLE_P * 100.0,
         live(COMEBACK8_LIVE),
         live(HERMES_LIVE),
@@ -673,9 +735,11 @@ async fn mirror_live(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, s
         println!("[LIVE] {} | {} {} @ {:.0}c skipped: win chance {:.0}%, {:+.1}c a contract after the fee", ticker, rule, side.as_str().to_uppercase(), price * 100.0, p_side * 100.0, edge.cents);
         return;
     }
-    let mult = mult.max(confidence_mult(p_side));
+    let form = if rule == "pullback" { form_of(&live_results(&ctx.book.lock().await.trades, rule)) } else { Form::Base };
+    let mult = if form == Form::Cold { mult } else { mult.max(confidence_mult(p_side)) };
     let balance = *ctx.balance.lock().unwrap();
-    let dollars = live_stake(ctx.mode().max_order_dollars, true, ctx.stake_fraction, balance) * mult;
+    let base = live_stake(ctx.mode().max_order_dollars, true, ctx.stake_fraction, balance);
+    let dollars = if form == Form::Hot { base.max(FORM_HOT_SHARE * balance) } else { base } * mult;
     let allowed = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
     if (dollars / price).floor() < 1.0 || !allowed {
         println!("[LIVE] {} | {} {} @ {:.0}c: no room for a real trade (stake ${:.2}, ledger {})", ticker, rule, side.as_str().to_uppercase(), price * 100.0, dollars, if allowed { "open" } else { "closed" });
@@ -683,11 +747,11 @@ async fn mirror_live(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, s
     }
     let cost = (dollars / price).floor() * price;
     let spent = live_spent.get(rule).copied().unwrap_or(0.0);
-    if !live_window_room(spent, cost, p_side, risk_scale(&ctx.mode()), balance) {
+    if !live_window_room(spent, cost, p_side, dollars, balance) {
         println!("[LIVE] {} | {} {} @ {:.0}c skipped: ${:.2} more would pass the window's real-money cap (${:.2} spent)", ticker, rule, side.as_str().to_uppercase(), price * 100.0, cost, spent);
         return;
     }
-    if enter(ctx, ticker, strike, close_ts, spot, p_yes, p_yes, 0.0, edge, dollars, &format!("BTC 15 min ({})", rule), rule, &format!("{} | win chance {:.0}% | stake x{:.0}", note, p_side * 100.0, mult)).await {
+    if enter(ctx, ticker, strike, close_ts, spot, p_yes, p_yes, 0.0, edge, dollars, &format!("BTC 15 min ({})", rule), rule, &format!("{} | win chance {:.0}% | stake x{:.0} | form {}", note, p_side * 100.0, mult, form.label())).await {
         *live_spent.entry(rule).or_insert(0.0) += cost;
         if window_side.is_none() {
             *window_side = Some(side.as_str());
@@ -1076,13 +1140,60 @@ fn late_entry(yes_bid: f64, yes_ask: f64, spot: f64, strike: f64, secs_left: f64
     }
 }
 
+/// The fitted rule, paper only (Dec 8). A logistic fit of "YES wins" on the 18,877 train-half quotes (one a window
+/// every 30 s) over seven terms, each odd in the YES/NO swap so there is no intercept: the log odds of the market's
+/// mid, the walk's z, BTC's place in its 15-minute range less a half, each of those times the share of the window
+/// left, and the place times the size of the market's log odds. On the test half it reads a little better than the
+/// market (log loss 0.5363 against 0.5374; the walk alone 0.5438). It buys a side when the fitted chance beats the
+/// ask plus 1c and the fee by FIT_MIN_EDGE_CENTS, again no sooner than FIT_REPEAT_SECS, never against the side it
+/// holds, up to IDEA_WINDOW_DOLLARS a window. Replay at $5: 143 entries 76% won +$52 on the train half, 76 entries
+/// 76% +$22 on the test half, 52 entries 81% +$20 on the last 7 days, in 7% to 9% of windows. The cuts at 2c to 4c
+/// lost on the test half and 8c is too thin to read, so 6c is the only level the record supports.
+const FIT_W: [f64; 7] = [1.010, -0.187, -0.065, -0.668, 1.378, -0.448, 0.286];
+const FIT_MIN_EDGE_CENTS: f64 = 6.0;
+const FIT_REPEAT_SECS: i64 = 30;
+const FIT_MIN_SECS_LEFT: f64 = 60.0;
+const FIT_MAX_SECS_LEFT: f64 = 870.0;
+const FIT_MIN_QUOTE: f64 = 0.03;
+const FIT_MAX_QUOTE: f64 = 0.97;
+
+/// The fitted chance that YES wins. `z` is the walk's z and `range_pos` BTC's place in its 15-minute range (1 at the high).
+fn fitted_p_yes(yes_bid: f64, yes_ask: f64, z: f64, range_pos: Option<f64>, secs_left: f64) -> f64 {
+    let mid = ((yes_bid + yes_ask) / 2.0).clamp(0.015, 0.985);
+    let lm = (mid / (1.0 - mid)).ln();
+    let z = z.clamp(-6.0, 6.0);
+    let pos = range_pos.map_or(0.0, |p| p.clamp(0.0, 1.0) - 0.5);
+    let tf = secs_left / 900.0;
+    let x = [lm, z, pos, lm * tf, z * tf, pos * tf, pos * lm.abs()];
+    let s: f64 = FIT_W.iter().zip(x).map(|(w, v)| w * v).sum();
+    1.0 / (1.0 + (-s).exp())
+}
+
+/// The side the fitted rule would buy at this quote, its ask and its edge in cents after 1c of slippage and the fee.
+fn fitted_entry(yes_bid: f64, yes_ask: f64, p_yes: f64, secs_left: f64) -> Option<(Side, f64, f64)> {
+    let no_ask = 1.0 - yes_bid;
+    let quoted = |p: f64| (FIT_MIN_QUOTE - 1e-9..=FIT_MAX_QUOTE + 1e-9).contains(&p);
+    if !(FIT_MIN_SECS_LEFT..=FIT_MAX_SECS_LEFT).contains(&secs_left) || !quoted(yes_ask) || !quoted(no_ask) {
+        return None;
+    }
+    let edge = |p: f64, ask: f64| p * 100.0 - ask * 100.0 - 1.0 - 7.0 * ask * (1.0 - ask);
+    let (ey, en) = (edge(p_yes, yes_ask), edge(1.0 - p_yes, no_ask));
+    if ey >= FIT_MIN_EDGE_CENTS && ey >= en {
+        Some((Side::Yes, yes_ask, ey))
+    } else if en >= FIT_MIN_EDGE_CENTS {
+        Some((Side::No, no_ask, en))
+    } else {
+        None
+    }
+}
+
 /// Whether a paper idea may buy again: past the window's cost limit never; the first buy on the rule alone; a repeat
 /// only IDEA_REPEAT_SECS after the last and when the walk gives the current ask IDEA_REPEAT_MIN_EV_CENTS or more.
 /// With the walk's chance for the side at IDEAS_LIVE_TRIPLE_P or more the window's cost cap is three times
 /// IDEA_WINDOW_DOLLARS: the owner's "no cap on a likely win", bounded at $45 of paper (and the live mirror's stake) an idea.
 fn idea_due_at(last: Option<i64>, spent: f64, price: f64, ev_cents: Option<f64>, now: i64, p_side: Option<f64>) -> bool {
     let cost = (SHADOW_DOLLARS / price).floor().max(1.0) * price;
-    let cap = if p_side.map_or(false, |p| p >= IDEAS_LIVE_TRIPLE_P) { 3.0 * IDEA_WINDOW_DOLLARS } else { IDEA_WINDOW_DOLLARS };
+    let cap = if p_side.map_or(false, |p| p >= IDEAS_LIVE_TRIPLE_P) { IDEA_SURE_WINDOW_MULT * IDEA_WINDOW_DOLLARS } else { IDEA_WINDOW_DOLLARS };
     if spent + cost > cap + 1e-9 {
         return false;
     }
@@ -2073,6 +2184,7 @@ async fn run_window(
     let mut hermes_n: (u32, u32) = (0, 0);
     let mut crosses: (Option<bool>, u32) = (None, 0);
     let mut ideas: std::collections::HashMap<&'static str, (Option<i64>, f64, u32)> = std::collections::HashMap::new();
+    let mut fitted_side: Option<Side> = None;
     let mut fav_paper: Option<(models::Edge, f64, i64, String)> = None;
     let mut mid_samples: VecDeque<(i64, f64)> = VecDeque::new();
     let mut falling_logged = false;
@@ -2194,7 +2306,7 @@ async fn run_window(
                 fav_paper = Some((edge, dollars, deadline, note));
             }
         }
-        if mode.sharp_slot && adaptive.fav_enabled && fav_gap_ok(spot, strike) && fav_paper.is_none() && !fav_filled.load(Ordering::Relaxed) && fav_attempts < FAV_MAX_ATTEMPTS && rem >= FAV_MIN_SECS_LEFT && fav_hour_ok(close_ts, &adaptive.fav_skip_hours) && now - last_fav_attempt >= FAV_RETRY_SECS {
+        if (FAV_LIVE || !ctx.is_live()) && mode.sharp_slot && adaptive.fav_enabled && fav_gap_ok(spot, strike) && fav_paper.is_none() && !fav_filled.load(Ordering::Relaxed) && fav_attempts < FAV_MAX_ATTEMPTS && rem >= FAV_MIN_SECS_LEFT && fav_hour_ok(close_ts, &adaptive.fav_skip_hours) && now - last_fav_attempt >= FAV_RETRY_SECS {
             let quote = yes_bid.zip(yes_ask).and_then(|(bid, ask)| fav_quote(bid, ask, rem));
             let measured = adaptive.fav_p_win.zip(yes_bid.zip(yes_ask)).and_then(|(p, (bid, ask))| fav_entry(bid, ask, rem, p).map(|e| (p, e, false)));
             let probe = quote.filter(|_| probe_dollars > 0.0 && ctx.is_live()).map(|(side, price, _)| {
@@ -2353,6 +2465,21 @@ async fn run_window(
                 shadow(ctx, &ticker, strike, close_ts, spot, side, price, p_side, rule, &format!("paper {} | {}", rule, detail)).await;
                 mirror_live(ctx, &ticker, strike, close_ts, spot, side, price, p_side, rule, &format!("{} | {}", rule, detail), 1.0, &mut window_side, &mut live_spent).await;
             }
+            // ---- the fitted rule, paper only (FIT_W) ----
+            if let Some(s) = sigma.filter(|s| *s > 0.0 && spot > 0.0 && strike > 0.0 && rem > 0.0) {
+                let z = (spot / strike).ln() / (s * rem.sqrt());
+                let p_fit = fitted_p_yes(bid, ask, z, range.and_then(|(lo, hi)| range_position(Side::Yes, spot, lo, hi)), rem);
+                if let Some((side, price, edge)) = fitted_entry(bid, ask, p_fit, rem).filter(|(side, _, _)| same_side_as_held(fitted_side, *side)) {
+                    let st = ideas.entry("fitted").or_insert((None, 0.0, 0));
+                    let cost = (SHADOW_DOLLARS / price).floor().max(1.0) * price;
+                    if st.0.map_or(true, |t| now - t >= FIT_REPEAT_SECS) && st.1 + cost <= IDEA_WINDOW_DOLLARS + 1e-9 {
+                        *st = (Some(now), st.1 + cost, st.2 + 1);
+                        fitted_side = Some(side);
+                        let p_side = match side { Side::Yes => p_fit, Side::No => 1.0 - p_fit };
+                        shadow(ctx, &ticker, strike, close_ts, spot, side, price, Some(p_side), "fitted", &format!("paper fitted | {:.0}s left | bought at {:.0}c | fitted chance {:.0}% | edge {:+.1}c after 1c and the fee | BTC {:+.3}% from the strike | entry {} this window", rem, price * 100.0, p_side * 100.0, edge, (spot / strike - 1.0) * 100.0, st.2)).await;
+                    }
+                }
+            }
         }
 
         // ---- dip slot -----------------------------------------------------------------
@@ -2389,8 +2516,8 @@ async fn run_window(
                 chart_done = true;
                 let p_side = match edge.side { Side::Yes => edge.p_yes, Side::No => 1.0 - edge.p_yes };
                 let note = format!("chart rule | {:.0}s left | chart {:.0}% against an ask of {:.0}c | BTC {:+.3}% from the strike", rem, p_side * 100.0, edge.price * 100.0, (spot / strike - 1.0) * 100.0);
+                // Paper only since Dec 8, 11:00 UTC: its one real trade lost $14.12 and the weeks it was not chosen on lost.
                 shadow(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "chart", &format!("paper {}", note)).await;
-                mirror_live(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "chart", &note, 1.0, &mut window_side, &mut live_spent).await;
             }
         }
 
@@ -3430,7 +3557,7 @@ mod tests {
     fn the_rules_line_says_what_the_constants_say() {
         let line = rules_line();
         assert!(line.contains("Comebacks up to 50% of the balance a window"), "{}", line);
-        assert!(line.starts_with("Pullback, chart and late trade for real from a 75% read | Stake x2 from a 75% read, x3 from 85%, up to 50% of the balance a window | $15 a window, $45 from a 85% read"), "{}", line);
+        assert!(line.starts_with("Pullback and late trade for real from a 75% read; chart, the early favourite and the fitted rule are paper | Stake x2 from a 75% read, x3 from 85%, up to 50% of the balance a window | Pullback's base stake is 6.5% of the balance while 87% of its last 30 real trades won, flat under 80% | 3 entries a window, 6 from a 85% read"), "{}", line);
         assert!(line.ends_with("Buy buttons pay up to 3c over the ask"), "{}", line);
     }
 
@@ -3851,7 +3978,6 @@ mod tests {
         let (safe, risk) = (mode_params("NORMAL"), mode_params("RISK"));
         assert!((risk.max_order_dollars - safe.max_order_dollars * 1.1).abs() < 1e-9);
         assert_eq!((risk.settle_min_pwin, risk.settle_trades, risk.early_engine, risk.sharp_slot), (safe.settle_min_pwin, safe.settle_trades, safe.early_engine, safe.sharp_slot));
-        assert_eq!((risk_scale(&safe), risk_scale(&risk)), (1.0, 1.1));
     }
 
     #[test]
@@ -3968,14 +4094,41 @@ mod tests {
         assert!(!idea_due_at(Some(985), 10.5, 0.70, Some(5.0), 1_000, None), "a third $4.90 would pass $15");
         assert!(!idea_due_at(None, 14.0, 0.97, None, 1_000, None));
         assert!(idea_due_at(Some(985), 14.0, 0.97, Some(1.0), 1_000, Some(0.99)), "a likely win may pass $15");
-        assert!(!idea_due_at(Some(985), 44.0, 0.97, Some(1.0), 1_000, Some(0.99)), "but not $45");
+        assert!(!idea_due_at(Some(985), 29.5, 0.97, Some(1.0), 1_000, Some(0.99)), "but not $30: entries 7 and later lost on every replay sample");
         assert_eq!(confidence_mult(0.74), 1.0);
         assert_eq!(confidence_mult(0.80), 2.0, "Dec 8, 10:10 UTC, the owner: recreate the 07:00 hour");
         assert_eq!(confidence_mult(0.85), 3.0);
-        assert!(live_window_room(20.0, 10.0, 0.80, 1.0, 1_000.0) && !live_window_room(30.0, 10.0, 0.80, 1.0, 1_000.0), "three x2 entries, $30 a window under an 85% read");
-        assert!(live_window_room(120.0, 15.0, 0.92, 1.0, 1_000.0) && !live_window_room(135.0, 15.0, 0.92, 1.0, 1_000.0), "nine x3 entries, $135");
-        assert!(live_window_room(15.0, 15.0, 0.92, 1.0, 65.0) && !live_window_room(30.0, 15.0, 0.92, 1.0, 65.0), "never more than half the balance: $32.50 on $65");
-        assert!(live_window_room(22.0, 11.0, 0.80, 1.1, 1_000.0) && !live_window_room(33.0, 11.0, 0.80, 1.1, 1_000.0), "RISK: three $11 entries, $33 a window");
+        assert!(live_window_room(20.0, 10.0, 0.80, 10.0, 1_000.0) && !live_window_room(30.0, 10.0, 0.80, 10.0, 1_000.0), "three x2 entries, $30 a window under an 85% read");
+        assert!(live_window_room(75.0, 15.0, 0.92, 15.0, 1_000.0) && !live_window_room(90.0, 15.0, 0.92, 15.0, 1_000.0), "six x3 entries, $90");
+        assert!(live_window_room(15.0, 15.0, 0.92, 15.0, 65.0) && !live_window_room(30.0, 15.0, 0.92, 15.0, 65.0), "never more than half the balance: $32.50 on $65");
+        assert!(live_window_room(22.0, 11.0, 0.80, 11.0, 1_000.0) && !live_window_room(33.0, 11.0, 0.80, 11.0, 1_000.0), "RISK: three $11 entries, $33 a window");
+        assert!(live_window_room(52.0, 26.0, 0.80, 26.0, 400.0) && !live_window_room(78.0, 26.0, 0.80, 26.0, 400.0), "a hot stake of $26 keeps its three entries");
+    }
+
+    #[test]
+    fn the_pullback_stake_follows_its_last_thirty_real_trades() {
+        let run = |wins: usize, n: usize| -> Vec<bool> { (0..n).map(|i| i < wins).collect() };
+        assert_eq!(form_of(&run(29, 29)), Form::Base, "fewer than 30 trades is no record");
+        assert_eq!(form_of(&run(27, 30)), Form::Hot, "90% won");
+        assert_eq!(form_of(&run(26, 30)), Form::Base, "86.7% is under 87%");
+        assert_eq!(form_of(&run(24, 30)), Form::Base, "80% is still the base");
+        assert_eq!(form_of(&run(23, 30)), Form::Cold, "76.7% does not pay for an 80c entry");
+        let mut old_losses = vec![false; 10];
+        old_losses.extend(run(30, 30));
+        assert_eq!(form_of(&old_losses), Form::Hot, "only the last 30 count");
+    }
+
+    #[test]
+    fn the_fitted_rule_reads_the_market_the_walk_and_the_range() {
+        assert!((fitted_p_yes(0.49, 0.51, 0.0, Some(0.5), 450.0) - 0.5).abs() < 1e-9, "an even market, BTC at the strike, mid range");
+        let up = fitted_p_yes(0.69, 0.71, 1.5, Some(0.5), 600.0);
+        assert!((up + fitted_p_yes(0.29, 0.31, -1.5, Some(0.5), 600.0) - 1.0).abs() < 1e-9, "the two sides mirror each other");
+        assert!(up > 0.70, "a walk ahead of a 70c market lifts it: {}", up);
+        assert_eq!(fitted_entry(0.69, 0.71, 0.80, 600.0).map(|(s, p, _)| (s, p)), Some((Side::Yes, 0.71)), "80% against 71c: 8c less 1c and 1.4c of fee");
+        assert!(fitted_entry(0.69, 0.71, 0.78, 600.0).is_none(), "5.6c is under 6c");
+        assert_eq!(fitted_entry(0.69, 0.71, 0.20, 600.0).map(|(s, _, _)| s), Some(Side::No), "NO at 31c on an 80% read");
+        assert!(fitted_entry(0.69, 0.71, 0.80, 30.0).is_none() && fitted_entry(0.69, 0.71, 0.80, 880.0).is_none(), "60 s to 870 s left only");
+        assert!(fitted_entry(0.97, 0.99, 0.999, 600.0).is_none(), "no quote past 97c");
     }
 
     #[test]
