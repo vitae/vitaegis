@@ -755,7 +755,7 @@ describe('hostLabel', () => {
   });
 
   it('reports the bot’s state once the host agrees with the command', () => {
-    expect(hostLabel(cfg('running', 'running'), NOW)).toBe('Bot running');
+    expect(hostLabel(cfg('running', 'running'), NOW)).toBe('Running');
     expect(hostLabel(cfg('stopped', 'stopped'), NOW)).toBe('Bot stopped');
     expect(hostLabel(cfg('stopped', null), NOW)).toBe('Bot stopped');
     expect(hostState(cfg('running', 'running'), NOW)).toBe('running');

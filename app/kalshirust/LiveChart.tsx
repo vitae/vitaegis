@@ -390,23 +390,6 @@ export default function LiveChart({
               {mmss(left)}
             </p>
           </div>
-          <div
-            className="flex rounded-lg border border-white/15 text-xs"
-            role="group"
-            aria-label="Chart range"
-          >
-            {RANGES.map((r) => (
-              <button
-                key={r.label}
-                type="button"
-                aria-pressed={minutes === r.minutes}
-                onClick={() => setMinutes(r.minutes)}
-                className={`whitespace-nowrap px-2.5 py-1.5 tracking-[0.15em] first:rounded-l-lg sm:px-3 last:rounded-r-lg ${minutes === r.minutes ? 'bg-vitae-green text-black' : 'text-white/60 hover:text-white'}`}
-              >
-                {r.label}
-              </button>
-            ))}
-          </div>
         </div>
 
         <div
@@ -822,6 +805,23 @@ export default function LiveChart({
         )}
       </div>
 
+      <div
+        className="mt-3 inline-flex max-w-full rounded-lg border border-white/15 text-xs"
+        role="group"
+        aria-label="Chart range"
+      >
+        {RANGES.map((r) => (
+          <button
+            key={r.label}
+            type="button"
+            aria-pressed={minutes === r.minutes}
+            onClick={() => setMinutes(r.minutes)}
+            className={`whitespace-nowrap px-2.5 py-1.5 tracking-[0.15em] first:rounded-l-lg sm:px-3 last:rounded-r-lg ${minutes === r.minutes ? 'bg-vitae-green text-black' : 'text-white/60 hover:text-white'}`}
+          >
+            {r.label}
+          </button>
+        ))}
+      </div>
       <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-[11px] text-white/60">
         <li>
           <span className="mr-1.5 inline-block h-0.5 w-4 bg-vitae-green align-middle" aria-hidden />
