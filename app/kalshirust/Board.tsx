@@ -597,7 +597,9 @@ function Controls({
           disabled={busy}
           onClick={() => act('mode')}
           aria-label={
-            risk ? 'Switch to SAFE: the standard rules' : 'Switch to RISK: more trades a window'
+            risk
+              ? 'Switch to SAFE: BTC 0.30% past the strike'
+              : 'Switch to RISK: more trades, BTC 0.25% past the strike'
           }
           className={`rounded-2xl px-4 py-2.5 text-base font-bold sm:px-6 sm:py-3 sm:text-lg uppercase tracking-[0.2em] transition disabled:opacity-60 ${
             risk
@@ -644,14 +646,17 @@ function Controls({
           RISK and SAFE switch within 2 s.
         </p>
         <p className="mt-2 max-w-xs text-[11px] leading-snug text-white/60">
-          NORMAL: one trade a window of 15% of the balance ($5 max), checked with 5, 4, 3 and 1 min
-          left: a 25¢+ rise over the prior minute into 30–49¢ or 66–82¢, only in the direction BTC
-          moved over the prior hour, never while its price is falling. Live trading pauses for the
-          UTC day after a $10 loss and stops for good once the live run is $30 down, after which
-          only paper trades are recorded. RISK: the same stakes with more trades a window. The
-          pullback also buys leaders asking up to 90¢ and down to 2 minutes left, with 3 more
-          entries a window. It wins more often but a loss at 90¢ costs about nine wins. Press SAFE
-          to go back.
+          SAFE: the pullback buys the leading side when it asks 55–90¢ with 2 to 14.5 minutes left,
+          BTC is 0.30% or more past the strike and on that side of its 30-minute average, and the
+          bot reads a 75%+ win chance. Up to 6 buys a window, 9 on an 85%+ read; stakes are x2 from
+          a 75% read and x3 from 85%. A loss at 90¢ costs about nine wins. Comebacks trade one $5
+          bet a window, only at 20¢ or more with BTC within 0.15% of the strike. Live trading stops
+          for good once the run is $100 down; after that only paper trades are recorded.
+        </p>
+        <p className="mt-2 max-w-xs text-[11px] leading-snug text-white/60">
+          RISK: the same stakes with more trades a window. The pullback buys with BTC only 0.25%
+          past the strike, up to 9 buys a window and 12 on an 85%+ read. It trades about half again
+          as often, wins less often and has larger losing days. Press SAFE to go back.
         </p>
       </details>
     </div>
