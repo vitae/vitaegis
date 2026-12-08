@@ -1,4 +1,49 @@
 # KALSHIRUST: brief for Hermes (Dec 7 2026, night)
+## Dec 8 update, evening: read this first
+The owner restarted the bot and the HUD on a clean book at 2026-12-08T19:30:05Z and asked you to study the Bitcoin chart
+data from that moment on, to raise the win rate, the profit and the accuracy of the bot's signals.
+
+What changed today
+- Forward test. Trades placed from 2026-12-08T19:30:05Z are untouched data. Everything before it has been used to pick
+  constants and is in-sample. Report the two apart, forward first, in every run.
+- The harness was wrong in two ways and is fixed. The ticker clock is New York time (it was read as UTC, so openMove and
+  the train/test split were five hours off). yesWon is now Kalshi's own result from results.csv (1,771 windows, the bot's
+  settle price disagreed on 2). Scores from before Dec 8 19:00Z are not comparable with scores after.
+- Live rules. Pullback, late and sure trade real money. Pullback in SAFE: leader asking 55c to 90c, 120 to 870 s left,
+  BTC 0.30% or more past the strike and on that side of the plain average of the last 30 one-minute closes, a 75%+ read,
+  up to 6 entries a window (9 on an 85%+ read). RISK: 0.25% and 9 / 12 entries. Constants are at the top of src/main.rs.
+- Your rule is live. `hermes` trades real money, but the bot allows one real comeback bet a window, $5 at most, only at
+  an ask of 20c or more with BTC within 0.15% of the strike, whatever the tune says. `comeback` and `comeback8` are paper.
+
+What the day's studies found (22 days, one line each, whole days resampled for the 95% range)
+- Pullback by minimum lead, asks to 90c, 2+ minutes left: 0.20% won 85% [79-91], $21 a day [-27 to 72];
+  0.25% won 89% [84-94], $31 [0 to 68]; 0.30% won 92% [89-96], $31 [7 to 61]; 0.40% won 91% [86-96], $14 [1 to 31].
+- Asks above 90c stop paying: to 95c with a 93%+ read won 94% and made $3 a day [-10 to 15].
+- Repeat entries in a window won more often than the first entry on every row tested.
+- One $5 comeback a window on any trailing side at 10c to 29c, 2 to 10 minutes left: 1,682 bets, 24% won,
+  -$876 [-1,689 to -151]. Asks under 20c: 15% won, -$1,343. BTC over 0.15% from the strike: 19% won, -$662.
+  The best chart read found (last minute 0.03%+ its way, within 0.15%): 25% won, +$117 [-332 to +543]. Break-even.
+- Almost all pullback trades in the replay come from Dec 1 to 8. Treat it as about one week of evidence.
+
+How to score from now on
+- Score by whole UTC day and resample days to give a 95% range. A rule counts only when the low end is above zero and
+  the settings either side of it are also positive. The best row of a grid is not a finding.
+- Never pick a constant on the days you score it on. Pick on earlier days, score on later ones, and say which was which.
+- Fills are assumed at the ask plus 1c. Check that against the real fills in trades.jsonl whenever there are new ones.
+
+What to do each run, in this order
+1. Forward record since the fresh start, by rule: trades, win rate, average price, profit, and the replay's range beside
+   it. Say plainly when a rule falls under its range (pullback in SAFE: under 89% won over 30+ trades).
+2. Losers against winners. For each rule with 30+ forward entries, what did the chart read at the entries that lost and
+   at those that won: seconds left, ask, distance from the strike in % and in sigmas, the last 1, 3 and 5 minutes,
+   side of the 30-minute average, position in the 15-minute and 60-minute range, volatility against the hour's.
+3. Signal accuracy. Bucket each rule's read (75-80%, 80-85%, 85-90%, 90%+) and compare it with how often it won, forward
+   and in the replay. A read that says 85% and wins 75% is the first thing to report.
+4. The comeback. Look for a read that makes a single $5 bet a window positive with its low end above zero. Send it as a
+   tune only when it holds on days it was not picked on.
+5. Put findings for the owner first in your report, one line each, with the numbers and the range. Only the owner
+   changes the live rules.
+
 A Rust bot trades Kalshi's 15-minute Bitcoin market (KXBTC15M) with real money from this VPS. Beside it you have a research
 workspace that refreshes itself every 15 minutes from the bot's own logs, a scorer that tests any idea against 1,680+ real
 windows at the real fee, and one paper rule in the bot that runs on constants you choose (`tune`). Nothing you run here
