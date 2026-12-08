@@ -156,7 +156,7 @@ export default function Ledger({
 
   return (
     <div>
-      <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-5">
+      <div className="grid grid-cols-2 gap-2 sm:gap-3 sm:grid-cols-3 lg:grid-cols-5">
         <Stat label="Windows tracked" value={String(stats.windows)} />
         <Stat
           label="Windows traded"
@@ -242,7 +242,7 @@ export default function Ledger({
           for profit and red for loss.
         </p>
         <div
-          className="flex rounded-lg border border-white/15 text-xs"
+          className="flex max-w-full overflow-x-auto rounded-lg border border-white/15 text-xs"
           role="group"
           aria-label="Rows shown"
         >
@@ -260,7 +260,7 @@ export default function Ledger({
               type="button"
               aria-pressed={filter === key}
               onClick={() => setFilter(key)}
-              className={`px-3 py-1.5 first:rounded-l-lg last:rounded-r-lg ${filter === key ? CHIP_ON[key] : CHIP_OFF[key]}`}
+              className={`whitespace-nowrap px-3 py-1.5 first:rounded-l-lg last:rounded-r-lg ${filter === key ? CHIP_ON[key] : CHIP_OFF[key]}`}
             >
               {label}
             </button>

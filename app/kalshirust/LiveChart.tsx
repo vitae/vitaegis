@@ -315,8 +315,8 @@ export default function LiveChart({
   const lineColor = up === false ? '#ff3b3b' : '#00ff00';
 
   return (
-    <div className="glass-panel rounded-2xl p-4 sm:p-5">
-      <div className="grid gap-5 lg:grid-cols-[1.2fr_1fr_auto_auto] lg:items-end">
+    <div className="glass-panel glass-panel--lit rounded-2xl p-4 sm:p-5">
+      <div className="grid gap-5 lg:grid-cols-[1.2fr_1fr_auto_auto] lg:items-end [&>*]:min-w-0">
         <div>
           <p className="flex items-center gap-2 text-[11px] uppercase tracking-[0.2em] text-white/60">
             <span
@@ -381,7 +381,7 @@ export default function LiveChart({
           </div>
         </div>
 
-        <div className="flex items-end justify-between gap-5 lg:flex-col lg:items-end lg:gap-2">
+        <div className="flex flex-wrap items-end justify-between gap-x-5 gap-y-3 lg:flex-col lg:items-end lg:gap-2">
           <div className="lg:text-right">
             <p className="text-[11px] uppercase tracking-[0.2em] text-white/60">Closes in</p>
             <p
@@ -401,7 +401,7 @@ export default function LiveChart({
                 type="button"
                 aria-pressed={minutes === r.minutes}
                 onClick={() => setMinutes(r.minutes)}
-                className={`px-3 py-1.5 tracking-[0.15em] first:rounded-l-lg last:rounded-r-lg ${minutes === r.minutes ? 'bg-vitae-green text-black' : 'text-white/60 hover:text-white'}`}
+                className={`whitespace-nowrap px-2.5 py-1.5 tracking-[0.15em] first:rounded-l-lg sm:px-3 last:rounded-r-lg ${minutes === r.minutes ? 'bg-vitae-green text-black' : 'text-white/60 hover:text-white'}`}
               >
                 {r.label}
               </button>

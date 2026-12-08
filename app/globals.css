@@ -919,59 +919,30 @@ p {
   }
 }
 
-/* Liquid Glass (the lens): the look of Apple's glass on /kalshirust. The pane is a clear, deeply
-   blurred lens over the page with a white specular rim and a soft light caught along its top; no
-   neon glow. Colour stays in the text and the chips. Scoped to .lens so the rest of the site keeps
-   its green rim. */
+/* The HUD's surface on /kalshirust: flat and quiet. A near-black pane with one hairline border and
+   no blur, sheen or drop shadow, so the only light on the page is the neon: green text, the chips
+   and the rim of the lit pane. Scoped to .lens so the rest of the site keeps its glass. */
 .lens .glass-panel,
-.lens .glass-panel--lit,
 .lens .glass-panel--hover:hover {
-  --rim: 1;
-  background:
-    linear-gradient(
-      180deg,
-      rgba(255, 255, 255, 0.075),
-      rgba(255, 255, 255, 0.025) 45%,
-      rgba(255, 255, 255, 0.045)
-    ),
-    rgba(10, 12, 10, 0.42);
-  backdrop-filter: blur(26px) saturate(170%) brightness(1.05);
-  -webkit-backdrop-filter: blur(26px) saturate(170%) brightness(1.05);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.32),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.05),
-    0 1px 2px rgba(0, 0, 0, 0.5),
-    0 24px 48px -24px rgba(0, 0, 0, 0.9);
+  background: rgba(255, 255, 255, 0.025);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: none;
 }
-.lens .glass-panel::before {
-  padding: 1px;
-  background: linear-gradient(
-    135deg,
-    rgba(255, 255, 255, 0.5),
-    rgba(255, 255, 255, 0.1) 32%,
-    rgba(255, 255, 255, 0.04) 55%,
-    rgba(255, 255, 255, 0.3)
-  );
-}
+.lens .glass-panel::before,
 .lens .glass-panel::after {
-  mix-blend-mode: normal;
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0) 34%),
-    radial-gradient(
-      320px circle at var(--mx, 50%) var(--my, 0%),
-      rgba(255, 255, 255, calc(var(--lit, 0) * 0.07)),
-      transparent 70%
-    );
+  content: none;
+}
+.lens .glass-panel--lit {
+  border-color: rgba(0, 255, 0, 0.5);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.4),
-    inset 0 16px 28px -18px rgba(255, 255, 255, 0.28),
-    inset 0 -12px 24px -18px rgba(255, 255, 255, 0.08);
+    0 0 0 1px rgba(0, 255, 0, 0.12),
+    0 0 20px rgba(0, 255, 0, 0.2);
 }
 .lens .glass-panel--subtle {
-  background: rgba(255, 255, 255, 0.03);
-  border-color: rgba(255, 255, 255, 0.1);
+  background: transparent;
 }
 .lens .glass-panel--prominent {
-  border-color: rgba(255, 255, 255, 0.26);
+  border-color: rgba(255, 255, 255, 0.22);
 }

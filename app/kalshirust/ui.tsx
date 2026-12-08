@@ -1,4 +1,8 @@
+'use client';
+
 // Formatters and the small table and tile pieces every section of /kalshirust shares.
+
+import { useEffect, useState } from 'react';
 
 import { kalshiUrl, shortTicker, WINDOW_SECS } from '@/lib/kalshirust';
 
@@ -64,6 +68,7 @@ export function Section({
   title,
   note,
   aside,
+  fold = false,
   children,
 }: {
   id: string;
@@ -71,24 +76,50 @@ export function Section({
   title: string;
   note?: string;
   aside?: React.ReactNode;
+  /** On a phone the section starts closed behind its heading; wider screens always show it. */
+  fold?: boolean;
   children: React.ReactNode;
 }) {
+  const [open, setOpen] = useState(!fold);
+  useEffect(() => {
+    if (!fold) return;
+    const onHash = () => {
+      if (window.location.hash === `#${id}`) setOpen(true);
+    };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, [fold, id]);
   return (
-    <section id={id} aria-labelledby={`${id}-heading`} className="mt-14 scroll-mt-20">
+    <section id={id} aria-labelledby={`${id}-heading`} className="mt-10 scroll-mt-20 sm:mt-14">
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2 border-b border-white/10 pb-3">
-        <div className="flex items-baseline gap-3">
-          <span className="text-xs font-semibold tracking-[0.2em] text-vitae-green">{index}</span>
+        <div className="flex min-w-0 flex-1 items-baseline gap-3">
+          <span className="text-xs font-semibold tracking-[0.2em] text-vitae-green [text-shadow:0_0_10px_rgba(0,255,0,0.7)]">
+            {index}
+          </span>
           <h2
             id={`${id}-heading`}
-            className="text-lg font-semibold uppercase tracking-[0.2em] text-white"
+            className="text-base font-semibold uppercase tracking-[0.16em] text-white sm:text-lg sm:tracking-[0.2em]"
           >
             {title}
           </h2>
         </div>
         {aside}
+        {fold && (
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={`${id}-body`}
+            onClick={() => setOpen((o) => !o)}
+            className="rounded-md border border-vitae-green/40 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.2em] text-vitae-green sm:hidden shrink-0 self-center"
+          >
+            {open ? 'Hide' : 'Show'}
+          </button>
+        )}
       </div>
-      {note && <p className="mt-3 max-w-3xl text-sm leading-relaxed text-white/60">{note}</p>}
-      <div className="mt-5">{children}</div>
+      <div id={`${id}-body`} className={open ? undefined : 'hidden sm:block'}>
+        {note && <p className="mt-3 max-w-3xl text-sm leading-relaxed text-white/60">{note}</p>}
+        <div className="mt-5">{children}</div>
+      </div>
     </section>
   );
 }
@@ -113,10 +144,12 @@ export function Stat({
   badge?: React.ReactNode;
 }) {
   return (
-    <div className="glass-panel rounded-xl p-4">
-      <p className="text-[11px] uppercase tracking-[0.2em] text-white/60">{label}</p>
+    <div className="glass-panel rounded-xl p-3 sm:p-4">
+      <p className="text-[10px] uppercase tracking-[0.16em] text-white/60 sm:text-[11px] sm:tracking-[0.2em]">
+        {label}
+      </p>
       <p
-        className={`mt-2 truncate text-2xl font-semibold ${toneClass}`}
+        className={`mt-1.5 truncate text-xl font-semibold sm:mt-2 sm:text-2xl ${toneClass}`}
         style={{ fontVariantNumeric: 'normal' }}
         title={typeof value === 'string' ? value : undefined}
       >

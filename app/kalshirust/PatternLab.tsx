@@ -257,7 +257,7 @@ export default function PatternLab({ trades }: { trades: Trade[] }) {
               )}
             </div>
           </div>
-          <div className="mt-5 grid gap-3 sm:grid-cols-4">
+          <div className="mt-5 grid grid-cols-2 gap-2 sm:gap-3 sm:grid-cols-4">
             <Stat
               label="Average win"
               value={edge.avgWinCents == null ? '—' : signedDollars(Math.round(edge.avgWinCents))}

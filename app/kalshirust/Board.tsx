@@ -266,6 +266,7 @@ export default function Board() {
             <Section
               id="patterns"
               index="03"
+              fold
               title="Pattern lab"
               note="What the trades and the market's own history say about where the edge is and is not. This is the evidence for changing the bot's rules."
             >
@@ -275,6 +276,7 @@ export default function Board() {
             <Section
               id="comeback"
               index="04"
+              fold
               title="Comeback idea and the daily book"
               note="The comeback idea's trades as they land, its win rate against the one the chart predicted, and each day's profit or loss for real trades and the idea itself."
             >
@@ -284,6 +286,7 @@ export default function Board() {
             <Section
               id="trades"
               index="05"
+              fold
               title="Trade detail"
               note="Totals, the running profit and loss, and each trade with its charts."
             >
@@ -298,6 +301,7 @@ export default function Board() {
             <Section
               id="system"
               index="06"
+              fold
               title="Bot and exchange"
               note="What the bot sees right now, and its numbers checked against Kalshi's own records."
             >
@@ -324,6 +328,7 @@ export default function Board() {
             <Section
               id="research"
               index="07"
+              fold
               title="Research"
               note="The wider scan of Bitcoin markets, the model against the market, the backtest and the notes behind the rules."
             >
@@ -336,6 +341,7 @@ export default function Board() {
             <Section
               id="hermes"
               index="08"
+              fold
               title="Hermes: what the bot is learning"
               note="Every change the bot makes to its own rules from the data it gathers: what the hourly tuner switched on or off and the trades behind it, each rule's score on the bot's own record, and the tune Hermes has in force."
             >
@@ -345,6 +351,7 @@ export default function Board() {
             <Section
               id="trends"
               index="09"
+              fold
               title="Bitcoin Trends"
               note="What the Bitcoin chart data gathered since Nov 2 says, finding by finding, and the bot rule each one decides. Updated as the live record grows."
             >
@@ -354,6 +361,7 @@ export default function Board() {
             <Section
               id="gold"
               index="10"
+              fold
               title="Gold on paper"
               note="Kalshi's 15-minute gold market, watched and recorded for combo trading. No gold order is placed."
             >
@@ -547,13 +555,13 @@ function Controls({
           : 'RUN';
   return (
     <div className="flex w-full flex-col gap-2 sm:w-auto sm:items-end">
-      <div className="flex flex-col gap-3 sm:flex-row">
+      <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-row sm:gap-3">
         <button
           type="button"
           disabled={busy}
           onClick={() => act('control')}
           aria-busy={command != null}
-          className={`inline-flex items-center justify-center gap-3 rounded-2xl border-2 px-6 py-3 text-lg font-bold transition disabled:opacity-60 ${
+          className={`inline-flex items-center justify-center gap-3 rounded-2xl border-2 px-4 py-2.5 text-base font-bold sm:px-6 sm:py-3 sm:text-lg transition disabled:opacity-60 ${
             running
               ? 'border-vitae-red bg-vitae-red/10 text-vitae-red hover:bg-vitae-red hover:text-white'
               : 'border-green-600 bg-green-600 text-white hover:border-green-500 hover:bg-green-500'
@@ -567,7 +575,7 @@ function Controls({
           disabled={busy}
           onClick={() => act('mode')}
           aria-label={risk ? 'Switch to SAFE: normal stakes' : 'Switch to RISK: stakes 10% larger'}
-          className={`rounded-2xl px-6 py-3 text-lg font-bold uppercase tracking-[0.2em] transition disabled:opacity-60 ${
+          className={`rounded-2xl px-4 py-2.5 text-base font-bold sm:px-6 sm:py-3 sm:text-lg uppercase tracking-[0.2em] transition disabled:opacity-60 ${
             risk
               ? 'border-2 border-vitae-green bg-vitae-green/10 text-vitae-green hover:bg-vitae-green hover:text-black'
               : 'border-2 border-vitae-yellow bg-vitae-yellow/10 text-vitae-yellow hover:bg-vitae-yellow hover:text-black'
@@ -687,7 +695,7 @@ function NowPanel({
           </p>
         )}
       </div>
-      <div className="mt-3 grid gap-3 sm:grid-cols-3 lg:grid-cols-7">
+      <div className="mt-3 grid grid-cols-2 gap-2 sm:gap-3 sm:grid-cols-3 lg:grid-cols-7">
         {tiles.map((t) => (
           <Stat key={t.label} {...t} />
         ))}
@@ -894,7 +902,7 @@ function KalshiRecords({ check }: { check: ExchangeCheck | null }) {
         </p>
       ) : (
         <>
-          <div className="mt-3 grid gap-3 sm:grid-cols-3 lg:grid-cols-7">
+          <div className="mt-3 grid grid-cols-2 gap-2 sm:gap-3 sm:grid-cols-3 lg:grid-cols-7">
             <Stat
               label="Net P&L per Kalshi"
               value={check.settledMarkets ? signedDollars(check.netCents) : '—'}
@@ -985,7 +993,7 @@ function Trades({
       <h2 id="trades-heading" className="text-sm uppercase tracking-[0.2em] text-white/60">
         {allPaper ? `${TRADE_ROWS} TRADE PAPER RUN` : `${TRADE_ROWS} TRADE RUN`}
       </h2>
-      <div className="mt-3 grid gap-3 sm:grid-cols-4 lg:grid-cols-8">
+      <div className="mt-3 grid grid-cols-2 gap-2 sm:gap-3 sm:grid-cols-4 lg:grid-cols-8">
         {kalshiNetCents == null ? (
           <Stat
             label="Live P&L"
@@ -1021,7 +1029,7 @@ function Trades({
           toneClass={tone(totals.roi)}
         />
       </div>
-      <div className="mt-3 grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="mt-3 grid grid-cols-2 gap-2 sm:gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <Stat
           label="Last 24 hours"
           value={stats.day.wins + stats.day.losses ? signedDollars(stats.day.pnlCents) : '—'}
@@ -1568,7 +1576,7 @@ function Backtest({ backtest }: { backtest: BacktestSummary }) {
         </p>
       ) : (
         <>
-          <div className="mt-3 grid gap-3 sm:grid-cols-4 lg:grid-cols-8">
+          <div className="mt-3 grid grid-cols-2 gap-2 sm:gap-3 sm:grid-cols-4 lg:grid-cols-8">
             <Stat label="Trades" value={String(totals.trades)} />
             <Stat label="Wins / losses" value={`${totals.wins} / ${totals.losses}`} />
             <Stat label="Hit rate" value={pct(totals.hitRate)} />

@@ -42,7 +42,7 @@ export default function Gold() {
   return (
     <div className="space-y-6">
       {error && <p className="text-sm text-vitae-red">{error}</p>}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2 sm:gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Stat
           label="Open window"
           value={open ? 'closes ' + hst(open.closeTime) : 'shut'}

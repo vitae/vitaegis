@@ -23,7 +23,7 @@ export default function Comeback({ trades }: { trades: Trade[] }) {
 
   return (
     <div className="space-y-6">
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="grid grid-cols-2 gap-2 sm:gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <Stat
           label="Comeback trades"
           value={String(record.trades)}
