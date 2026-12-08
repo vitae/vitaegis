@@ -868,3 +868,8 @@ x2 from 75% and x3 from 85% stake tiers are x1 (`IDEAS_LIVE_DOUBLE_MULT`, `IDEAS
 had read 75% or more, so every loss was doubled or tripled. Expect about a third as many pullback trades, winning about
 75% to 80% at about 77c, near break-even per trade. Bring the tiers back once 30 or more real pullbacks on this read
 have won at a rate above their average ask.
+
+**The dip rule gets the same check.** Its one real loss (12:07 UTC Dec 8) bought NO at 75c with BTC 0.28 engine sigmas
+under the strike. It now buys only when the walk on the engine sigma gives its side 75% or more (`dip_far_enough`);
+on the replay the 65c to 80c leaders under 0.6 sigmas lost on both halves. Chart and the early favourite are already
+paper, so their losses (-$14.12, -$8.05) are not repeated live.

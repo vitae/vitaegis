@@ -997,6 +997,13 @@ fn dip_entry(yes_bid: f64, yes_ask: f64, then_bid: f64, then_ask: f64) -> Option
     (cents > 0.0).then_some(models::Edge { side, price, cents, p_yes })
 }
 
+/// Dec 8: the dip rule's one real loss bought NO at 75c with BTC 0.28 engine sigmas past the strike. On the market
+/// replay, leaders at 65c to 80c under 0.6 sigmas lost on both halves; the dip buys only on a IDEAS_LIVE_MIN_P read of
+/// the walk on the engine's 15-minute sigma, and not at all without one.
+fn dip_far_enough(side: Side, spot: f64, strike: f64, secs_left: f64, sigma_15m: Option<f64>) -> bool {
+    cautious_sigma(None, sigma_15m).and_then(|s| walk_p_yes(spot, strike, secs_left, s)).map_or(false, |p| match side { Side::Yes => p, Side::No => 1.0 - p } >= IDEAS_LIVE_MIN_P)
+}
+
 fn dip_limit(price: f64) -> f64 {
     ((price + DIP_CUSHION) * 100.0).round() / 100.0
 }
@@ -2556,6 +2563,9 @@ async fn run_window(
                     Some(edge) if window_side.map_or(false, |w| w != edge.side.as_str()) => {
                         println!("[DIP] {} | {:.0}s left | {} @ {:.1}c is against the trade already made, skipped", ticker, rem, edge.side.as_str().to_uppercase(), edge.price * 100.0);
                     }
+                    Some(edge) if !dip_far_enough(edge.side, spot, strike, rem, ctx.vol.lock().unwrap().sigma_15m()) => {
+                        println!("[DIP] {} | {:.0}s left | {} @ {:.1}c skipped: BTC too close to the strike for the volatility (under a {:.0}% read on the engine sigma)", ticker, rem, edge.side.as_str().to_uppercase(), edge.price * 100.0, IDEAS_LIVE_MIN_P * 100.0);
+                    }
                     Some(edge) => {
                         let balance = *ctx.balance.lock().unwrap();
                         let dollars = live_stake(mode.max_order_dollars, ctx.is_live(), ctx.stake_fraction, balance);
@@ -4046,6 +4056,14 @@ mod tests {
     fn sharp_slot_only_trades_with_positive_expected_profit() {
         let e = sharp_entry(0.30, 0.48, 0.49).unwrap();
         assert!(e.cents > 0.0 && e.cents < SHARP_EDGE * 100.0);
+    }
+
+    #[test]
+    fn the_dip_needs_btc_far_enough_past_the_strike() {
+        assert!(!dip_far_enough(Side::No, 47_763.26, 47_834.75, 479.0, Some(0.0074)), "the 12:07 UTC Dec 8 loss: 0.28 sigmas");
+        assert!(dip_far_enough(Side::No, 47_500.0, 47_834.75, 479.0, Some(0.0074)), "0.7% under the strike is far enough");
+        assert!(!dip_far_enough(Side::Yes, 47_500.0, 47_834.75, 479.0, Some(0.0074)), "and wrong for YES");
+        assert!(!dip_far_enough(Side::No, 47_500.0, 47_834.75, 479.0, None), "no sigma, no trade");
     }
 
     #[test]
