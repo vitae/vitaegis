@@ -699,7 +699,7 @@ fresh start was -$10.23. (2) `trades.jsonl` was archived again at 01:55 UTC whil
 22 live trades (and four that never settled) left the book, and the daily stop no longer saw them. (3) Seven orders
 between 01:08 and 01:34 UTC (NO buys of 7.62, 15.47, 7.85, 6.31, 7.09 and 14.38 contracts, and a sale of the whole
 42.16 NO on the 20:30 ET window at 98.6c) came from outside the bot: their sizes are dollar amounts and no journal
-holds them. Net of all three windows they lost about $26.
+holds them. Net of all three windows they lost about $26. The owner placed them by hand and asked for them to be ignored: they stay out of the stops and the problem list, and show only as `outside_net`.
 
 Now each fill counts as a buy of its outcome at that outcome's price, and a market pays the count on the winning
 outcome (a YES and a NO contract together pay $1, which is how Kalshi nets a sale). The check also reads

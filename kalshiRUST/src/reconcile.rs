@@ -277,16 +277,18 @@ pub fn reconcile(fills: &[Fill], settlements: &[Settlement], client_ids: &HashMa
         if known.contains(f.order_id.as_str()) {
             continue;
         }
+        // The owner's own bets from the Kalshi app or site are counted in `outside_net` and are not a problem.
         match client(&f.order_id) {
             Some(c) if bot_client_id(c) || c.starts_with("manual-") => *unbooked.entry(f.ticker.as_str()).or_default() += 1,
-            _ => *unknown.entry(f.ticker.as_str()).or_default() += 1,
+            Some(_) => {}
+            None => *unknown.entry(f.ticker.as_str()).or_default() += 1,
         }
     }
     for (ticker, n) in unbooked {
         r.problems.push(format!("{}: {} fill(s) from the bot's own orders that its book no longer holds", ticker, n));
     }
     for (ticker, n) in unknown {
-        r.problems.push(format!("{}: {} fill(s) from orders placed outside the bot (Kalshi app, site or another client)", ticker, n));
+        r.problems.push(format!("{}: {} fill(s) from orders Kalshi's order list does not show", ticker, n));
     }
     r
 }
@@ -450,7 +452,7 @@ mod tests {
         assert!((r.outside_net - (-7.62 * 0.62 - 0.12)).abs() < 1e-9);
         let text = r.problems.join(" | ");
         assert!(text.contains(&format!("{}: 1 fill(s) from the bot's own orders that its book no longer holds", T)), "{text}");
-        assert!(text.contains(&format!("{}: 1 fill(s) from orders placed outside the bot", T)), "{text}");
+        assert!(!text.contains("does not show"), "the owner's own app bet is not a problem: {text}");
     }
 
     #[test]
@@ -514,7 +516,7 @@ mod tests {
     #[test]
     fn flags_a_fill_the_bot_did_not_record_after_the_grace_period() {
         let old = [fill("x", T, "yes", true, 6.0, 0.78, 0.07, NOW - 100)];
-        assert!(reconcile(&old, &[], &none(), &[], SINCE, TODAY, NOW).problems[0].contains("placed outside the bot"));
+        assert!(reconcile(&old, &[], &none(), &[], SINCE, TODAY, NOW).problems[0].contains("does not show"));
         let fresh = [fill("x", T, "yes", true, 6.0, 0.78, 0.07, NOW - 5)];
         assert!(reconcile(&fresh, &[], &none(), &[], SINCE, TODAY, NOW).problems.is_empty());
     }
