@@ -47,6 +47,10 @@ const SHARP_CHECKS_SECS_LEFT: &[f64] = &[300.0, 240.0, 180.0, 60.0];
 /// The sharp-rise rule was taken out of live trading by the owner on Dec 5 as the least profitable of three:
 /// 48 replay trades, 70.8% wins, about $0.55 a day, all of it from the second half of the test.
 const SHARP_RISE_LIVE: bool = false;
+/// Dec 8, the owner: "only keep rules above 65%". Of the rules with real trades, dip (0 of 1), chart (0 of 1), comeback
+/// (0 of 3) and comeback8 (1 of 3) are under it. The other three were already paper; this takes the dip rule out of
+/// real money too, whatever the tuner's switch says.
+const DIP_LIVE: bool = false;
 const SHARP_LOOKBACK_SECS: i64 = 60;
 /// A check this late, or a lookback this far short of 60 s, is skipped.
 const SHARP_SLACK_SECS: i64 = 5;
@@ -2686,7 +2690,7 @@ async fn run_window(
         }
 
         // ---- dip slot -----------------------------------------------------------------
-        if mode.sharp_slot && adaptive.dip_enabled && !dip_done && rem >= DIP_MIN_SECS_LEFT {
+        if (DIP_LIVE || !ctx.is_live()) && mode.sharp_slot && adaptive.dip_enabled && !dip_done && rem >= DIP_MIN_SECS_LEFT {
             if let Some((bid, ask)) = yes_bid.zip(yes_ask).filter(|(b, a)| dip_side(*b, *a).is_some()) {
                 // The rule looks once a window, the first time a side is in the band.
                 dip_done = true;
