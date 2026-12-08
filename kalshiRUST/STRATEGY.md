@@ -713,3 +713,6 @@ should move that too. The HUD's Live P&L shows Kalshi's figure for the bot's ord
 went on to win: +$9.71 against +$14.96 held. The "late" rule's ten 91-98c buys sold at 95-99c for +$2.85 against
 +$7.50 held, since a near-certain entry has a cent or two left to protect and the sale pays a second fee. The owner
 agreed to hold any trade bought at 90c or more to the close (`TAKE_PROFIT_MAX_ENTRY`); cheaper entries still sell at 95c.
+
+**Hold to the close (Dec 8, 07:40 UTC).** Then the owner: "never cash out. Hold to the end to maximize profits." The
+take-profit exit is now off unless `TAKE_PROFIT=true` is set; the code and the 90c entry limit stay for that switch.

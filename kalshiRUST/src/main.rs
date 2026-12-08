@@ -1470,6 +1470,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(t) => println!("[TOPUP] On: when exchange {} holds under ${:.2}, move up to ${:.2} from exchange {} to fill it to ${:.2}; at most ${:.2} a UTC day (${:.2} moved today)", BTC_EXCHANGE_INDEX, t.floor, t.target, topup::MAIN_EXCHANGE_INDEX, t.target, t.daily_cap, topup::moved_today(topup::LEDGER)),
         None => println!("[TOPUP] Off (AUTO_TOPUP, TOPUP_FLOOR_DOLLARS, TOPUP_TARGET_DOLLARS, TOPUP_DAILY_CAP_DOLLARS)"),
     }
+    println!("[+] Take-profit exit: {}", if take_profit_on() { "on, sells a held side at a 95c bid (entries under 90c)" } else { "off, every position holds to the close (TAKE_PROFIT=true turns it on)" });
 
     {
         let b = ctx.book.lock().await;
@@ -2433,12 +2434,18 @@ async fn run_window(
 }
 
 /// Record a trade, placing it first when live. True when a position now exists.
+/// The owner holds every position to the close (Dec 8), so the exit runs only with TAKE_PROFIT=true.
+fn take_profit_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| env::var("TAKE_PROFIT").map(|v| v.eq_ignore_ascii_case("true")).unwrap_or(false))
+}
+
 #[allow(clippy::too_many_arguments)]
 /// The take-profit exit, checked on every book update: when a side the bot holds live bids 95c or more and
 /// selling there locks in a profit after both fees, it is sold at that bid. What does not fill is tried again
 /// on a later update. Entries are untouched. True when an order was refused, so the caller backs off.
 async fn take_profit(ctx: &Arc<Ctx>, ticker: &str, yes_bid: Option<f64>, yes_ask: Option<f64>, rem: f64) -> bool {
-    if !ctx.is_live() || rem < TAKE_PROFIT_MIN_SECS_LEFT {
+    if !take_profit_on() || !ctx.is_live() || rem < TAKE_PROFIT_MIN_SECS_LEFT {
         return false;
     }
     let mut refused = false;
