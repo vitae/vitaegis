@@ -14,7 +14,7 @@ const TRENDS: Trend[] = [
     title: 'Near the strike the window is a coin flip',
     evidence:
       'Over 273 windows (7 days) the chart call was right about half the time whenever BTC sat within a tenth of a percent of the strike. The call only earns its keep once BTC is clearly past the strike.',
-    rule: 'No rule buys on the chart alone near the strike. The chart rule needs a 10c gap with 8+ minutes left; the leader ideas need BTC 0.12% past the strike.',
+    rule: 'No rule buys on the chart alone near the strike. The chart rule needs a 10c gap with 8+ minutes left; the leader ideas need BTC 0.20% past the strike.',
   },
   {
     title: 'This week leaned UP',

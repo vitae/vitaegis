@@ -248,7 +248,10 @@ const HERMES_TUNE_PATH: &str = "/var/lib/kalshirust-hermes/tune.json";
 /// $45, inside the $50 daily stop. Paper only (source "shadow").
 const LEADER_MIN_PRICE: f64 = 0.55;
 const LEADER_MAX_PRICE: f64 = 0.80;
-const LEADER_MIN_LEAD: f64 = 0.0012;
+/// 0.20% from Dec 8 (was 0.12%), after four real NO buys 0.13% to 0.16% under the strike with ten minutes left lost
+/// $43.40 when BTC closed $8.84 over it. Replay of the live pullback by minimum lead, later half / last 7 days:
+/// 0.12% +$26 / +$242 at 77% / 79% won; 0.20% +$207 / +$287 at 80% / 81%, on about two thirds of the trades.
+const LEADER_MIN_LEAD: f64 = 0.0020;
 const LEADER_MIN_SECS_LEFT: f64 = 300.0;
 const LEADER_MAX_SECS_LEFT: f64 = 870.0;
 const PULLBACK_RANGE_MINUTES: i64 = 15;
@@ -1046,7 +1049,7 @@ fn comeback_entry_in(yes_bid: f64, yes_ask: f64, spot: f64, strike: f64, secs_le
     Some(models::Edge { side, price, cents: models::ev_cents(p_up, side, price), p_yes: p_up })
 }
 
-/// The leader the pullback and one-cross ideas buy: the side asking 55c to 80c with BTC 0.12% or more past the strike
+/// The leader the pullback and one-cross ideas buy: the side asking 55c to 80c with BTC 0.20% or more past the strike
 /// its way, and 5 to 14.5 minutes left.
 fn leader(yes_bid: f64, yes_ask: f64, spot: f64, strike: f64, secs_left: f64, max_price: f64, min_secs_left: f64) -> Option<(Side, f64)> {
     if !(spot > 0.0 && strike > 0.0) || secs_left < min_secs_left || secs_left > LEADER_MAX_SECS_LEFT {
@@ -4010,8 +4013,8 @@ mod tests {
     fn risk_is_safe_with_a_wider_pullback_at_the_same_stakes() {
         let (safe, risk) = (mode_params("NORMAL"), mode_params("RISK"));
         assert!((risk.max_order_dollars - safe.max_order_dollars).abs() < 1e-9);
-        assert!(leader(0.87, 0.88, 50_070.0, 50_000.0, 150.0, RISK_LEADER_MAX_PRICE, RISK_LEADER_MIN_SECS_LEFT).is_some(), "RISK buys an 88c leader with 150 s left");
-        assert!(leader(0.91, 0.92, 50_070.0, 50_000.0, 150.0, RISK_LEADER_MAX_PRICE, RISK_LEADER_MIN_SECS_LEFT).is_none(), "but not at 92c");
+        assert!(leader(0.87, 0.88, 50_120.0, 50_000.0, 150.0, RISK_LEADER_MAX_PRICE, RISK_LEADER_MIN_SECS_LEFT).is_some(), "RISK buys an 88c leader with 150 s left");
+        assert!(leader(0.91, 0.92, 50_120.0, 50_000.0, 150.0, RISK_LEADER_MAX_PRICE, RISK_LEADER_MIN_SECS_LEFT).is_none(), "but not at 92c");
         assert!(idea_due_at(Some(985), 25.0, 0.70, Some(5.0), 1_000, None, RISK_EXTRA_ENTRIES) && !idea_due_at(Some(985), 29.4, 0.70, Some(5.0), 1_000, None, RISK_EXTRA_ENTRIES), "RISK: six entries under an 85% read");
         assert_eq!((risk.settle_min_pwin, risk.settle_trades, risk.early_engine, risk.sharp_slot), (safe.settle_min_pwin, safe.settle_trades, safe.early_engine, safe.sharp_slot));
     }
@@ -4094,12 +4097,12 @@ mod tests {
 
     #[test]
     fn the_leader_is_the_55_to_80c_side_btc_already_sits_past_the_strike_for() {
-        assert!(matches!(leader(0.62, 0.63, 50_070.0, 50_000.0, 600.0, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT), Some((Side::Yes, p)) if (p - 0.63).abs() < 1e-9));
-        assert!(matches!(leader(0.30, 0.31, 49_930.0, 50_000.0, 600.0, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT), Some((Side::No, p)) if (p - 0.70).abs() < 1e-9));
+        assert!(matches!(leader(0.62, 0.63, 50_120.0, 50_000.0, 600.0, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT), Some((Side::Yes, p)) if (p - 0.63).abs() < 1e-9));
+        assert!(matches!(leader(0.30, 0.31, 49_880.0, 50_000.0, 600.0, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT), Some((Side::No, p)) if (p - 0.70).abs() < 1e-9));
         assert!(leader(0.62, 0.63, 50_040.0, 50_000.0, 600.0, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT).is_none(), "0.08% is not a lead");
-        assert!(leader(0.62, 0.63, 50_070.0, 50_000.0, 200.0, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT).is_none(), "under 5 minutes");
-        assert!(leader(0.62, 0.63, 50_070.0, 50_000.0, 890.0, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT).is_none(), "the first 30 seconds");
-        assert!(leader(0.85, 0.86, 50_070.0, 50_000.0, 600.0, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT).is_none(), "over 80c");
+        assert!(leader(0.62, 0.63, 50_120.0, 50_000.0, 200.0, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT).is_none(), "under 5 minutes");
+        assert!(leader(0.62, 0.63, 50_120.0, 50_000.0, 890.0, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT).is_none(), "the first 30 seconds");
+        assert!(leader(0.85, 0.86, 50_120.0, 50_000.0, 600.0, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT).is_none(), "over 80c");
     }
 
     #[test]
