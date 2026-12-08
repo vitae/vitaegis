@@ -248,11 +248,11 @@ export default function Ledger({
         >
           {(
             [
-              ['all', `All windows (${stats.windows})`],
-              ['live', `Live trades (${stats.liveWindows})`],
-              ['risk', `Risk only (${stats.risk})`],
-              ['liveWon', `Live wins (${stats.liveWon})`],
-              ['liveLost', `Live losses (${stats.liveLost})`],
+              ['all', `All Windows (${stats.windows})`],
+              ['live', `Live Trades (${stats.liveWindows})`],
+              ['liveWon', `Live Wins (${stats.liveWon})`],
+              ['liveLost', `Live Losses (${stats.liveLost})`],
+              ['risk', `Risk Only (${stats.risk})`],
             ] as [Filter, string][]
           ).map(([key, label]) => (
             <button
