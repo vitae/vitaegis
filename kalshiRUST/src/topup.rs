@@ -1,7 +1,8 @@
 //! Moves cash from the main Kalshi balance (exchange 0) to the exchange the BTC market trades on, through
 //! `POST /portfolio/intra_exchange_instance_transfer`. Off unless AUTO_TOPUP=true. When the BTC exchange holds less
 //! than TOPUP_FLOOR_DOLLARS it is filled back to TOPUP_TARGET_DOLLARS, never moving more than TOPUP_DAILY_CAP_DOLLARS
-//! in a UTC day. Every transfer is a line in topups.jsonl, which carries the daily cap across restarts.
+//! in a UTC day. With TOPUP_ADD_DOLLARS set it moves that fixed amount instead of filling to a target (Dec 8, the owner:
+//! "If exchange 2 goes under 50, add 49"). Every transfer is a line in topups.jsonl, which carries the daily cap across restarts.
 
 use serde_json::{json, Value};
 use std::fs;
@@ -18,24 +19,26 @@ pub struct TopUp {
     pub floor: f64,
     pub target: f64,
     pub daily_cap: f64,
+    /// A fixed amount to move when under the floor; 0 fills to the target instead.
+    pub add: f64,
 }
 
 impl TopUp {
-    /// None unless AUTO_TOPUP=true with a positive target at or above the floor and a positive daily cap.
+    /// None unless AUTO_TOPUP=true with a positive daily cap and either a fixed amount or a target at or above the floor.
     pub fn from_env() -> Option<TopUp> {
         let on = std::env::var("AUTO_TOPUP").map(|v| v.eq_ignore_ascii_case("true")).unwrap_or(false);
         let num = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
-        let t = TopUp { floor: num("TOPUP_FLOOR_DOLLARS"), target: num("TOPUP_TARGET_DOLLARS"), daily_cap: num("TOPUP_DAILY_CAP_DOLLARS") };
-        (on && t.target > 0.0 && t.target >= t.floor && t.daily_cap > 0.0).then_some(t)
+        let t = TopUp { floor: num("TOPUP_FLOOR_DOLLARS"), target: num("TOPUP_TARGET_DOLLARS"), daily_cap: num("TOPUP_DAILY_CAP_DOLLARS"), add: num("TOPUP_ADD_DOLLARS") };
+        (on && (t.add > 0.0 || (t.target > 0.0 && t.target >= t.floor)) && t.daily_cap > 0.0).then_some(t)
     }
 
-    /// Dollars to move, rounded down to the cent: what fills the BTC exchange to the target, limited by the main
+    /// Dollars to move, rounded down to the cent: the fixed amount, or what fills the BTC exchange to the target, limited by the main
     /// balance and what is left of the daily cap. None while the BTC exchange holds the floor or more.
     pub fn plan(&self, main: f64, btc: f64, moved_today: f64) -> Option<f64> {
         if btc >= self.floor {
             return None;
         }
-        let amount = (self.target - btc).min(main).min(self.daily_cap - moved_today);
+        let amount = if self.add > 0.0 { self.add } else { self.target - btc }.min(main).min(self.daily_cap - moved_today);
         let amount = (amount * 100.0 + 1e-6).floor() / 100.0;
         (amount >= MIN_TRANSFER).then_some(amount)
     }
@@ -107,7 +110,17 @@ mod tests {
     use super::*;
 
     fn cfg() -> TopUp {
-        TopUp { floor: 10.0, target: 30.0, daily_cap: 50.0 }
+        TopUp { floor: 10.0, target: 30.0, daily_cap: 50.0, add: 0.0 }
+    }
+
+    #[test]
+    fn a_fixed_amount_moves_whole_when_under_the_floor() {
+        let t = TopUp { floor: 50.0, target: 0.0, daily_cap: 60.0, add: 49.0 };
+        assert_eq!(t.plan(500.0, 50.0, 0.0), None);
+        assert_eq!(t.plan(500.0, 41.42, 0.0), Some(49.0));
+        assert_eq!(t.plan(500.0, 3.0, 0.0), Some(49.0), "the amount is fixed, not a fill");
+        assert_eq!(t.plan(500.0, 41.42, 49.0), Some(11.0), "what is left of the daily cap");
+        assert_eq!(t.plan(20.0, 41.42, 0.0), Some(20.0));
     }
 
     #[test]

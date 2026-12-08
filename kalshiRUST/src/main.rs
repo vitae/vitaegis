@@ -1484,7 +1484,16 @@ async fn kalshi_post(client: &reqwest::Client, rest_base: &str, api_key_id: &str
 /// Kalshi settles the transfer asynchronously, so it waits a few seconds before the caller reads the balance again.
 async fn auto_topup(ctx: &Ctx) {
     let Some(cfg) = &ctx.topup else { return };
-    let v = match kalshi_get(&ctx.client, ctx.rest_base, &ctx.api_key_id, &ctx.pem_path, "/portfolio/balance").await {
+    // A window's start is when Kalshi refuses reads for a few seconds, so the balance is asked for up to three times.
+    let mut read = kalshi_get(&ctx.client, ctx.rest_base, &ctx.api_key_id, &ctx.pem_path, "/portfolio/balance").await;
+    for wait in [2u64, 4] {
+        if read.is_ok() {
+            break;
+        }
+        sleep(Duration::from_secs(wait)).await;
+        read = kalshi_get(&ctx.client, ctx.rest_base, &ctx.api_key_id, &ctx.pem_path, "/portfolio/balance").await;
+    }
+    let v = match read {
         Ok(v) => v,
         Err(e) => return println!("[TOPUP] Could not read the balance ({}); no transfer", e),
     };
@@ -1686,8 +1695,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         learn: Default::default(),
     });
     match &ctx.topup {
+        Some(t) if t.add > 0.0 => println!("[TOPUP] On: when exchange {} holds under ${:.2}, move ${:.2} from exchange {}; at most ${:.2} a UTC day (${:.2} moved today)", BTC_EXCHANGE_INDEX, t.floor, t.add, topup::MAIN_EXCHANGE_INDEX, t.daily_cap, topup::moved_today(topup::LEDGER)),
         Some(t) => println!("[TOPUP] On: when exchange {} holds under ${:.2}, move up to ${:.2} from exchange {} to fill it to ${:.2}; at most ${:.2} a UTC day (${:.2} moved today)", BTC_EXCHANGE_INDEX, t.floor, t.target, topup::MAIN_EXCHANGE_INDEX, t.target, t.daily_cap, topup::moved_today(topup::LEDGER)),
-        None => println!("[TOPUP] Off (AUTO_TOPUP, TOPUP_FLOOR_DOLLARS, TOPUP_TARGET_DOLLARS, TOPUP_DAILY_CAP_DOLLARS)"),
+        None => println!("[TOPUP] Off (AUTO_TOPUP, TOPUP_FLOOR_DOLLARS, TOPUP_TARGET_DOLLARS or TOPUP_ADD_DOLLARS, TOPUP_DAILY_CAP_DOLLARS)"),
     }
 
     {
