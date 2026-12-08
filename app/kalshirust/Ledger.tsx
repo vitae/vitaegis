@@ -12,6 +12,7 @@ import {
   clockSeconds,
   countdown,
   day,
+  hst,
   plusMmss,
   signedPct,
   Stat,
@@ -110,7 +111,15 @@ function TotalBox({ pnlCents, paper }: { pnlCents: number; paper?: boolean }) {
   );
 }
 
-export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }) {
+export default function Ledger({
+  rows,
+  now,
+  since,
+}: {
+  rows: LedgerRow[];
+  now: number;
+  since: string | null;
+}) {
   const [filter, setFilter] = useState<Filter>('all');
   const shown = useMemo(() => rows.filter(SHOW[filter]), [rows, filter]);
   const stats = useMemo(() => {
@@ -260,6 +269,9 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
       </div>
 
       <div className="glass-panel mt-3 overflow-hidden rounded-2xl">
+        <p className="border-b border-white/10 px-4 py-2 text-xs font-semibold uppercase tracking-[0.18em] text-white/80">
+          Chart Starts {since ? `${hst(since)} HST` : '—'}
+        </p>
         <div
           className="max-h-[560px] overflow-auto"
           tabIndex={0}

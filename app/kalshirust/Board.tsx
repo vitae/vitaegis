@@ -76,6 +76,7 @@ type Config = HostConfig & {
   commandAt: string | null;
   hostName: string | null;
   botStartedAt: string | null;
+  shownSince?: string | null;
 };
 
 type Payload = Summary & {
@@ -259,7 +260,7 @@ export default function Board() {
               title="Windows and trades"
               note="Every 15-minute window the bot watched to its close, and every trade it placed: when it bought, whether it bet UP or DOWN, and what it made or lost."
             >
-              <Ledger rows={ledger} now={now} />
+              <Ledger rows={ledger} now={now} since={config.shownSince ?? null} />
             </Section>
 
             <Section
