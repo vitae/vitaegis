@@ -243,6 +243,16 @@ fn comeback_window_room(spent: f64, balance: f64, daily_stop: f64) -> f64 {
 /// the start of every window, and every value is clamped here whatever the file says. Live since Dec 8 at the owner's
 /// direction (HERMES_LIVE): a bad tune now costs real money, bounded by the clamps and the daily stop. No file, no rule.
 const HERMES_TUNE_PATH: &str = "/var/lib/kalshirust-hermes/tune.json";
+/// Hermes's tune of the LIVE pullback (Dec 8, at the owner's direction): the lead past the strike, the highest ask and
+/// the latest entry, from the file `research/learn/ptune.js` writes once a proposal passes its whole-day replay gates.
+/// Read at the start of every window and clamped here to the band the Dec 8 study found profitable, whatever the file
+/// says. Entries a window and stakes are not Hermes's to move. Delete the file to return to the built-in constants.
+const PULLBACK_TUNE_PATH: &str = "/var/lib/kalshirust-hermes/pullback.json";
+const HERMES_PULLBACK_LIVE: bool = true;
+/// What Hermes found on its last run, for the HUD's Hermes section: `{"version", "items": [{"headline", "evidence"}]}`.
+const HERMES_FINDINGS_PATH: &str = "/var/lib/kalshirust-hermes/findings.json";
+/// The versions of those two files the HUD has already been told about, so a restart does not repeat them.
+const HERMES_TOLD_PATH: &str = "hermes_told.json";
 /// Three paper ideas from the Dec 6 study of 896 leader entries (Supabase quotes Nov 2 to Dec 6, picked on Nov 2-20,
 /// scored on Nov 20-Dec 6, $5 at the ask plus 1c, after fees). The leader is the side asking 55c to 80c with BTC
 /// 0.12% or more past the strike its way and 5 to 14.5 minutes left.
@@ -1117,6 +1127,57 @@ fn hermes_tune_from_json(txt: &str) -> Option<HermesTune> {
         quiet_hours: p.get("quiet_hours").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|h| h.as_u64()).filter(|h| *h < 24).map(|h| h as u32).take(12).collect()).unwrap_or_default(),
     };
     (t.max_price > t.min_price && t.max_secs > t.min_secs).then_some(t)
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct PullbackTune {
+    version: String,
+    min_lead: f64,
+    max_price: f64,
+    min_secs: f64,
+}
+
+fn hermes_text(v: Option<&serde_json::Value>, max: usize) -> String {
+    v.and_then(|x| x.as_str()).unwrap_or("").chars().map(|c| if c.is_control() { ' ' } else { c }).take(max).collect::<String>().trim().to_string()
+}
+
+fn hermes_version(v: &serde_json::Value) -> String {
+    v.get("version").and_then(|x| x.as_str()).unwrap_or("?").chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(24).collect()
+}
+
+/// Hermes's pullback tune from its file: `{"version": "...", "params": {"lead_pct": 0.30, "max_ask_c": 90,
+/// "min_secs": 120}}`. A missing number is no tune; every value is clamped.
+fn pullback_tune_from_json(txt: &str) -> Option<PullbackTune> {
+    let v: serde_json::Value = serde_json::from_str(txt).ok()?;
+    let p = v.get("params")?;
+    let num = |k: &str, lo: f64, hi: f64| p.get(k).and_then(|x| x.as_f64()).filter(|x| x.is_finite()).map(|x| x.clamp(lo, hi));
+    Some(PullbackTune { version: hermes_version(&v), min_lead: num("lead_pct", 0.25, 0.45)? / 100.0, max_price: num("max_ask_c", 80.0, 90.0)? / 100.0, min_secs: num("min_secs", 120.0, 300.0)? })
+}
+
+/// The HUD rows for Hermes's pullback tune and its findings: one per file version, told once. `told` is the pair of
+/// versions already reported and is updated in place.
+fn hermes_rows(ptune: Option<&str>, findings: Option<&str>, told: &mut (String, String)) -> Vec<serde_json::Value> {
+    let row = |title: &str, subtitle: String, message: String| json!({ "kind": "learn", "source": "bot", "title": title, "subtitle": subtitle, "message": message });
+    let mut out = Vec::new();
+    if let Some((v, t)) = ptune.and_then(|x| serde_json::from_str::<serde_json::Value>(x).ok()).and_then(|v| pullback_tune_from_json(&v.to_string()).map(|t| (v, t))) {
+        if t.version != told.0 {
+            out.push(row("pullback", format!("Hermes set the live pullback: BTC {:.2}% past the strike, asks up to {:.0}c, down to {:.0} s left", t.min_lead * 100.0, t.max_price * 100.0, t.min_secs), format!("{} | replay: {}", hermes_text(v.get("why"), 200), hermes_text(v.get("replay"), 300))));
+            told.0 = t.version;
+        }
+    }
+    if let Some(v) = findings.and_then(|x| serde_json::from_str::<serde_json::Value>(x).ok()) {
+        let version = hermes_version(&v);
+        if version != told.1 {
+            for item in v.get("items").and_then(|x| x.as_array()).map(|a| a.iter().take(8).collect::<Vec<_>>()).unwrap_or_default() {
+                let headline = hermes_text(item.get("headline"), 140);
+                if !headline.is_empty() {
+                    out.push(row("finding", headline, hermes_text(item.get("evidence"), 500)));
+                }
+            }
+            told.1 = version;
+        }
+    }
+    out
 }
 
 /// What the comeback idea buys at this quote: the trailing side asking 10c to 49c that the walk rates 10c or more
@@ -2273,7 +2334,14 @@ async fn run_window(
     if let Some(s) = &ctx.supa {
         let tune = fs::read_to_string(env::var("HERMES_TUNE_PATH").unwrap_or_else(|_| HERMES_TUNE_PATH.into())).ok();
         let notes = ctx.learn.lock().unwrap().notes(fs::read_to_string("adaptive.json").ok().as_deref(), tune.as_deref(), &rules_line());
-        for mut note in notes {
+        let read = |var: &str, path: &str| fs::read_to_string(env::var(var).unwrap_or_else(|_| path.into())).ok();
+        let was: (String, String) = fs::read_to_string(HERMES_TOLD_PATH).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let mut told = was.clone();
+        let from_hermes = hermes_rows(read("PULLBACK_TUNE_PATH", PULLBACK_TUNE_PATH).as_deref(), read("HERMES_FINDINGS_PATH", HERMES_FINDINGS_PATH).as_deref(), &mut told);
+        if told != was {
+            let _ = fs::write(HERMES_TOLD_PATH, json!(told).to_string());
+        }
+        for mut note in notes.into_iter().chain(from_hermes) {
             note["mode"] = json!(ctx.mode_label());
             note["live"] = json!(ctx.is_live());
             s.event(note);
@@ -2300,6 +2368,11 @@ async fn run_window(
     if let Some(t) = &hermes {
         println!("[HERMES] {} | rule (live with HERMES_LIVE), tune {}: {:.0}c+ of edge on asks {:.0}c to {:.0}c, {:.0}s to {:.0}s left, {} a side, skip above {:.2} of the hour's range, stake x{:.1} on a strong turn, turn {}, quiet hours {:?}", ticker, t.version, t.min_edge * 100.0, t.min_price * 100.0, t.max_price * 100.0, t.min_secs, t.max_secs, t.max_per_side, t.skip_range_pos, t.strong_mult, if t.need_turn { "needed" } else { "not needed" }, t.quiet_hours);
     }
+    let ptune = fs::read_to_string(env::var("PULLBACK_TUNE_PATH").unwrap_or_else(|_| PULLBACK_TUNE_PATH.into())).ok().and_then(|t| pullback_tune_from_json(&t)).filter(|_| HERMES_PULLBACK_LIVE);
+    if let Some(t) = &ptune {
+        println!("[HERMES] {} | live pullback tune {}: BTC {:.2}% past the strike, asks up to {:.0}c, down to {:.0}s left", ticker, t.version, t.min_lead * 100.0, t.max_price * 100.0, t.min_secs);
+    }
+    let (lead_max_price, lead_min_secs, lead_min) = ptune.as_ref().map_or((LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT, LEADER_MIN_LEAD), |t| (t.max_price, t.min_secs, t.min_lead));
     let mut hermes_last: Option<i64> = None;
     let mut hermes_n: (u32, u32) = (0, 0);
     let mut crosses: (Option<bool>, u32) = (None, 0);
@@ -2567,7 +2640,7 @@ async fn run_window(
         if let Some((bid, ask)) = yes_bid.zip(yes_ask) {
             let (sigma, range) = { let v = ctx.vol.lock().unwrap(); (v.sigma_per_sec_over(now, IDEA_VOL_MINUTES, IDEA_MIN_RETURNS), v.range_over(now, PULLBACK_RANGE_MINUTES, PULLBACK_MIN_CLOSES)) };
             let risk = ctx.mode().name == "RISK";
-            let lead = leader(bid, ask, spot, strike, rem, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT, if risk { RISK_LEADER_MIN_LEAD } else { LEADER_MIN_LEAD });
+            let lead = leader(bid, ask, spot, strike, rem, lead_max_price, lead_min_secs, if risk { RISK_LEADER_MIN_LEAD.min(lead_min) } else { lead_min });
             let avg = ctx.vol.lock().unwrap().mean_close(now, PULLBACK_AVG_MINUTES, PULLBACK_AVG_MIN_CLOSES);
             let pullback = lead.filter(|(side, _)| pullback_ok(*side, spot, strike, rem, avg)).and_then(|(side, price)| range.and_then(|(lo, hi)| range_position(side, spot, lo, hi)).filter(|p| *p < PULLBACK_MAX_POS).map(|p| (side, price, format!("{:.0}% up its 15-minute range", p * 100.0))));
             let p_yes = sigma.and_then(|s| walk_p_yes(spot, strike, rem, s));
@@ -3766,6 +3839,25 @@ mod tests {
         assert!(comeback_entry_in(0.24, 0.25, 49_950.0, 50_000.0, 480.0, sigma, 1.0, 0.10, 0.10, 0.29).is_some());
         assert!(comeback_entry_in(0.24, 0.25, 49_950.0, 50_000.0, 480.0, sigma, 1.0, 0.10, 0.26, 0.29).is_none(), "under the band's floor");
         assert_eq!(comeback_setup_at(Side::Yes, 49_900.0, Some((49_000.0, 50_000.0)), None, Some(1), None, None, None, 1.01), (false, 0), "a skip line above 1 never skips");
+    }
+
+    #[test]
+    fn hermes_pullback_tune_is_clamped_and_its_rows_are_told_once() {
+        let txt = r#"{"version":"20261208-21","params":{"lead_pct":0.35,"max_ask_c":85,"min_secs":180},"why":"quiet tape","replay":"200 trades, 91% won"}"#;
+        let t = pullback_tune_from_json(txt).unwrap();
+        assert!((t.min_lead - 0.0035).abs() < 1e-9 && (t.max_price - 0.85).abs() < 1e-9 && t.min_secs == 180.0 && t.version == "20261208-21");
+        let wild = pullback_tune_from_json(&txt.replace("0.35", "0.01").replace("85", "99").replace("180", "5")).unwrap();
+        assert!((wild.min_lead - 0.0025).abs() < 1e-9 && (wild.max_price - 0.90).abs() < 1e-9 && wild.min_secs == 120.0, "values outside the bounds are clamped");
+        assert!(pullback_tune_from_json(&txt.replace("\"min_secs\":180", "\"x\":1")).is_none() && pullback_tune_from_json("not json").is_none());
+        let findings = r#"{"version":"20261208-22","items":[{"headline":"Leads hold better after 20:00 UTC","evidence":"61 windows"},{"headline":""},{"headline":"x\ny"}]}"#;
+        let mut told = (String::new(), String::new());
+        let rows = hermes_rows(Some(txt), Some(findings), &mut told);
+        let heads: Vec<String> = rows.iter().map(|r| format!("{}: {}", r["title"].as_str().unwrap(), r["subtitle"].as_str().unwrap())).collect();
+        assert_eq!(heads, ["pullback: Hermes set the live pullback: BTC 0.35% past the strike, asks up to 85c, down to 180 s left", "finding: Leads hold better after 20:00 UTC", "finding: x y"]);
+        assert_eq!(rows[0]["message"], "quiet tape | replay: 200 trades, 91% won");
+        assert_eq!(told, ("20261208-21".to_string(), "20261208-22".to_string()));
+        assert!(hermes_rows(Some(txt), Some(findings), &mut told).is_empty(), "a version is told once");
+        assert!(hermes_rows(None, Some("{"), &mut told).is_empty());
     }
 
     #[test]

@@ -39,6 +39,29 @@ const SCORES = JSON.stringify([
   },
 ]);
 
+it('shows the latest run of Hermes findings and its pullback tune', () => {
+  const log = learningLog([
+    learn(600, 'finding', 'Old finding', 'from the run before'),
+    learn(1320, 'finding', 'Leads hold after 20:00 UTC', '61 windows | 93% won'),
+    learn(1320, 'finding', 'Thin books lose', '40 windows'),
+    learn(
+      1320,
+      'pullback',
+      'Hermes set the live pullback: BTC 0.35% past the strike',
+      'quiet tape | replay: 91% won',
+    ),
+  ]);
+  expect(log.findings.map((f) => f.headline).sort()).toEqual([
+    'Leads hold after 20:00 UTC',
+    'Thin books lose',
+  ]);
+  expect(log.findings.find((f) => f.headline.startsWith('Leads'))?.evidence).toBe(
+    '61 windows; 93% won',
+  );
+  expect(log.pullbackTune?.evidence).toBe('quiet tape; replay: 91% won');
+  expect(log.tune).toBeNull();
+});
+
 describe('learningLog', () => {
   const log = learningLog([
     learn(0, 'rules', 'Rules in force', 'Stake flat | Every position holds to the close'),

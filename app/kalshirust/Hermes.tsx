@@ -12,11 +12,13 @@ const TOPIC: Record<LearnTopic, string> = {
   proven: 'Proven',
   hermes: 'Hermes',
   rules: 'Rules',
+  pullback: 'Hermes',
+  finding: 'Hermes',
 };
 const LOG_ROWS = 60;
 
 export default function Hermes({ learning }: { learning: Learning }) {
-  const { notes, decisions, rules, scorecard, tune } = learning;
+  const { notes, decisions, rules, scorecard, tune, findings, pullbackTune } = learning;
   const proven = scorecard.filter((s) => s.proven).length;
   const real = scorecard.filter((s) => s.real);
   const realNet = real.reduce((sum, s) => sum + s.pnlCents, 0);
@@ -63,6 +65,36 @@ export default function Hermes({ learning }: { learning: Learning }) {
           value={<span className="text-base">{notes[0] ? hst(notes[0].at) : '—'}</span>}
           sub={notes[0]?.headline}
         />
+      </div>
+
+      <div>
+        <SubHead>Hermes&apos;s latest findings</SubHead>
+        {findings.length > 0 ? (
+          <>
+            <p className="mt-1 text-[11px] text-white/50">
+              From its research run reported {hst(findings[0].at)}. Hermes studies the bot&apos;s
+              quotes and trades every 12 hours.
+            </p>
+            <ul className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
+              {findings.map((f) => (
+                <li key={f.id} className="glass-panel rounded-lg px-3 py-2">
+                  <div className="text-white/90">{f.headline}</div>
+                  {f.evidence && <div className="mt-1 text-xs text-white/60">{f.evidence}</div>}
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : (
+          <p className="mt-2 text-sm text-white/60">
+            Hermes has not reported a run on this record yet. Its findings appear here after each
+            12-hour research run.
+          </p>
+        )}
+        <p className="mt-3 text-xs text-white/60">
+          {pullbackTune
+            ? pullbackTune.headline + ' (' + hst(pullbackTune.at) + '). ' + pullbackTune.evidence
+            : 'Hermes has not changed the live pullback: the bot runs its built-in numbers. Hermes may move the lead (0.25% to 0.45%), the highest ask (80c to 90c) and the latest entry (2 to 5 minutes left) when a change passes the replay gates.'}
+        </p>
       </div>
 
       {rules.length > 0 && (

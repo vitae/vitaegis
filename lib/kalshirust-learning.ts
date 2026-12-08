@@ -1,7 +1,7 @@
 import type { KalshirustEvent } from './kalshirust';
 
 /** What a `kind: 'learn'` row is about: the bot writes one whenever what it has learned changes. */
-export type LearnTopic = 'tuner' | 'proven' | 'hermes' | 'rules';
+export type LearnTopic = 'tuner' | 'proven' | 'hermes' | 'rules' | 'pullback' | 'finding';
 
 export interface LearnNote {
   id: string;
@@ -36,12 +36,18 @@ export interface Learning {
   scorecardAt: string | null;
   windowsReplayed: number | null;
   tune: { version: string; at: string; params: [string, string][] } | null;
+  /** What Hermes reported on its latest research run, in its own order. */
+  findings: LearnNote[];
+  /** Hermes's tune of the live pullback, when one is in force. */
+  pullbackTune: LearnNote | null;
 }
 
 /** Windows of its own record a rule needs before the tuner will call it proven. */
 export const PROVEN_WINDOWS = 50;
 
-const TOPICS: LearnTopic[] = ['tuner', 'proven', 'hermes', 'rules'];
+const TOPICS: LearnTopic[] = ['tuner', 'proven', 'hermes', 'rules', 'pullback', 'finding'];
+/** Findings from one run reach the table within seconds of each other. */
+const FINDINGS_BATCH_MS = 5 * 60_000;
 const subject = (headline: string) => headline.replace(/ (on|off)$/, '');
 
 function parse(text: string | null): unknown {
@@ -113,6 +119,8 @@ export function learningLog(events: KalshirustEvent[]): Learning {
   const rulesRow = rows.find((e) => e.title === 'rules');
   const tuneRow = rows.find((e) => e.title === 'hermes');
   const version = tuneRow?.subtitle?.match(/tune (\S+) in force/)?.[1];
+  const found = notes.filter((n) => n.topic === 'finding');
+  const latest = found[0] ? Date.parse(found[0].at) : 0;
 
   return {
     notes,
@@ -128,5 +136,7 @@ export function learningLog(events: KalshirustEvent[]): Learning {
       tuneRow && version
         ? { version, at: tuneRow.created_at, params: paramsOf(tuneRow.message) }
         : null,
+    findings: found.filter((n) => latest - Date.parse(n.at) <= FINDINGS_BATCH_MS).reverse(),
+    pullbackTune: notes.find((n) => n.topic === 'pullback') ?? null,
   };
 }

@@ -17,6 +17,14 @@ case "$cmd" in
     # A proposal for the bot's hermes paper rule: scored and gated by tune.js, written to the bot's tune file only if accepted.
     ulimit -t 300 -u 64
     cd "$R" && head -c 4096 | flock -w 120 "$R/.lock" nice -n 19 timeout 300 node --max-old-space-size=300 tune.js ;;
+  ptune)
+    # A proposal for the bot's LIVE pullback (lead, highest ask, latest entry): scored and gated by ptune.js on whole days.
+    ulimit -t 300 -u 64
+    cd "$R" && head -c 4096 | flock -w 120 "$R/.lock" nice -n 19 timeout 300 node --max-old-space-size=400 ptune.js ;;
+  findings)
+    # What Hermes found this run, for the HUD's Hermes section: {"items": [{"headline", "evidence"}]} on stdin.
+    cd "$R" && head -c 16384 | nice -n 19 timeout 60 node --max-old-space-size=200 ptune.js findings ;;
+  pstatus) cd "$R" && nice -n 19 node --max-old-space-size=200 ptune.js status ;;
   log) tail -n 200 "$R/learn.log" 2>/dev/null || echo "no runs logged yet; cron runs at :07" ;;
   data) tar czf - -C "$R" quotes.csv closes.csv candles.csv ;;
   pull) tar czf - -C "$W" --exclude='*.csv' --exclude='features.json' --exclude='*.log' --exclude='*.gz' --exclude='data' HERMES.md STRATEGY.md Cargo.toml Cargo.lock src research ;;
@@ -26,5 +34,5 @@ case "$cmd" in
     node -e 'const r=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));if(!Array.isArray(r)||!r.length||!r.every(x=>typeof x.name==="string"&&typeof x.expr==="string")){console.error("rules must be a JSON array of {name, expr}");process.exit(2)}' "$T/rules.json"
     ulimit -t 900 -u 64
     cd "$R" && nice -n 19 timeout 900 node --max-old-space-size=300 backtest.js --rules "$T/rules.json" ;;
-  *) echo "usage: report | trades | status | tune (proposal JSON on stdin) | score (rules JSON on stdin) | data | pull | export | log" >&2; exit 64 ;;
+  *) echo "usage: report | trades | status | tune (proposal JSON on stdin) | ptune (live pullback proposal on stdin) | findings (JSON on stdin) | pstatus | score (rules JSON on stdin) | data | pull | export | log" >&2; exit 64 ;;
 esac

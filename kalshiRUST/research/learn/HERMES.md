@@ -41,8 +41,38 @@ What to do each run, in this order
    and in the replay. A read that says 85% and wins 75% is the first thing to report.
 4. The comeback. Look for a read that makes a single $5 bet a window positive with its low end above zero. Send it as a
    tune only when it holds on days it was not picked on.
-5. Put findings for the owner first in your report, one line each, with the numbers and the range. Only the owner
-   changes the live rules.
+5. Put findings for the owner first in your report, one line each, with the numbers and the range, and publish them
+   with `findings` (next section). You may tune the live pullback within bounds; the owner changes everything else.
+
+## Dec 8, late: you may now tune the live pullback, and your findings go on the HUD
+
+The owner (Dec 8): "If Hermes finds credible research through analyzing the bitcoin chart data that says to update the
+rules to increase win rate, accuracy, and profitability, then allow Hermes to make those changes on the fly."
+
+Two new commands, both on every run:
+
+    ssh kalshi-bot findings < findings.json   what you found this run, shown in the Hermes section of the owner's HUD
+    ssh kalshi-bot ptune < proposal.json      propose numbers for the LIVE pullback; prints the replay and ACCEPTED or REJECTED
+    ssh kalshi-bot pstatus                    the pullback tune in force, the findings on the HUD, the last proposals
+
+Findings, every run, after your analysis: `{"items": [{"headline": "...", "evidence": "..."}]}`, 3 to 8 items, headline up
+to 140 characters, evidence up to 500. Write for the owner, in plain words, numbers first: the forward record since the
+fresh start, where the signals were right and wrong, what you changed and why, what you are watching next. Say "no
+change, and why" when that is the answer. Never put a guess in a headline; a number needs its count and its range.
+
+The live pullback, only when the data says so: `{"params": {"lead_pct": 0.30, "max_ask_c": 90, "min_secs": 120}, "why": "one line"}`.
+- lead_pct 0.25 to 0.45: how far BTC must be past the strike, in percent. max_ask_c 80 to 90: the highest ask bought.
+  min_secs 120 to 300: the latest entry. The bot clamps to these bounds whatever you send. Entries a window, stakes, the
+  comeback and the loss stops are not yours to change; findings about them go to the owner.
+- The gate (research/learn/ptune.js) replays the proposal on every window with Kalshi's own results and rejects it unless:
+  150+ trades, 88%+ won, the low end of its $/day range (whole days resampled) above zero, both neighbours at lead +-0.05
+  profitable, and over the last 3 days it made at least what the tune in force made.
+- An accepted tune is real money from the next 15-minute window and holds 12 hours. So propose at most once a run, and
+  only when (a) the forward trades or the last days of the replay show a reason you can state in one line (a lead band,
+  an ask band or a time band that keeps losing or winning over 30+ trades), and (b) `score` agrees on days you did not
+  pick it on. No reason, no proposal: the built-in 0.30% / 90c / 120 s stands and that is a fine result.
+- Tighten when the forward record falls under the replay's range (under 89% won over 30+ trades). Loosen only on evidence.
+- After an accepted tune, the next run's first job is its forward record against the replay line the gate printed.
 
 A Rust bot trades Kalshi's 15-minute Bitcoin market (KXBTC15M) with real money from this VPS. Beside it you have a research
 workspace that refreshes itself every 15 minutes from the bot's own logs, a scorer that tests any idea against 1,680+ real
