@@ -228,6 +228,11 @@ const COMEBACK_WINDOW_SHARE: f64 = 0.5;
 /// Dec 8, the owner: a comeback wins rarely, so a real one stakes at most this, once a window across the comeback
 /// rules. At 10c to 29c a $5 loss is the whole risk and a win pays $12 to $45.
 const COMEBACK_REAL_MAX_DOLLARS: f64 = 5.0;
+/// Dec 8: a real comeback also needs an ask of 20c or more and BTC within 0.15% of the strike. One $5 bet a window
+/// on every trailing side at 10c to 29c, 22 days on Kalshi's results, whole days resampled: asks under 20c won 15%
+/// and lost $1,343 [-1,988 to -719]; BTC over 0.15% away won 19% and lost $662 [-1,264 to -79]. Paper keeps both.
+const COMEBACK_REAL_MIN_PRICE: f64 = 0.20;
+const COMEBACK_REAL_MAX_DIST: f64 = 0.0015;
 /// What is left of that cap after `spent`. A stake is shrunk to it, not skipped: a Kelly stake can be larger than the cap.
 fn comeback_window_room(spent: f64, balance: f64, daily_stop: f64) -> f64 {
     let cap = COMEBACK_WINDOW_SHARE * balance;
@@ -828,6 +833,9 @@ async fn comeback_rule_live(ctx: &Arc<Ctx>, rule: &'static str, ticker: &str, st
     let balance = *ctx.balance.lock().unwrap();
     let kelly = if comeback_near(spot, strike) { ctx.comeback_kelly } else { 0.0 };
     if *comeback_spent > 0.0 {
+        return;
+    }
+    if edge.price < COMEBACK_REAL_MIN_PRICE - 1e-9 || (spot / strike - 1.0).abs() > COMEBACK_REAL_MAX_DIST {
         return;
     }
     let dollars = (comeback_stake(live_stake(ctx.mode().max_order_dollars, true, ctx.stake_fraction, balance), kelly, p_side, edge.price, balance, true) * mult).min(COMEBACK_REAL_MAX_DOLLARS);
