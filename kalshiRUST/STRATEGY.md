@@ -655,3 +655,25 @@ per-exchange balance and, if exchange 2 holds under TOPUP_FLOOR_DOLLARS, calls P
 fill it to TOPUP_TARGET_DOLLARS. It never moves more than exchange 0 holds or more than TOPUP_DAILY_CAP_DOLLARS in a
 UTC day, nor under $1. Each transfer is a line in topups.jsonl (keeps the daily cap across restarts), a [TOPUP] log
 line and a HUD status row. Off by default; the amounts are the owner's to set.
+
+## Dec 8: every rule live, the losing paper rules removed
+
+The 02:30 UTC window (4:30 to 4:45 PM Hawaii) on Dec 8: BTC opened 0.5% over the strike, the live chart rule bought
+YES 17 at 82c, then BTC fell back through the strike and closed under it. comeback8 and hermes bought NO 8 times each at
+10c to 22c on paper (+$340 and +$285 net; the "$631" on the HUD is both, before fees). None of it was live: the chart
+rule's YES held the window's side, `mirror_live`'s 60% win-chance floor can never pass a 19% to 33% comeback, Hermes had
+no live switch, and the balance was $1.78 to $4 that evening. Replay of comeback8 on Supabase quotes Nov 2 to Dec 8 (332
+windows with entries, $5 a leg, no multipliers, fill at the ask): 910 legs, 32% won, +$2,895; train +$1,618, test
++$1,277; 98 of 332 windows profitable, worst -$41.88. "Big early lead, then a reversal" did no better than other comeback
+windows.
+
+The owner: "I want all trades to be live, no more paper trades" and "whichever paper trades have proven losses, remove
+the rules that profit the least". Paper records since Nov (settle rows, source shadow): comeback8 +$392 (13), hermes
++$351 (13), comeback +$110 (105), chart +$25.70 (42), pullback +$23.68 (68), fav-ask +$2.56 (31), fav-bid +$2.48 (30),
+late -$10.44 (19), onecross -$21.47 (26). Removed: onecross and late (losses), and the favourite's paper/mirror pair
+(the two smallest profits; the live early-favourite rule is untouched). Live: comeback8 and hermes through
+`comeback_rule_live` (own 8c / tuned edge, no 60% floor), and `mirror_live` lost its 60% floor, its after-fee check and
+its one-side-a-window guard, so chart and pullback trade every signal. The live comeback no longer skips a side another
+rule holds. Each rule still never buys against its own side in a window. Guards kept: funded balance, $50 daily and
+$100 total stop, the ledger, per-rule caps and the 95c take-profit. Known gap: the daily stop is undercounting (7 fills
+missed on Dec 7), and three comeback rules can now stack on the same window.

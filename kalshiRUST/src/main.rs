@@ -168,8 +168,9 @@ const COMEBACK_LIVE: bool = true;
 /// shares the live rule's skip and stake rules below, so the only difference between them is the edge asked.
 const COMEBACK8_MIN_EDGE: f64 = 0.08;
 const COMEBACK8_MAX_PRICE: f64 = 0.29;
-/// comeback8 trades live through `comeback8_live` (Dec 8); false puts it back to paper only.
+/// comeback8 and Hermes's rule trade live through `comeback_rule_live` (Dec 8); false puts each back to paper only.
 const COMEBACK8_LIVE: bool = true;
+const HERMES_LIVE: bool = true;
 /// Dec 7 study of the comeback's entries over 1,686 windows (train, test and the last 7 days agree on each point).
 /// Asks of 30c to 49c lost on both halves (-$8 then -$82) and are out of both comeback rules: the same money on a
 /// third fewer trades. BTC in the top fifth of its 60-minute range against the trade lost on both halves (-$50, -$38)
@@ -212,8 +213,8 @@ const COMEBACK_TWO_SIGN_STAKE_MULT: f64 = 5.0;
 const COMEBACK_KELLY_DEFAULT: f64 = 0.25;
 /// Hermes's paper rule: the comeback with constants Hermes (the research agent on the other box) last got past the
 /// replay gates in `research/learn/tune.js`. The file is written by the unprivileged `hermes` user on this box, read at
-/// the start of every window, and every value is clamped here whatever the file says. Paper only (rule "hermes"): it
-/// has no live switch, so the worst a bad tune can do is a bad paper record. No file, no rule.
+/// the start of every window, and every value is clamped here whatever the file says. Live since Dec 8 at the owner's
+/// direction (HERMES_LIVE): a bad tune now costs real money, bounded by the clamps and the daily stop. No file, no rule.
 const HERMES_TUNE_PATH: &str = "/var/lib/kalshirust-hermes/tune.json";
 /// Three paper ideas from the Dec 6 study of 896 leader entries (Supabase quotes Nov 2 to Dec 6, picked on Nov 2-20,
 /// scored on Nov 20-Dec 6, $5 at the ask plus 1c, after fees). The leader is the side asking 55c to 80c with BTC
@@ -238,10 +239,6 @@ const PULLBACK_MIN_CLOSES: usize = 10;
 const PULLBACK_MAX_POS: f64 = 0.9;
 /// A strike cross counts once BTC is this far past the strike on the other side, so jitter at the strike is not a cross.
 const CROSS_BAND: f64 = 0.0002;
-const LATE_MIN_SECS_LEFT: f64 = 75.0;
-const LATE_MAX_SECS_LEFT: f64 = 240.0;
-const LATE_MIN_Z: f64 = 2.0;
-const LATE_MAX_ASK: f64 = 0.98;
 const IDEA_VOL_MINUTES: i64 = 15;
 const IDEA_MIN_RETURNS: usize = 12;
 const IDEA_REPEAT_SECS: i64 = 15;
@@ -569,18 +566,15 @@ fn live_stake(max: f64, live: bool, fraction: f64, balance: f64) -> f64 {
 /// Every paper idea also trades for real (Dec 7, at the owner's direction: everything from now on is a live trade, with
 /// the paper records kept alongside). After a rule's paper record, `mirror_live` buys the same side at the same price
 /// with the live stake (`live_stake`, times the rule's multiplier) under the live run's guards: the account funded, the
-/// daily stop, the ledger open, and never against a side already held in the window. Each idea keeps its own cap on
+/// daily stop and the ledger open. Each idea keeps its own cap on
 /// entries a window (one look, one a side, or IDEA_WINDOW_DOLLARS), so like the live comeback it is not held to the
-/// mode's bets a window, which was written for one rule. Hermes's rule stays paper: its constants come from a file an
-/// unprivileged user writes. Off, the ideas are paper only, as before.
-/// The owner's rule for the real money (Dec 7): skip a window with no likely win, and double or triple down on a likely
-/// one. An idea goes live only when the walk gives its side IDEAS_LIVE_MIN_P or more and the ask still pays after the
-/// fee; from IDEAS_LIVE_DOUBLE_P the stake doubles and from IDEAS_LIVE_TRIPLE_P it triples (or the rule's own
-/// multiplier, whichever is larger). The leader ideas may also pass their window cost cap on a triple-tier read
+/// mode's bets a window, which was written for one rule. Off, the ideas are paper only, as before.
+/// Dec 8, the owner: every trade live, no paper-only trades. The 60% win-chance floor, the after-fee check and the
+/// one-side-a-window guard are gone from the mirror; each rule's own entry conditions decide. From IDEAS_LIVE_DOUBLE_P
+/// the stake doubles and from IDEAS_LIVE_TRIPLE_P it triples (or the rule's own multiplier, whichever is larger). The leader ideas may also pass their window cost cap on a triple-tier read
 /// (`idea_due`, three times IDEA_WINDOW_DOLLARS). The walk is a coin flip near the strike and the ask is sharper than it
 /// by 1c to 2c (STRATEGY.md, Dec 7 calibration), so these tiers are the place to tune as the live record comes in.
 const IDEAS_LIVE: bool = true;
-const IDEAS_LIVE_MIN_P: f64 = 0.60;
 const IDEAS_LIVE_DOUBLE_P: f64 = 0.75;
 const IDEAS_LIVE_TRIPLE_P: f64 = 0.85;
 
@@ -594,17 +588,9 @@ async fn mirror_live(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, s
     if !(IDEAS_LIVE && ctx.is_live() && ctx.funded()) || !(0.01..=0.99).contains(&price) {
         return;
     }
-    if window_side.map_or(false, |w| w != side.as_str()) {
-        println!("[LIVE] {} | {} {} @ {:.0}c is against the side already held this window, skipped", ticker, rule, side.as_str().to_uppercase(), price * 100.0);
-        return;
-    }
     let p_side = p_win.unwrap_or(price);
     let p_yes = match side { Side::Yes => p_side, Side::No => 1.0 - p_side };
     let edge = models::Edge { side, price, cents: models::ev_cents(p_yes, side, price), p_yes };
-    if p_side < IDEAS_LIVE_MIN_P || edge.cents <= 0.0 {
-        println!("[LIVE] {} | {} {} @ {:.0}c stays paper: win chance {:.0}%, {:+.1}c a contract after the fee", ticker, rule, side.as_str().to_uppercase(), price * 100.0, p_side * 100.0, edge.cents);
-        return;
-    }
     let mult = mult.max(confidence_mult(p_side));
     let balance = *ctx.balance.lock().unwrap();
     let dollars = live_stake(ctx.mode().max_order_dollars, true, ctx.stake_fraction, balance) * mult;
@@ -613,20 +599,20 @@ async fn mirror_live(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, s
         println!("[LIVE] {} | {} {} @ {:.0}c: no room for a real trade (stake ${:.2}, ledger {})", ticker, rule, side.as_str().to_uppercase(), price * 100.0, dollars, if allowed { "open" } else { "closed" });
         return;
     }
-    if enter(ctx, ticker, strike, close_ts, spot, p_yes, p_yes, 0.0, edge, dollars, &format!("BTC 15 min ({})", rule), rule, &format!("{} | win chance {:.0}% | stake x{:.0}", note, p_side * 100.0, mult)).await {
+    if enter(ctx, ticker, strike, close_ts, spot, p_yes, p_yes, 0.0, edge, dollars, &format!("BTC 15 min ({})", rule), rule, &format!("{} | win chance {:.0}% | stake x{:.0}", note, p_side * 100.0, mult)).await && window_side.is_none() {
         *window_side = Some(side.as_str());
     }
 }
 
-/// comeback8's live leg (Dec 8, at the owner's direction after the 02:30 UTC window, where it made +$340 on paper and
-/// nothing live). A comeback buys the trailing side at 10c to 29c, so `mirror_live`'s 60% win-chance tier can never
+/// The live leg of comeback8 and Hermes's comeback (Dec 8, at the owner's direction after the 02:30 UTC window, where
+/// comeback8 made +$340 on paper and nothing live). A comeback buys the trailing side at 10c to 29c, so `mirror_live`'s 60% win-chance tier can never
 /// pass it; it is gated by its own 8c of edge instead. It may also buy against a side another rule holds in the
 /// window: that is the reversal it exists for. It still never buys against its own side (`same_side_as_held` before
 /// the call), and keeps the funded check, the daily stop, the ledger and the comeback's stake (base, quarter-Kelly near
 /// the strike, times its sign multiplier). It only sets the window's side when no rule has picked one yet.
 #[allow(clippy::too_many_arguments)]
-async fn comeback8_live(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, spot: f64, edge: models::Edge, p_side: f64, note: &str, mult: f64, window_side: &mut Option<&'static str>) {
-    if !(COMEBACK8_LIVE && ctx.is_live() && ctx.funded()) || edge.cents <= 0.0 {
+async fn comeback_rule_live(ctx: &Arc<Ctx>, rule: &'static str, ticker: &str, strike: f64, close_ts: i64, spot: f64, edge: models::Edge, p_side: f64, note: &str, mult: f64, window_side: &mut Option<&'static str>) {
+    if !(ctx.is_live() && ctx.funded()) || edge.cents <= 0.0 {
         return;
     }
     let balance = *ctx.balance.lock().unwrap();
@@ -634,10 +620,10 @@ async fn comeback8_live(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64
     let dollars = comeback_stake(live_stake(ctx.mode().max_order_dollars, true, ctx.stake_fraction, balance), kelly, p_side, edge.price, balance, true) * mult;
     let allowed = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
     if (dollars / edge.price).floor() < 1.0 || !allowed {
-        println!("[LIVE] {} | comeback8 {} @ {:.0}c: no room for a real trade (stake ${:.2}, ledger {})", ticker, edge.side.as_str().to_uppercase(), edge.price * 100.0, dollars, if allowed { "open" } else { "closed" });
+        println!("[LIVE] {} | {} {} @ {:.0}c: no room for a real trade (stake ${:.2}, ledger {})", ticker, rule, edge.side.as_str().to_uppercase(), edge.price * 100.0, dollars, if allowed { "open" } else { "closed" });
         return;
     }
-    if enter(ctx, ticker, strike, close_ts, spot, edge.p_yes, edge.p_yes, 0.0, edge, dollars, "BTC 15 min (comeback8)", "comeback8", note).await && window_side.is_none() {
+    if enter(ctx, ticker, strike, close_ts, spot, edge.p_yes, edge.p_yes, 0.0, edge, dollars, &format!("BTC 15 min ({})", rule), rule, note).await && window_side.is_none() {
         *window_side = Some(edge.side.as_str());
     }
 }
@@ -971,22 +957,6 @@ fn same_side_as_held(held: Option<Side>, side: Side) -> bool {
 /// Whether BTC is close enough to the strike for a strong turn to take the bigger stake (COMEBACK_STRONG_MAX_DIST).
 fn comeback_near(spot: f64, strike: f64) -> bool {
     spot > 0.0 && strike > 0.0 && (spot / strike - 1.0).abs() < COMEBACK_STRONG_MAX_DIST
-}
-
-/// The late idea: the leader asking up to 98c with 75 s to 4 minutes left and BTC LATE_MIN_Z sigmas or more past
-/// the strike its way for the time left. `sigma` is per square-root second.
-fn late_entry(yes_bid: f64, yes_ask: f64, spot: f64, strike: f64, secs_left: f64, sigma: f64) -> Option<(Side, f64)> {
-    if !(spot > 0.0 && strike > 0.0 && sigma > 0.0) || secs_left < LATE_MIN_SECS_LEFT || secs_left > LATE_MAX_SECS_LEFT {
-        return None;
-    }
-    let z = (spot / strike).ln() / (sigma * secs_left.sqrt());
-    if z >= LATE_MIN_Z && yes_ask >= 0.5 && yes_ask <= LATE_MAX_ASK + 1e-9 {
-        Some((Side::Yes, yes_ask))
-    } else if -z >= LATE_MIN_Z && 1.0 - yes_bid >= 0.5 && 1.0 - yes_bid <= LATE_MAX_ASK + 1e-9 {
-        Some((Side::No, 1.0 - yes_bid))
-    } else {
-        None
-    }
 }
 
 /// The walk's chance that YES wins, from BTC's distance to the strike, its volatility per square-root second and
@@ -1834,7 +1804,6 @@ async fn run_window(
     let mut fav_resting: Option<(models::Edge, i64)> = None;
     let mut lag = LagLog::default();
     let probe_dollars: f64 = env::var("PROBE_DOLLARS").ok().and_then(|v| v.parse().ok()).unwrap_or(PROBE_DOLLARS_DEFAULT);
-    let mut shadow_done: std::collections::HashSet<&'static str> = std::collections::HashSet::new();
     let mut comeback_last: Option<i64> = None;
     let mut comeback_n: (u32, u32) = (0, 0);
     let mut comeback_paper_side: Option<Side> = None;
@@ -1844,13 +1813,12 @@ async fn run_window(
     let mut hermes_side: Option<Side> = None;
     let hermes = fs::read_to_string(env::var("HERMES_TUNE_PATH").unwrap_or_else(|_| HERMES_TUNE_PATH.into())).ok().and_then(|t| hermes_tune_from_json(&t));
     if let Some(t) = &hermes {
-        println!("[HERMES] {} | paper rule, tune {}: {:.0}c+ of edge on asks {:.0}c to {:.0}c, {:.0}s to {:.0}s left, {} a side, skip above {:.2} of the hour's range, stake x{:.1} on a strong turn, turn {}, quiet hours {:?}", ticker, t.version, t.min_edge * 100.0, t.min_price * 100.0, t.max_price * 100.0, t.min_secs, t.max_secs, t.max_per_side, t.skip_range_pos, t.strong_mult, if t.need_turn { "needed" } else { "not needed" }, t.quiet_hours);
+        println!("[HERMES] {} | rule (live with HERMES_LIVE), tune {}: {:.0}c+ of edge on asks {:.0}c to {:.0}c, {:.0}s to {:.0}s left, {} a side, skip above {:.2} of the hour's range, stake x{:.1} on a strong turn, turn {}, quiet hours {:?}", ticker, t.version, t.min_edge * 100.0, t.min_price * 100.0, t.max_price * 100.0, t.min_secs, t.max_secs, t.max_per_side, t.skip_range_pos, t.strong_mult, if t.need_turn { "needed" } else { "not needed" }, t.quiet_hours);
     }
     let mut hermes_last: Option<i64> = None;
     let mut hermes_n: (u32, u32) = (0, 0);
     let mut crosses: (Option<bool>, u32) = (None, 0);
     let mut ideas: std::collections::HashMap<&'static str, (Option<i64>, f64, u32)> = std::collections::HashMap::new();
-    let mut shadow_bid: Option<(Side, f64, i64)> = None;
     let mut fav_paper: Option<(models::Edge, f64, i64, String)> = None;
     let mut mid_samples: VecDeque<(i64, f64)> = VecDeque::new();
     let mut falling_logged = false;
@@ -1993,29 +1961,6 @@ async fn run_window(
             }
         }
 
-        // ---- paper trades for the favourite: bought at the ask, and bid for at the resting price ----
-        if rem >= FAV_MIN_SECS_LEFT {
-            if let Some((side, price, ask)) = yes_bid.zip(yes_ask).and_then(|(bid, ask)| fav_quote(bid, ask, rem)) {
-                if shadow_done.insert("fav-ask") {
-                    let note = format!("favourite at the ask | {:.0}s left | bought at {:.0}c", rem, ask * 100.0);
-                    shadow(ctx, &ticker, strike, close_ts, spot, side, ask, adaptive.fav_p_win, "fav-ask", &format!("paper {}", note)).await;
-                    mirror_live(ctx, &ticker, strike, close_ts, spot, side, ask, adaptive.fav_p_win, "fav-ask", &note, 1.0, &mut window_side).await;
-                    shadow_bid = Some((side, price, now + FAV_REST_SECS));
-                }
-            }
-        }
-        if let Some((side, price, deadline)) = shadow_bid {
-            let ask = match side { Side::Yes => yes_ask, Side::No => no_ask };
-            if ask.map_or(false, |a| a <= price + 1e-9) {
-                shadow_bid = None;
-                let note = format!("favourite resting bid | {:.0}s left | filled at {:.0}c when the ask came down to it", rem, price * 100.0);
-                shadow(ctx, &ticker, strike, close_ts, spot, side, price, adaptive.fav_p_win, "fav-bid", &format!("paper {}", note)).await;
-                mirror_live(ctx, &ticker, strike, close_ts, spot, side, price, adaptive.fav_p_win, "fav-bid", &note, 1.0, &mut window_side).await;
-            } else if now >= deadline {
-                shadow_bid = None;
-            }
-        }
-
         // ---- the comeback idea on paper: the trailing side the chart still gives a real chance -------
         let comeback_hour = chrono::Timelike::hour(&chrono::Utc::now());
         let comeback_open = rem >= COMEBACK_MIN_SECS_LEFT && rem <= COMEBACK_MAX_SECS_LEFT && !COMEBACK_QUIET_HOURS_UTC.contains(&comeback_hour);
@@ -2030,8 +1975,8 @@ async fn run_window(
                 let paper = !(COMEBACK_LIVE && ctx.is_live() && ctx.funded());
                 if skip {
                     println!("[COMEBACK] {} | {:.0}s left | {} @ {:.0}c skipped: BTC is in the top fifth of its hour's range against it", ticker, rem, edge.side.as_str().to_uppercase(), edge.price * 100.0);
-                } else if paper && !same_side_as_held(comeback_paper_side, edge.side) {
-                    println!("[COMEBACK] {} | {:.0}s left | paper {} @ {:.0}c is against the side already bought this window, skipped", ticker, rem, edge.side.as_str().to_uppercase(), edge.price * 100.0);
+                } else if !same_side_as_held(comeback_paper_side, edge.side) {
+                    println!("[COMEBACK] {} | {:.0}s left | {} @ {:.0}c is against the side the comeback already bought this window, skipped", ticker, rem, edge.side.as_str().to_uppercase(), edge.price * 100.0);
                 } else if *n < COMEBACK_MAX_PER_SIDE {
                     *n += 1;
                     comeback_last = Some(now);
@@ -2041,9 +1986,8 @@ async fn run_window(
                     if paper {
                         shadow_at(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "comeback", &format!("paper comeback | {}", detail), SHADOW_DOLLARS * mult).await;
                         comeback_paper_side = Some(edge.side);
-                    } else if window_side.map_or(false, |w| w != edge.side.as_str()) {
-                        println!("[COMEBACK] {} | {:.0}s left | {} @ {:.0}c is against the trade already made, skipped", ticker, rem, edge.side.as_str().to_uppercase(), edge.price * 100.0);
                     } else {
+                        comeback_paper_side = Some(edge.side);
                         let balance = *ctx.balance.lock().unwrap();
                         // The comeback repeats inside a window up to its own cap, so it is not held to the mode's bets per window.
                         // The Kelly uplift, like the strong-turn stake, only with BTC near the strike (COMEBACK_STRONG_MAX_DIST).
@@ -2051,7 +1995,7 @@ async fn run_window(
                         let dollars = comeback_stake(live_stake(mode.max_order_dollars, ctx.is_live(), ctx.stake_fraction, balance), kelly, p_side, edge.price, balance, ctx.is_live()) * mult;
                         let allowed = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
                         if (dollars / edge.price).floor() >= 1.0 && allowed {
-                            if enter(ctx, &ticker, strike, close_ts, spot, edge.p_yes, edge.p_yes, 0.0, edge, dollars, "BTC 15 min (comeback)", "comeback", &format!("comeback | {}", detail)).await {
+                            if enter(ctx, &ticker, strike, close_ts, spot, edge.p_yes, edge.p_yes, 0.0, edge, dollars, "BTC 15 min (comeback)", "comeback", &format!("comeback | {}", detail)).await && window_side.is_none() {
                                 window_side = Some(edge.side.as_str());
                             }
                         } else {
@@ -2074,7 +2018,9 @@ async fn run_window(
                     let mult = comeback_mult(signs);
                     let note = format!("comeback8 | {}", comeback_detail(&edge, p_side, *n, signs, mult));
                     shadow_at(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "comeback8", &format!("paper {}", note), SHADOW_DOLLARS * mult).await;
-                    comeback8_live(ctx, &ticker, strike, close_ts, spot, edge, p_side, &note, mult, &mut window_side).await;
+                    if COMEBACK8_LIVE {
+                        comeback_rule_live(ctx, "comeback8", &ticker, strike, close_ts, spot, edge, p_side, &note, mult, &mut window_side).await;
+                    }
                     comeback8_side = Some(edge.side);
                 }
             }
@@ -2101,21 +2047,22 @@ async fn run_window(
                         let mult = if strong { t.strong_mult } else { 1.0 };
                         let note = format!("paper hermes | tune {} | {:.0}s left | chart gives it {:.0}% against an ask of {:.0}c | BTC {:+.3}% from the strike, turned {:+.3}% in the last minute | sigma {:.3}% a minute | entry {} this side{}", t.version, rem, p_side * 100.0, edge.price * 100.0, (spot / strike - 1.0) * 100.0, turn.unwrap_or(0.0) * 100.0, sigma.unwrap_or(0.0) * 60f64.sqrt() * 100.0, n, if strong && mult > 1.0 { format!(" | strong turn, stake x{:.1}", mult) } else { String::new() });
                         shadow_at(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "hermes", &note, SHADOW_DOLLARS * mult).await;
+                        if HERMES_LIVE {
+                            comeback_rule_live(ctx, "hermes", &ticker, strike, close_ts, spot, edge, p_side, note.trim_start_matches("paper "), mult, &mut window_side).await;
+                        }
                     }
                 }
             }
         }
 
-        // ---- paper ideas from the Dec 6 study: pullback, one cross, late -----------------
+        // ---- pullback (Dec 6 study); one cross and late were removed Dec 8 for losing on paper ----
         crosses = track_cross(crosses, spot, strike);
         if let Some((bid, ask)) = yes_bid.zip(yes_ask) {
             let (sigma, range) = { let v = ctx.vol.lock().unwrap(); (v.sigma_per_sec_over(now, IDEA_VOL_MINUTES, IDEA_MIN_RETURNS), v.range_over(now, PULLBACK_RANGE_MINUTES, PULLBACK_MIN_CLOSES)) };
             let lead = leader(bid, ask, spot, strike, rem);
             let pullback = lead.and_then(|(side, price)| range.and_then(|(lo, hi)| range_position(side, spot, lo, hi)).filter(|p| *p < PULLBACK_MAX_POS).map(|p| (side, price, format!("{:.0}% up its 15-minute range", p * 100.0))));
-            let onecross = lead.filter(|_| crosses.1 == 1).map(|(side, price)| (side, price, "BTC crossed the strike once this window".to_string()));
-            let late = sigma.and_then(|s| late_entry(bid, ask, spot, strike, rem, s)).map(|(side, price)| (side, price, "BTC 2+ sigmas past the strike".to_string()));
             let p_yes = sigma.and_then(|s| walk_p_yes(spot, strike, rem, s));
-            for (rule, hit) in [("pullback", pullback), ("onecross", onecross), ("late", late)] {
+            for (rule, hit) in [("pullback", pullback)] {
                 let Some((side, price, why)) = hit else { continue };
                 let ev = p_yes.map(|p| models::ev_cents(p, side, price));
                 let st = ideas.entry(rule).or_insert((None, 0.0, 0));
@@ -3546,17 +3493,6 @@ mod tests {
         assert!((range_position(Side::No, 92.0, 90.0, 100.0).unwrap() - 0.8).abs() < 1e-9);
         assert!((range_position(Side::Yes, 105.0, 90.0, 100.0).unwrap() - 1.0).abs() < 1e-9, "a fresh high is the top");
         assert!(range_position(Side::Yes, 100.0, 100.0, 100.0).is_none());
-    }
-
-    #[test]
-    fn the_late_idea_needs_two_sigmas_and_an_ask_it_can_still_profit_on() {
-        let sigma = 0.0004 / 60f64.sqrt();
-        assert!(matches!(late_entry(0.96, 0.97, 50_200.0, 50_000.0, 180.0, sigma), Some((Side::Yes, _))));
-        assert!(matches!(late_entry(0.03, 0.04, 49_800.0, 50_000.0, 180.0, sigma), Some((Side::No, _))));
-        assert!(late_entry(0.98, 0.99, 50_200.0, 50_000.0, 180.0, sigma).is_none(), "a 99c ask leaves nothing after the extra cent");
-        assert!(late_entry(0.96, 0.97, 50_020.0, 50_000.0, 180.0, sigma).is_none(), "under 2 sigmas");
-        assert!(late_entry(0.96, 0.97, 50_200.0, 50_000.0, 400.0, sigma).is_none(), "too early");
-        assert!(late_entry(0.96, 0.97, 50_200.0, 50_000.0, 60.0, sigma).is_none(), "too late");
     }
 
     #[test]
