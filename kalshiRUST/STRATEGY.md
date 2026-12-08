@@ -895,3 +895,16 @@ tier. It still loses about 1 in 25, and one x3 loss at 95c costs about 20 wins; 
 **Comeback.** The first comeback rule's real buys with BTC 0.6 engine sigmas or more past the strike against it go
 to paper (`COMEBACK_MAX_ENGINE_Z`): 1 of 17 won on paper, its one real one lost $22.89, and the market lost there on
 both halves. comeback8 and Hermes are left alone: their paper record there (11 and 7 entries) is mostly one window.
+
+## Dec 8: speed (rules on every tick, warm order connection)
+
+18:42 UTC, the owner: analyze the chart "in real-time ... with the lowest ms". Measured on the VPS (read-only, Dec 8):
+Kalshi API 4-5 ms a request on a kept connection, 50-57 ms on a new one; signal line to Kalshi's answer median 33 ms,
+p90 51 ms, max 98 ms over 137 signals since Dec 7 (95 filled, 30 no fill, 15 `insufficient_balance`). The lag log
+(1,806 moves of $15+ in a second) shows Kalshi's mid follows BTC by about 0.2c at every mark from 250 ms to 2 s, with
+the book 0-2 ms old: there is no lag to trade, so speed buys no new edge.
+
+What changed: every rule now re-checks on each Coinbase tick or Kalshi book change, at most every 100 ms
+(`EVAL_MIN_GAP`); before, rules outside the last 90 s ran on a 500 ms timer, so a setup and the near-strike check could
+be up to half a second old. The signing key is parsed once, a read every 15 s keeps a Kalshi connection open for the
+next order (`KALSHI_WARM`), and `[LIVE ORDER]` and no-fill lines carry the order's round trip in ms.

@@ -6,6 +6,7 @@ pub mod paper;
 pub mod reconcile;
 pub mod scanner;
 pub mod settle;
+pub mod signer;
 pub mod supa;
 pub mod topup;
 pub mod ufc;

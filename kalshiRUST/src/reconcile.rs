@@ -1,6 +1,5 @@
 /// Kalshi's own records against the bot's: fills and settlements from the exchange, turned into
 /// real-money P&L and compared with the trade book. Read-only: nothing here places or cancels orders.
-use base64::Engine as _;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -294,18 +293,7 @@ pub fn reconcile(fills: &[Fill], settlements: &[Settlement], client_ids: &HashMa
 }
 
 fn sign(pem_path: &str, msg: &str) -> Result<String, String> {
-    let pem = std::fs::read_to_string(pem_path).map_err(|e| e.to_string())?;
-    let clean = pem.lines().filter(|l| !l.starts_with("-----")).collect::<String>();
-    let der = base64::engine::general_purpose::STANDARD.decode(clean).map_err(|e| e.to_string())?;
-    let key = if pem.contains("BEGIN RSA PRIVATE KEY") {
-        ring::signature::RsaKeyPair::from_der(&der)
-    } else {
-        ring::signature::RsaKeyPair::from_pkcs8(&der)
-    }
-    .map_err(|e| format!("{:?}", e))?;
-    let mut sig = vec![0; key.public().modulus_len()];
-    key.sign(&ring::signature::RSA_PSS_SHA256, &ring::rand::SystemRandom::new(), msg.as_bytes(), &mut sig).map_err(|e| format!("{:?}", e))?;
-    Ok(base64::engine::general_purpose::STANDARD.encode(&sig))
+    crate::signer::sign(pem_path, msg)
 }
 
 /// All pages of a signed portfolio listing since `since`.

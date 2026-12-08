@@ -10,7 +10,6 @@ use tokio::sync::Mutex;
 use tokio::time::{sleep, Duration};
 use tokio_tungstenite::tungstenite::handshake::client::Request;
 use tokio_tungstenite::{connect_async, tungstenite::protocol::Message};
-use base64::Engine as _;
 
 use analytics::{ExecutionSignal, KalshiBookTop, KxBtc15mEngine};
 use models::{best_edge, clamp_binding, clamp_prob, prob_above, taker_fee, tradable_price, v2_fill_cost, v2_order_terms, Side};
@@ -532,6 +531,14 @@ const LAG_MOVE_MS: u128 = 1000;
 const LAG_MARKS_MS: [u128; 5] = [250, 500, 1000, 2000, 5000];
 const LAG_COOLDOWN_MS: u128 = 2000;
 const LAG_FILE: &str = "lag_log.jsonl";
+/// Every rule re-checks on each Coinbase tick or Kalshi book change, at most once per EVAL_MIN_GAP; a change that
+/// lands inside the gap is checked when the gap ends. Until Dec 8 the rules before the last 90 seconds ran only on a
+/// 500 ms timer, so a setup could wait up to half a second to be seen. The timer stays as a fallback for a quiet feed.
+const EVAL_MIN_GAP: Duration = Duration::from_millis(100);
+const EVAL_FALLBACK: Duration = Duration::from_millis(500);
+/// Kalshi closes idle connections, and a new one costs about 50 ms of TCP and TLS from the VPS against about 5 ms on
+/// a kept one (measured Dec 8): a light read every KALSHI_WARM keeps one open for the next order.
+const KALSHI_WARM: Duration = Duration::from_secs(15);
 
 struct LagEvent {
     at: Instant,
@@ -1775,7 +1782,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     println!("[+] Kalshi environment: {}", env_type);
 
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(20)).build()?;
+    let client = reqwest::Client::builder().timeout(Duration::from_secs(20)).tcp_nodelay(true).build()?;
     let api_key_id = env::var("KALSHI_API_KEY_ID")?;
     let pem_path = env::var("KALSHI_PRIVATE_KEY_PATH")?;
     let mut live = env::var("LIVE_TRADING").map(|v| v.eq_ignore_ascii_case("true")).unwrap_or(false);
@@ -1923,6 +1930,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 sleep(Duration::from_secs(5)).await;
+            }
+        });
+    }
+
+    // A kept connection to Kalshi for the next order (KALSHI_WARM).
+    {
+        let c = ctx.clone();
+        tokio::spawn(async move {
+            loop {
+                sleep(KALSHI_WARM).await;
+                let _ = c.client.get(format!("{}/exchange/status", c.rest_base)).send().await;
             }
         });
     }
@@ -2387,9 +2405,13 @@ async fn run_window(
     let mut falling_logged = false;
     let mut maker_logged = false;
     let mut calib_marks: Vec<i64> = vec![60, 45, 30, 15, 5];
-    let mut tick = tokio::time::interval(Duration::from_millis(500));
+    let mut tick = tokio::time::interval(EVAL_FALLBACK);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut last_eval = Instant::now().checked_sub(EVAL_MIN_GAP).unwrap_or_else(Instant::now);
+    let mut eval_owed = false;
 
     loop {
+        let owed_at = tokio::time::Instant::from_std(last_eval + EVAL_MIN_GAP);
         let from_feed = tokio::select! {
             msg = read.next() => {
                 match msg {
@@ -2440,6 +2462,7 @@ async fn run_window(
                 }
             }
             _ = tick.tick() => false,
+            _ = tokio::time::sleep_until(owed_at), if eval_owed => false,
             // Coinbase ticks drive the settlement engine: the book lags them by a second or more.
             changed = spot_rx.changed() => { if changed.is_err() { break; } true },
         };
@@ -2459,9 +2482,12 @@ async fn run_window(
             }
         }
         let last_minute = rem <= SETTLE_WINDOW_SECS;
-        if from_feed && !last_minute {
+        if from_feed && !last_minute && last_eval.elapsed() < EVAL_MIN_GAP {
+            eval_owed = true;
             continue;
         }
+        last_eval = Instant::now();
+        eval_owed = false;
         let no_ask = yes_bid.map(|b| 1.0 - b);
         let spot = *spot_rx.borrow();
         let mode = ctx.mode();
@@ -3078,9 +3104,12 @@ async fn enter(
         match edge.side { Side::Yes => p_yes, Side::No => 1.0 - p_yes } * 100.0, edge.cents, note, ctx.mode_label()
     );
     let order_id = if ctx.is_live() {
-        match place_order(ctx, ticker, edge.side, limit, count, &client_order_id, None).await {
+        let sent = Instant::now();
+        let placed = place_order(ctx, ticker, edge.side, limit, count, &client_order_id, None).await;
+        let took_ms = sent.elapsed().as_millis();
+        match placed {
             Ok(fill) if fill.filled <= 0.0 => {
-                println!("[LIVE] order {} got no fill up to {:.1}c (ask was {:.1}c): the book moved, nothing bought", fill.order_id, limit * 100.0, edge.price * 100.0);
+                println!("[LIVE] order {} got no fill up to {:.1}c (ask was {:.1}c): the book moved, nothing bought | {} ms", fill.order_id, limit * 100.0, edge.price * 100.0, took_ms);
                 if let Some(s) = &ctx.supa {
                     s.event(json!({ "kind": "error", "mode": ctx.mode_label(), "live": true, "ticker": ticker, "message": format!("no fill up to {:.1}c, ask was {:.1}c (book moved), nothing bought", limit * 100.0, edge.price * 100.0) }));
                 }
@@ -3096,7 +3125,7 @@ async fn enter(
                     Some(per) => per * fill.filled,
                     None => taker_fee(price) * fill.filled,
                 };
-                println!("[LIVE ORDER] {} filled {:.2} @ {:.2}c, fee ${:.2} -> order {}", ticker, fill.filled, price * 100.0, fee, fill.order_id);
+                println!("[LIVE ORDER] {} filled {:.2} @ {:.2}c, fee ${:.2} -> order {} | {} ms", ticker, fill.filled, price * 100.0, fee, fill.order_id, took_ms);
                 Some(fill.order_id)
             }
             Err(e) => {
@@ -3769,19 +3798,7 @@ async fn post_order(ctx: &Ctx, ticker: &str, terms: (&'static str, String), coun
 }
 
 fn sign_message(pem_path: &str, msg: &str) -> Result<String, Box<dyn std::error::Error>> {
-    let pem = fs::read_to_string(pem_path)?;
-    let clean = pem.lines().filter(|l| !l.starts_with("-----")).collect::<String>();
-    let der = base64::engine::general_purpose::STANDARD.decode(clean)?;
-    let key = if pem.contains("BEGIN RSA PRIVATE KEY") {
-        ring::signature::RsaKeyPair::from_der(&der)
-    } else {
-        ring::signature::RsaKeyPair::from_pkcs8(&der)
-    }
-    .map_err(|e| format!("invalid private key at {}: {:?}", pem_path, e))?;
-    let mut sig = vec![0; key.public().modulus_len()];
-    key.sign(&ring::signature::RSA_PSS_SHA256, &ring::rand::SystemRandom::new(), msg.as_bytes(), &mut sig)
-        .map_err(|e| format!("{:?}", e))?;
-    Ok(base64::engine::general_purpose::STANDARD.encode(&sig))
+    Ok(kalshi_btc_bot::signer::sign(pem_path, msg)?)
 }
 
 #[cfg(test)]
