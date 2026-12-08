@@ -24,12 +24,13 @@ pub struct TopUp {
 }
 
 impl TopUp {
-    /// None unless AUTO_TOPUP=true with a positive daily cap and either a fixed amount or a target at or above the floor.
+    /// None unless AUTO_TOPUP=true with a fixed amount or a target at or above the floor. A daily cap of 0 is no cap
+    /// (Dec 8, the owner: "Remove the daily limit").
     pub fn from_env() -> Option<TopUp> {
         let on = std::env::var("AUTO_TOPUP").map(|v| v.eq_ignore_ascii_case("true")).unwrap_or(false);
         let num = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
         let t = TopUp { floor: num("TOPUP_FLOOR_DOLLARS"), target: num("TOPUP_TARGET_DOLLARS"), daily_cap: num("TOPUP_DAILY_CAP_DOLLARS"), add: num("TOPUP_ADD_DOLLARS") };
-        (on && (t.add > 0.0 || (t.target > 0.0 && t.target >= t.floor)) && t.daily_cap > 0.0).then_some(t)
+        (on && (t.add > 0.0 || (t.target > 0.0 && t.target >= t.floor))).then_some(t)
     }
 
     /// Dollars to move, rounded down to the cent: the fixed amount, or what fills the BTC exchange to the target, limited by the main
@@ -38,9 +39,15 @@ impl TopUp {
         if btc >= self.floor {
             return None;
         }
-        let amount = if self.add > 0.0 { self.add } else { self.target - btc }.min(main).min(self.daily_cap - moved_today);
+        let amount = if self.add > 0.0 { self.add } else { self.target - btc }.min(main);
+        let amount = if self.daily_cap > 0.0 { amount.min(self.daily_cap - moved_today) } else { amount };
         let amount = (amount * 100.0 + 1e-6).floor() / 100.0;
         (amount >= MIN_TRANSFER).then_some(amount)
+    }
+
+    /// The daily cap in words, for the log.
+    pub fn cap_label(&self) -> String {
+        if self.daily_cap > 0.0 { format!("at most ${:.2} a UTC day", self.daily_cap) } else { "no daily limit".to_string() }
     }
 }
 
@@ -121,6 +128,9 @@ mod tests {
         assert_eq!(t.plan(500.0, 3.0, 0.0), Some(49.0), "the amount is fixed, not a fill");
         assert_eq!(t.plan(500.0, 41.42, 49.0), Some(11.0), "what is left of the daily cap");
         assert_eq!(t.plan(20.0, 41.42, 0.0), Some(20.0));
+        let free = TopUp { daily_cap: 0.0, ..t };
+        assert_eq!(free.plan(500.0, 41.42, 980.0), Some(49.0), "a cap of 0 is no cap");
+        assert_eq!(free.cap_label(), "no daily limit");
     }
 
     #[test]

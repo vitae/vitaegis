@@ -1503,7 +1503,7 @@ async fn auto_topup(ctx: &Ctx) {
     let moved = topup::moved_today(topup::LEDGER);
     let Some(dollars) = cfg.plan(main, btc, moved) else {
         if btc < cfg.floor {
-            println!("[TOPUP] Exchange {} holds ${:.2}, under the ${:.2} floor, but nothing can move: ${:.2} on exchange {}, ${:.2} of the ${:.2} daily cap used", BTC_EXCHANGE_INDEX, btc, cfg.floor, main, topup::MAIN_EXCHANGE_INDEX, moved, cfg.daily_cap);
+            println!("[TOPUP] Exchange {} holds ${:.2}, under the ${:.2} floor, but nothing can move: ${:.2} on exchange {}, ${:.2} moved today, {}", BTC_EXCHANGE_INDEX, btc, cfg.floor, main, topup::MAIN_EXCHANGE_INDEX, moved, cfg.cap_label());
         }
         return;
     };
@@ -1513,7 +1513,7 @@ async fn auto_topup(ctx: &Ctx) {
         Ok(r) => {
             let transfer_id = r["transfer_id"].as_str().unwrap_or("unknown");
             topup::record(topup::LEDGER, dollars, topup::MAIN_EXCHANGE_INDEX, BTC_EXCHANGE_INDEX, transfer_id, &id);
-            let msg = format!("Moved ${:.2} from exchange {} to exchange {} (it held ${:.2}); ${:.2} of the ${:.2} daily cap used; transfer {}", dollars, topup::MAIN_EXCHANGE_INDEX, BTC_EXCHANGE_INDEX, btc, moved + dollars, cfg.daily_cap, transfer_id);
+            let msg = format!("Moved ${:.2} from exchange {} to exchange {} (it held ${:.2}); ${:.2} moved today, {}; transfer {}", dollars, topup::MAIN_EXCHANGE_INDEX, BTC_EXCHANGE_INDEX, btc, moved + dollars, cfg.cap_label(), transfer_id);
             println!("[TOPUP] {}", msg);
             if let Some(s) = &ctx.supa {
                 s.event(json!({ "kind": "status", "source": "bot", "mode": ctx.mode_label(), "live": ctx.is_live(), "seconds_to_close": 0, "message": msg }));
@@ -1695,8 +1695,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         learn: Default::default(),
     });
     match &ctx.topup {
-        Some(t) if t.add > 0.0 => println!("[TOPUP] On: when exchange {} holds under ${:.2}, move ${:.2} from exchange {}; at most ${:.2} a UTC day (${:.2} moved today)", BTC_EXCHANGE_INDEX, t.floor, t.add, topup::MAIN_EXCHANGE_INDEX, t.daily_cap, topup::moved_today(topup::LEDGER)),
-        Some(t) => println!("[TOPUP] On: when exchange {} holds under ${:.2}, move up to ${:.2} from exchange {} to fill it to ${:.2}; at most ${:.2} a UTC day (${:.2} moved today)", BTC_EXCHANGE_INDEX, t.floor, t.target, topup::MAIN_EXCHANGE_INDEX, t.target, t.daily_cap, topup::moved_today(topup::LEDGER)),
+        Some(t) if t.add > 0.0 => println!("[TOPUP] On: when exchange {} holds under ${:.2}, move ${:.2} from exchange {}; {} (${:.2} moved today)", BTC_EXCHANGE_INDEX, t.floor, t.add, topup::MAIN_EXCHANGE_INDEX, t.cap_label(), topup::moved_today(topup::LEDGER)),
+        Some(t) => println!("[TOPUP] On: when exchange {} holds under ${:.2}, move up to ${:.2} from exchange {} to fill it to ${:.2}; {} (${:.2} moved today)", BTC_EXCHANGE_INDEX, t.floor, t.target, topup::MAIN_EXCHANGE_INDEX, t.target, t.cap_label(), topup::moved_today(topup::LEDGER)),
         None => println!("[TOPUP] Off (AUTO_TOPUP, TOPUP_FLOOR_DOLLARS, TOPUP_TARGET_DOLLARS or TOPUP_ADD_DOLLARS, TOPUP_DAILY_CAP_DOLLARS)"),
     }
 
