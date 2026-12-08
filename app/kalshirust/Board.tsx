@@ -37,8 +37,10 @@ import {
   sideLabel,
   type WindowPoint,
 } from '@/lib/kalshirust';
+import type { Learning } from '@/lib/kalshirust-learning';
 import { ledgerRows } from '@/lib/kalshirust-patterns';
 import Comeback from './Comeback';
+import Gold from './Gold';
 import Hermes from './Hermes';
 import LineChart from '../kalshi/LineChart';
 import kalshiStyles from '../kalshi/kalshi.module.css';
@@ -79,6 +81,7 @@ type Config = HostConfig & {
 type Payload = Summary & {
   config: Config;
   backtest: BacktestSummary;
+  learning: Learning;
   generatedAt: string;
 };
 
@@ -332,10 +335,10 @@ export default function Board() {
             <Section
               id="hermes"
               index="08"
-              title="Hermes's live trades"
-              note="The rule the research agent tunes from the Coinbase chart, trading real money since Dec 8."
+              title="Hermes: what the bot is learning"
+              note="Every change the bot makes to its own rules from the data it gathers: what the hourly tuner switched on or off and the trades behind it, each rule's score on the bot's own record, and the tune Hermes has in force."
             >
-              <Hermes trades={data.trades} />
+              <Hermes learning={data.learning} />
             </Section>
 
             <Section
@@ -345,6 +348,15 @@ export default function Board() {
               note="What the Bitcoin chart data gathered since Nov 2 says, finding by finding, and the bot rule each one decides. Updated as the live record grows."
             >
               <BitcoinTrends />
+            </Section>
+
+            <Section
+              id="gold"
+              index="10"
+              title="Gold on paper"
+              note="Kalshi's 15-minute gold market, watched and recorded for combo trading. No gold order is placed."
+            >
+              <Gold />
             </Section>
           </>
         )}
@@ -368,6 +380,7 @@ const SECTIONS = [
   { id: 'research', index: '07', title: 'Research' },
   { id: 'hermes', index: '08', title: 'Hermes' },
   { id: 'trends', index: '09', title: 'Bitcoin Trends' },
+  { id: 'gold', index: '10', title: 'Gold' },
 ];
 
 // ---------------------------------------------------------------------------

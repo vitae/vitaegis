@@ -13,9 +13,9 @@ use tokio_tungstenite::{connect_async, tungstenite::protocol::Message};
 use base64::Engine as _;
 
 use analytics::{ExecutionSignal, KalshiBookTop, KxBtc15mEngine};
-use models::{best_edge, clamp_binding, clamp_prob, prob_above, taker_fee, tradable_price, v2_fill_cost, v2_order_terms, v2_sale_proceeds, v2_sell_terms, Side};
+use models::{best_edge, clamp_binding, clamp_prob, prob_above, taker_fee, tradable_price, v2_fill_cost, v2_order_terms, Side};
 use paper::{Trade, TradeBook};
-use kalshi_btc_bot::{reconcile, topup, ufc};
+use kalshi_btc_bot::{gold, learn, reconcile, topup, ufc};
 use scanner::ScanConfig;
 use std::collections::VecDeque;
 use supa::Supa;
@@ -260,10 +260,6 @@ const MIN_LIVE_BALANCE: f64 = 5.0;
 /// the ask keeps moving while the order is in flight: 7 of 7 live orders at the exact ask got no
 /// fill. The order still fills at the book's price, and paying 2c more keeps the rule positive.
 const IOC_CUSHION: f64 = 0.02;
-/// Seconds between take-profit attempts while a held side bids 95c+, and the last seconds it stops trying.
-const TAKE_PROFIT_RETRY_SECS: i64 = 1;
-const TAKE_PROFIT_MIN_SECS_LEFT: f64 = 2.0;
-const TAKE_PROFIT_BACKOFF_SECS: i64 = 10;
 const RECONCILE_SECS: u64 = 120;
 const RECONCILE_PUBLISH_SECS: i64 = 3600;
 /// The last-90 slot never buys a side whose mid fell by this much over the lookback.
@@ -403,6 +399,10 @@ struct Ctx {
     strikes: std::sync::Mutex<Strikes>,
     /// Refills the BTC exchange from the main balance; None unless AUTO_TOPUP=true.
     topup: Option<topup::TopUp>,
+    /// The open window's top of book, for the site's Buy buttons.
+    quote: std::sync::Mutex<Option<LiveQuote>>,
+    /// What the HUD's learning log has already been told (learn.rs).
+    learn: std::sync::Mutex<learn::Journal>,
 }
 
 /// Dollars for a settlement trade. A flat stake when the mode's Kelly multiple is 0
@@ -572,8 +572,8 @@ fn live_stake(max: f64, live: bool, fraction: f64, balance: f64) -> f64 {
 /// mode's bets a window, which was written for one rule. Off, the ideas are paper only, as before.
 /// Dec 8, the owner: "accept high probability win rates, don't enter trades that are losses". An idea trades only
 /// when the walk gives its side IDEAS_LIVE_MIN_P or more and the ask still pays after the fee, and never against a
-/// side already held in the window; otherwise it is skipped and logged. From IDEAS_LIVE_DOUBLE_P
-/// the stake doubles and from IDEAS_LIVE_TRIPLE_P it triples (or the rule's own multiplier, whichever is larger). The leader ideas may also pass their window cost cap on a triple-tier read
+/// side already held in the window; otherwise it is skipped and logged. With IDEAS_LIVE_TIERS on, from IDEAS_LIVE_DOUBLE_P
+/// the stake doubles and from IDEAS_LIVE_TRIPLE_P it triples (or the rule's own multiplier, whichever is larger); off, the stake is flat. The leader ideas may also pass their window cost cap on a triple-tier read
 /// (`idea_due`, three times IDEA_WINDOW_DOLLARS). The walk is a coin flip near the strike and the ask is sharper than it
 /// by 1c to 2c (STRATEGY.md, Dec 7 calibration), so these tiers are the place to tune as the live record comes in.
 const IDEAS_LIVE: bool = true;
@@ -582,9 +582,31 @@ const IDEAS_LIVE_MIN_P: f64 = 0.75;
 const IDEAS_LIVE_DOUBLE_P: f64 = 0.75;
 const IDEAS_LIVE_TRIPLE_P: f64 = 0.85;
 
-/// The stake multiplier the owner's tiers give a win chance: x3 from IDEAS_LIVE_TRIPLE_P, x2 from IDEAS_LIVE_DOUBLE_P.
-fn confidence_mult(p_side: f64) -> f64 {
-    if p_side >= IDEAS_LIVE_TRIPLE_P { 3.0 } else if p_side >= IDEAS_LIVE_DOUBLE_P { 2.0 } else { 1.0 }
+/// Off from Dec 8, 08:30 UTC, the owner: "Flat". Every mirrored live idea stakes `live_stake` once whatever the walk
+/// reads, until the live record shows its high reads win at their rate: on leader quotes a walk of 75% to 90% won 75%
+/// to 78%, what the ask already said, so x2 and x3 put the most money where the read was least proven.
+const IDEAS_LIVE_TIERS: bool = false;
+/// The stake multiplier for a win chance: 1 with the tiers off; on, x3 from IDEAS_LIVE_TRIPLE_P, x2 from IDEAS_LIVE_DOUBLE_P.
+fn confidence_mult(tiers: bool, p_side: f64) -> f64 {
+    if !tiers { 1.0 } else if p_side >= IDEAS_LIVE_TRIPLE_P { 3.0 } else if p_side >= IDEAS_LIVE_DOUBLE_P { 2.0 } else { 1.0 }
+}
+
+/// The live rules this build runs, in one line for the HUD's learning log. Built from the constants, so it cannot
+/// say something the bot does not do.
+fn rules_line() -> String {
+    let stake = if IDEAS_LIVE_TIERS { format!("x2 from a {:.0}% read, x3 from {:.0}%", IDEAS_LIVE_DOUBLE_P * 100.0, IDEAS_LIVE_TRIPLE_P * 100.0) } else { "flat".to_string() };
+    let live = |on: bool| if on { "live" } else { "paper" };
+    format!(
+        "Pullback and chart trade for real from a {:.0}% read | Stake {} | ${:.0} a window, ${:.0} from a {:.0}% read | Every position holds to the close | comeback8 {} | Hermes's rule {} | Buy buttons pay up to {:.0}c over the ask",
+        IDEAS_LIVE_MIN_P * 100.0,
+        stake,
+        IDEA_WINDOW_DOLLARS,
+        3.0 * IDEA_WINDOW_DOLLARS,
+        IDEAS_LIVE_TRIPLE_P * 100.0,
+        live(COMEBACK8_LIVE),
+        live(HERMES_LIVE),
+        MANUAL_CUSHION * 100.0
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -603,7 +625,7 @@ async fn mirror_live(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, s
         println!("[LIVE] {} | {} {} @ {:.0}c skipped: win chance {:.0}%, {:+.1}c a contract after the fee", ticker, rule, side.as_str().to_uppercase(), price * 100.0, p_side * 100.0, edge.cents);
         return;
     }
-    let mult = mult.max(confidence_mult(p_side));
+    let mult = mult.max(confidence_mult(IDEAS_LIVE_TIERS, p_side));
     let balance = *ctx.balance.lock().unwrap();
     let dollars = live_stake(ctx.mode().max_order_dollars, true, ctx.stake_fraction, balance) * mult;
     let allowed = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
@@ -1465,12 +1487,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         balance: std::sync::Mutex::new(balance),
         strikes: std::sync::Mutex::new(strikes),
         topup: topup::TopUp::from_env(),
+        quote: std::sync::Mutex::new(None),
+        learn: Default::default(),
     });
     match &ctx.topup {
         Some(t) => println!("[TOPUP] On: when exchange {} holds under ${:.2}, move up to ${:.2} from exchange {} to fill it to ${:.2}; at most ${:.2} a UTC day (${:.2} moved today)", BTC_EXCHANGE_INDEX, t.floor, t.target, topup::MAIN_EXCHANGE_INDEX, t.target, t.daily_cap, topup::moved_today(topup::LEDGER)),
         None => println!("[TOPUP] Off (AUTO_TOPUP, TOPUP_FLOOR_DOLLARS, TOPUP_TARGET_DOLLARS, TOPUP_DAILY_CAP_DOLLARS)"),
     }
-    println!("[+] Take-profit exit: {}", if take_profit_on() { "on, sells a held side at a 95c bid (entries under 90c)" } else { "off, every position holds to the close (TAKE_PROFIT=true turns it on)" });
 
     {
         let b = ctx.book.lock().await;
@@ -1623,6 +1646,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let c = ctx.clone();
         tokio::spawn(async move { reconcile_loop(c).await });
     }
+
+    // Gold's 15-minute market: quotes and results on paper, no orders (gold.rs).
+    tokio::spawn(gold::run(ctx.client.clone(), rest_base));
 
     // UFC picks from mma-ai.net, off unless UFC_COPY=true. Paper unless UFC_LIVE=true on a live bot.
     if env::var("UFC_COPY").map(|v| v.eq_ignore_ascii_case("true")).unwrap_or(false) {
@@ -1797,7 +1823,6 @@ async fn run_window(
     let mut last_settle_entry = 0i64;
     let mut window_side: Option<&'static str> = None;
     let mut last_early_attempt = 0i64;
-    let mut last_take_profit = 0i64;
     let mut last_status = 0i64;
     let mut last_print = 0i64;
     let mut calib: Vec<(i64, f64, f64, f64, Option<f64>)> = Vec::new();
@@ -1810,6 +1835,15 @@ async fn run_window(
     let mut dip_done = false;
     let mut chart_done = false;
     let mut quote_samples: VecDeque<(i64, f64, f64)> = VecDeque::new();
+    if let Some(s) = &ctx.supa {
+        let tune = fs::read_to_string(env::var("HERMES_TUNE_PATH").unwrap_or_else(|_| HERMES_TUNE_PATH.into())).ok();
+        let notes = ctx.learn.lock().unwrap().notes(fs::read_to_string("adaptive.json").ok().as_deref(), tune.as_deref(), &rules_line());
+        for mut note in notes {
+            note["mode"] = json!(ctx.mode_label());
+            note["live"] = json!(ctx.is_live());
+            s.event(note);
+        }
+    }
     let adaptive = load_adaptive(chrono::Utc::now().timestamp());
     if adaptive != Adaptive::default() {
         println!("[ADAPT] {} | tuner settings: early favourite {}, {}, skipping UTC hours {:?} | sharp rise {} | dip {} | chart {} | comeback {}", ticker, if adaptive.fav_enabled { "on" } else { "off" }, adaptive.fav_p_win.map_or("no measured win rate so it does not trade".to_string(), |p| format!("measured win rate at least {:.1}%", p * 100.0)), adaptive.fav_skip_hours, if adaptive.sharp_enabled { "on" } else { "off" }, if adaptive.dip_enabled { "on" } else { "off" }, if adaptive.chart_enabled { "on" } else { "off" }, if adaptive.comeback_enabled { "on" } else { "off" });
@@ -1855,6 +1889,7 @@ async fn run_window(
                                 book_updated = Instant::now();
                                 if let Some(a) = price_field(m, "yes_ask_dollars", "yes_ask") { yes_ask = Some(a); }
                                 if let Some(b) = price_field(m, "yes_bid_dollars", "yes_bid") { yes_bid = Some(b); }
+                                *ctx.quote.lock().unwrap() = Some(LiveQuote { ticker: ticker.clone(), strike, close_ts, yes_bid, yes_ask, at: book_updated });
                                 if let (Some((resting, until)), Some(bid), Some(ask)) = (fav_resting, yes_bid, yes_ask) {
                                     let now = chrono::Utc::now().timestamp();
                                     if now >= until || fav_filled.load(Ordering::Relaxed) {
@@ -1899,12 +1934,6 @@ async fn run_window(
             continue;
         }
         let no_ask = yes_bid.map(|b| 1.0 - b);
-        if now - last_take_profit >= TAKE_PROFIT_RETRY_SECS {
-            last_take_profit = now;
-            if take_profit(ctx, &ticker, yes_bid, yes_ask, rem).await {
-                last_take_profit = now + TAKE_PROFIT_BACKOFF_SECS;
-            }
-        }
         let spot = *spot_rx.borrow();
         let mode = ctx.mode();
 
@@ -2434,55 +2463,7 @@ async fn run_window(
 }
 
 /// Record a trade, placing it first when live. True when a position now exists.
-/// The owner holds every position to the close (Dec 8), so the exit runs only with TAKE_PROFIT=true.
-fn take_profit_on() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| env::var("TAKE_PROFIT").map(|v| v.eq_ignore_ascii_case("true")).unwrap_or(false))
-}
-
 #[allow(clippy::too_many_arguments)]
-/// The take-profit exit, checked on every book update: when a side the bot holds live bids 95c or more and
-/// selling there locks in a profit after both fees, it is sold at that bid. What does not fill is tried again
-/// on a later update. Entries are untouched. True when an order was refused, so the caller backs off.
-async fn take_profit(ctx: &Arc<Ctx>, ticker: &str, yes_bid: Option<f64>, yes_ask: Option<f64>, rem: f64) -> bool {
-    if !take_profit_on() || !ctx.is_live() || rem < TAKE_PROFIT_MIN_SECS_LEFT {
-        return false;
-    }
-    let mut refused = false;
-    let sides = [(Side::Yes, yes_bid), (Side::No, yes_ask.map(|a| ((1.0 - a) * 100.0).round() / 100.0))];
-    for (side, bid) in sides {
-        let Some(bid) = bid else { continue };
-        if bid < models::TAKE_PROFIT_BID - 1e-9 {
-            continue;
-        }
-        let count = ctx.book.lock().await.exit_count(ticker, side.as_str(), bid);
-        if count == 0 {
-            continue;
-        }
-        let client_order_id = format!("tp-{}-{}", ticker, chrono::Utc::now().timestamp_millis());
-        match sell_order(ctx, ticker, side, bid, count, &client_order_id).await {
-            Ok(fill) if fill.filled < 1.0 => {
-                println!("[TAKE PROFIT] {} {} x{} @ {:.0}c: no fill, will retry", ticker, side.as_str().to_uppercase(), count, bid * 100.0);
-            }
-            Ok(fill) => {
-                let filled = (fill.filled.floor() as u32).min(count);
-                let price = fill.average_price.map_or(bid, |avg| v2_sale_proceeds(side, avg, bid));
-                let fee = fill.fee_per_contract.map_or(taker_fee(price), |f| f) * fill.filled.min(count as f64);
-                ctx.book.lock().await.record_exit(ticker, side.as_str(), bid, filled, price, fee, &fill.order_id, chrono::Utc::now().timestamp());
-                println!("[TAKE PROFIT] {} sold {} x{} @ {:.1}c, fee ${:.2}, {}s left -> order {}", ticker, side.as_str().to_uppercase(), filled, price * 100.0, fee, rem as i64, fill.order_id);
-            }
-            Err(e) => {
-                eprintln!("[!] Take-profit sell failed: {}", e);
-                refused = true;
-                if let Some(s) = &ctx.supa {
-                    s.event(json!({ "kind": "error", "mode": ctx.mode_label(), "live": true, "ticker": ticker, "message": format!("take-profit sell: {}", e) }));
-                }
-            }
-        }
-    }
-    refused
-}
-
 async fn enter(
     ctx: &Arc<Ctx>,
     ticker: &str,
@@ -2584,10 +2565,48 @@ async fn enter(
 /// may ask for are fixed, and a request older than MANUAL_MAX_AGE_SECS is refused, not bought late.
 const MANUAL_DOLLARS: [f64; 3] = [5.0, 10.0, 20.0];
 const MANUAL_MAX_AGE_SECS: i64 = 20;
+/// Dec 8, the owner on clicks that stuck when the price moved: pay up to 3c over the ask. The ask is the window's own
+/// stream (`LiveQuote`), not a second REST read, which was 2c or more behind on four failed clicks that evening. An order
+/// that gets no fill is sent again at the same limit for MANUAL_RETRY, so a click never pays more than 3c over the ask
+/// it was priced on. The queue is read every MANUAL_POLL.
+const MANUAL_CUSHION: f64 = 0.03;
+const MANUAL_RETRY: Duration = Duration::from_millis(2_000);
+const MANUAL_RETRY_GAP: Duration = Duration::from_millis(300);
+const MANUAL_POLL: Duration = Duration::from_millis(250);
+/// The stream only speaks when the book moves; past this age the REST quote is read instead.
+const LIVE_QUOTE_MAX_AGE: Duration = Duration::from_secs(10);
+
+/// The open window's top of book as the stream last gave it, shared with the Buy buttons.
+#[derive(Clone)]
+struct LiveQuote {
+    ticker: String,
+    strike: f64,
+    close_ts: i64,
+    yes_bid: Option<f64>,
+    yes_ask: Option<f64>,
+    at: Instant,
+}
+
+impl LiveQuote {
+    /// The ask for `side` of `ticker`, if this is that window's book and it is fresh.
+    fn ask(&self, ticker: &str, side: Side, now: Instant) -> Option<f64> {
+        if self.ticker != ticker || now.saturating_duration_since(self.at) > LIVE_QUOTE_MAX_AGE {
+            return None;
+        }
+        match side {
+            Side::Yes => self.yes_ask,
+            Side::No => self.yes_bid.map(|b| ((1.0 - b) * 100.0).round() / 100.0),
+        }
+    }
+}
+
+fn manual_limit(ask: f64) -> f64 {
+    ((ask + MANUAL_CUSHION).min(0.99) * 100.0).round() / 100.0
+}
 
 async fn manual_orders_loop(ctx: Arc<Ctx>, supa: Supa, spot_rx: tokio::sync::watch::Receiver<f64>) {
     loop {
-        sleep(Duration::from_secs(1)).await;
+        sleep(MANUAL_POLL).await;
         let Some(rows) = supa.get_json("kalshirust_orders?status=eq.pending&order=created_at.asc&limit=5").await else { continue };
         for row in rows.as_array().into_iter().flatten() {
             let Some(id) = row["id"].as_str() else { continue };
@@ -2629,26 +2648,42 @@ async fn manual_order(ctx: &Arc<Ctx>, row: &serde_json::Value, spot: f64) -> Res
     if !ctx.is_live() {
         return Err("the bot is in paper mode".into());
     }
-    let v: serde_json::Value = ctx.client.get(format!("{}/markets/{}", ctx.rest_base, ticker)).send().await.map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
-    let m = &v["market"];
-    let ask = match side {
-        Side::Yes => price_field(m, "yes_ask_dollars", "yes_ask"),
-        Side::No => price_field(m, "no_ask_dollars", "no_ask"),
-    }
-    .ok_or("no ask is quoted on that side")?;
-    let close_ts = m["close_time"].as_str().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).map(|d| d.timestamp()).ok_or("no close time")?;
+    let live = ctx.quote.lock().unwrap().clone();
+    let (ask, close_ts, strike) = match live.as_ref().and_then(|q| q.ask(&ticker, side, Instant::now()).map(|a| (a, q.close_ts, q.strike))) {
+        Some(quote) => quote,
+        None => {
+            let v: serde_json::Value = ctx.client.get(format!("{}/markets/{}", ctx.rest_base, ticker)).send().await.map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
+            let m = &v["market"];
+            let ask = match side {
+                Side::Yes => price_field(m, "yes_ask_dollars", "yes_ask"),
+                Side::No => price_field(m, "no_ask_dollars", "no_ask"),
+            }
+            .ok_or("no ask is quoted on that side")?;
+            let close_ts = m["close_time"].as_str().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).map(|d| d.timestamp()).ok_or("no close time")?;
+            (ask, close_ts, m["floor_strike"].as_f64().unwrap_or(0.0))
+        }
+    };
     if close_ts - now < 5 {
         return Err("the window is closing".into());
     }
-    let limit = ioc_limit(ask);
+    let limit = manual_limit(ask);
     let count = (dollars / limit).floor() as u32;
     if count < 1 {
         return Err(format!("${:.0} buys no contract at {:.0}c", dollars, limit * 100.0));
     }
-    let client_order_id = format!("manual-{}-{}", ticker, chrono::Utc::now().timestamp_millis());
-    let fill = place_order(ctx, &ticker, side, limit, count, &client_order_id, None).await.map_err(|e| e.to_string())?;
+    let started = Instant::now();
+    let mut tries = 0u32;
+    let (fill, client_order_id) = loop {
+        tries += 1;
+        let client_order_id = format!("manual-{}-{}", ticker, chrono::Utc::now().timestamp_millis());
+        let fill = place_order(ctx, &ticker, side, limit, count, &client_order_id, None).await.map_err(|e| e.to_string())?;
+        if fill.filled > 0.0 || started.elapsed() >= MANUAL_RETRY {
+            break (fill, client_order_id);
+        }
+        sleep(MANUAL_RETRY_GAP).await;
+    };
     if fill.filled <= 0.0 {
-        return Err(format!("no fill up to {:.0}c, the ask was {:.0}c", limit * 100.0, ask * 100.0));
+        return Err(format!("no fill up to {:.0}c in {} tries over {:.1}s, the ask was {:.0}c", limit * 100.0, tries, started.elapsed().as_secs_f64(), ask * 100.0));
     }
     let count = (fill.filled.round() as u32).max(1);
     let price = fill.average_price.map_or(limit, |avg| v2_fill_cost(side, avg, limit));
@@ -2670,7 +2705,7 @@ async fn manual_order(ctx: &Arc<Ctx>, row: &serde_json::Value, spot: f64) -> Res
             momentum: 0.0,
             edge_cents: 0.0,
             spot,
-            strike: m["floor_strike"].as_f64().unwrap_or(0.0),
+            strike,
             placed_ts: now,
             close_ts,
             client_order_id,
@@ -2889,12 +2924,6 @@ async fn place_order(ctx: &Ctx, ticker: &str, side: Side, cost: f64, count: u32,
     post_order(ctx, ticker, v2_order_terms(side, cost), count, client_order_id, rest_until, false).await
 }
 
-/// Sell up to `count` held contracts of `side` at `price` or better, immediate-or-cancel and reduce-only,
-/// so it can only close a position. No balance check: selling needs none.
-async fn sell_order(ctx: &Ctx, ticker: &str, side: Side, price: f64, count: u32, client_order_id: &str) -> Result<Fill, Box<dyn std::error::Error>> {
-    post_order(ctx, ticker, v2_sell_terms(side, price), count, client_order_id, None, true).await
-}
-
 async fn post_order(ctx: &Ctx, ticker: &str, terms: (&'static str, String), count: u32, client_order_id: &str, rest_until: Option<i64>, reduce_only: bool) -> Result<Fill, Box<dyn std::error::Error>> {
     let path = "/trade-api/v2/portfolio/events/orders";
     let ts = chrono::Utc::now().timestamp_millis().to_string();
@@ -3036,6 +3065,25 @@ mod tests {
         assert!(manual_request(&row("KXUFCFIGHT-X", "yes", 5.0, 1), now).is_err());
         assert!(manual_request(&row("KXBTC15M-X", "up", 5.0, 1), now).is_err());
         assert!(manual_request(&row("KXBTC15M-X", "yes", 5.0, MANUAL_MAX_AGE_SECS + 1), now).is_err());
+    }
+
+    #[test]
+    fn the_rules_line_says_what_the_constants_say() {
+        let line = rules_line();
+        assert!(line.starts_with("Pullback and chart trade for real from a 75% read | Stake flat | $15 a window, $45 from a 85% read"), "{}", line);
+        assert!(line.ends_with("Buy buttons pay up to 3c over the ask"), "{}", line);
+    }
+
+    #[test]
+    fn a_site_order_pays_up_to_3c_over_the_streams_ask() {
+        assert_eq!(manual_limit(0.63), 0.66, "Dec 8: four clicks failed at a 65c limit on a 63c REST ask");
+        assert_eq!(manual_limit(0.98), 0.99);
+        let at = Instant::now();
+        let q = LiveQuote { ticker: "KXBTC15M-A".into(), strike: 1.0, close_ts: 9, yes_bid: Some(0.61), yes_ask: Some(0.63), at };
+        assert_eq!(q.ask("KXBTC15M-A", Side::Yes, at), Some(0.63));
+        assert_eq!(q.ask("KXBTC15M-A", Side::No, at), Some(0.39));
+        assert_eq!(q.ask("KXBTC15M-B", Side::Yes, at), None, "another window's book");
+        assert_eq!(q.ask("KXBTC15M-A", Side::Yes, at + LIVE_QUOTE_MAX_AGE + Duration::from_millis(1)), None, "a book that has gone quiet");
     }
 
     #[test]
@@ -3530,9 +3578,11 @@ mod tests {
         assert!(!idea_due_at(None, 14.0, 0.97, None, 1_000, None));
         assert!(idea_due_at(Some(985), 14.0, 0.97, Some(1.0), 1_000, Some(0.99)), "a likely win may pass $15");
         assert!(!idea_due_at(Some(985), 44.0, 0.97, Some(1.0), 1_000, Some(0.99)), "but not $45");
-        assert_eq!(confidence_mult(0.70), 1.0);
-        assert_eq!(confidence_mult(0.80), 2.0);
-        assert_eq!(confidence_mult(0.90), 3.0);
+        assert_eq!(confidence_mult(true, 0.70), 1.0);
+        assert_eq!(confidence_mult(true, 0.80), 2.0);
+        assert_eq!(confidence_mult(true, 0.90), 3.0);
+        assert_eq!(confidence_mult(IDEAS_LIVE_TIERS, 0.80), 1.0, "Dec 8, the owner: flat");
+        assert_eq!(confidence_mult(IDEAS_LIVE_TIERS, 0.99), 1.0, "Dec 8, the owner: flat");
     }
 
     #[test]

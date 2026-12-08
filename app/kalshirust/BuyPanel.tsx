@@ -19,7 +19,7 @@ interface Order {
 const STAKES = [5, 10, 20];
 const POLL_MS = 700;
 const GIVE_UP_MS = 25_000;
-const CUSHION_CENTS = 2;
+const CUSHION_CENTS = 3;
 
 /** What a stake makes if its side wins, after the fee: the bot sizes the order at the ask plus its cushion. */
 export function winCents(stake: number, priceCents: number | null): number | null {

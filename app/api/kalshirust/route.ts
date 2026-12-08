@@ -8,14 +8,17 @@ import {
   type KalshirustConfig,
   type KalshirustEvent,
 } from '@/lib/kalshirust';
+import { learningLog } from '@/lib/kalshirust-learning';
 
 export const dynamic = 'force-dynamic';
 
 /** Closed windows the ledger on /kalshirust can scroll back through: three days. */
 const LEDGER_WINDOWS = 3 * WINDOWS_PER_DAY;
+/** Learning-log rows read: the tuner writes a scorecard an hour and a note per change. */
+const LEARN_ROWS = 300;
 const MISSING = 'kalshirust tables missing: run supabase/migrations/20261101130000_kalshirust.sql';
 
-/** Everything /kalshirust shows: the bot's mode, newest heartbeat, closed windows, trades, errors and the backtest. Public. */
+/** Everything /kalshirust shows: the bot's mode, newest heartbeat, closed windows, trades, errors, the backtest and the learning log. Public. */
 export async function GET() {
   const db = supabaseAdmin();
   if (!db) return NextResponse.json({ error: 'Supabase is not configured' }, { status: 503 });
@@ -31,8 +34,8 @@ export async function GET() {
       .limit(limit);
     return since ? q.gte('created_at', since) : q;
   };
-  const [events, closes, tradeRows, btSettles, btSignals, reconcile] = await Promise.all([
-    newest().neq('source', 'backtest'),
+  const [events, closes, tradeRows, btSettles, btSignals, reconcile, learn] = await Promise.all([
+    newest().neq('source', 'backtest').neq('kind', 'learn'),
     newest(LEDGER_WINDOWS)
       .eq('kind', 'status')
       .eq('source', 'bot')
@@ -42,8 +45,9 @@ export async function GET() {
     newest().eq('source', 'backtest').eq('kind', 'settle'),
     newest().eq('source', 'backtest').eq('kind', 'signal'),
     newest(1).eq('kind', 'reconcile'),
+    newest(LEARN_ROWS).eq('kind', 'learn'),
   ]);
-  const failed = [config, events, closes, tradeRows, btSettles, btSignals, reconcile].find(
+  const failed = [config, events, closes, tradeRows, btSettles, btSignals, reconcile, learn].find(
     (r) => r.error,
   )?.error;
   if (failed) {
@@ -80,6 +84,7 @@ export async function GET() {
         (btSignals.data ?? []) as KalshirustEvent[],
         (btSettles.data ?? []) as KalshirustEvent[],
       ),
+      learning: learningLog((learn.data ?? []) as KalshirustEvent[]),
       generatedAt: new Date().toISOString(),
     },
     { headers: { 'Cache-Control': 'no-store' } },

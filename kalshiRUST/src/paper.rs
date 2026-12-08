@@ -46,12 +46,12 @@ pub struct Trade {
     /// Why the engine entered, as shown on the HUD.
     #[serde(default)]
     pub note: String,
-    /// Contracts sold before the close by the take-profit exit.
+    /// Contracts sold before the close. The take-profit exit that made these was removed Dec 8; the record stays so those trades settle right.
     #[serde(default)]
     pub exit: Option<Exit>,
 }
 
-/// What the take-profit exit sold of one trade: contracts, average dollars each, the sell fee, and the orders.
+/// What an early sale took of one trade: contracts, average dollars each, the sell fee, and the orders.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Exit {
     pub count: u32,
@@ -86,22 +86,6 @@ impl Trade {
         let held = self.count.saturating_sub(e.count) as f64;
         let per = if won { 1.0 - self.price } else { -self.price };
         per * held + (e.price - self.price) * e.count as f64 - self.fee - e.fee
-    }
-
-    /// Whether the take-profit exit may sell this trade's remaining contracts at `bid`. The settlement
-    /// engine's last-minute buys are left alone: they rest on published prints, not on a reversal risk.
-    pub fn exit_due(&self, ticker: &str, side: &str, bid: f64) -> bool {
-        self.live()
-            && self.source != "shadow"
-            && self.ticker == ticker
-            && self.side == side
-            && self.result.is_none()
-            && self.order_id.is_some()
-            && !self.client_order_id.starts_with("settle-")
-            && self.price < crate::models::TAKE_PROFIT_MAX_ENTRY - 1e-9
-            && self.sold() < self.count
-            && self.count > 0
-            && crate::models::take_profit_due(bid, self.price + self.fee / self.count as f64)
     }
 }
 
@@ -177,36 +161,6 @@ impl TradeBook {
             let limit = if src == "sniper" { self.sniper_limit } else { self.bot_limit };
             println!("[BOOK] {} trade {}/{} logged", src.to_uppercase(), self.count_source(src), limit);
         }
-    }
-
-    /// Contracts the take-profit exit may sell on one side of a market at `bid`.
-    pub fn exit_count(&self, ticker: &str, side: &str, bid: f64) -> u32 {
-        self.trades.iter().filter(|t| t.exit_due(ticker, side, bid)).map(|t| t.count - t.sold()).sum()
-    }
-
-    /// Books a take-profit sale of `filled` contracts at `price` each, oldest trades first, with the
-    /// sell fee shared by contract.
-    pub fn record_exit(&mut self, ticker: &str, side: &str, bid: f64, filled: u32, price: f64, fee: f64, order_id: &str, ts: i64) {
-        let mut left = filled;
-        let fee_each = if filled > 0 { fee / filled as f64 } else { 0.0 };
-        let mut due: Vec<&mut Trade> = self.trades.iter_mut().filter(|t| t.exit_due(ticker, side, bid)).collect();
-        due.sort_by_key(|t| t.placed_ts);
-        for t in due {
-            if left == 0 {
-                break;
-            }
-            let take = (t.count - t.sold()).min(left);
-            left -= take;
-            let e = t.exit.get_or_insert_with(Exit::default);
-            e.price = (e.price * e.count as f64 + price * take as f64) / (e.count + take) as f64;
-            e.count += take;
-            e.fee += fee_each * take as f64;
-            if !e.order_ids.iter().any(|o| o == order_id) {
-                e.order_ids.push(order_id.to_string());
-            }
-            e.ts = ts;
-        }
-        self.save();
     }
 
     /// Bot trades on one window and their settled P&L (None while any is pending).
@@ -376,30 +330,13 @@ mod tests {
     }
 
     #[test]
-    fn a_take_profit_sale_is_shared_oldest_first_and_booked_at_its_price() {
-        let path = std::env::temp_dir().join(format!("tp-{}.jsonl", std::process::id()));
-        let mut b = TradeBook::load(path.to_str().unwrap(), 100, 100);
-        b.trades = vec![trade("yes", 0.70, 4, 2, "fav-T-1"), trade("yes", 0.60, 5, 1, "comeback-T-1"), trade("yes", 0.96, 3, 3, "late-T-1"), trade("yes", 0.50, 2, 4, "settle-T-1"), trade("no", 0.40, 7, 5, "dip-T-1")];
-        assert_eq!(b.exit_count("T", "yes", 0.94), 0);
-        assert_eq!(b.exit_count("T", "yes", 0.95), 9);
-        b.record_exit("T", "yes", 0.95, 7, 0.95, 0.07, "s1", 10);
-        assert_eq!(b.trades[1].sold(), 5);
-        assert_eq!(b.trades[0].sold(), 2);
-        assert_eq!(b.exit_count("T", "yes", 0.95), 2);
-        let t = &b.trades[0];
-        let lost = t.settled_pnl(false);
-        assert!((lost - (2.0 * 0.25 - 2.0 * 0.70 - 0.07 - 0.02)).abs() < 1e-9);
+    fn a_trade_sold_early_settles_what_it_sold_and_what_it_held() {
+        let mut t = trade("yes", 0.70, 4, 2, "fav-T-1");
+        t.exit = Some(Exit { count: 2, price: 0.95, fee: 0.02, order_ids: vec!["s1".into()], ts: 10 });
+        assert_eq!(t.sold(), 2);
+        assert!((t.settled_pnl(false) - (2.0 * 0.25 - 2.0 * 0.70 - 0.07 - 0.02)).abs() < 1e-9);
         assert!((t.settled_pnl(true) - (2.0 * 0.25 + 2.0 * 0.30 - 0.07 - 0.02)).abs() < 1e-9);
-        assert!((b.trades[4].settled_pnl(true) - b.trades[4].hold_pnl(true)).abs() < 1e-12);
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[test]
-    fn trades_bought_at_90c_or_more_hold_to_the_close() {
-        let path = std::env::temp_dir().join(format!("tp90-{}.jsonl", std::process::id()));
-        let mut b = TradeBook::load(path.to_str().unwrap(), 100, 100);
-        b.trades = vec![trade("yes", 0.89, 4, 1, "pullback-T-1"), trade("yes", 0.90, 5, 2, "late-T-1"), trade("yes", 0.96, 3, 3, "late-T-2")];
-        assert_eq!(b.exit_count("T", "yes", 0.99), 4);
-        let _ = std::fs::remove_file(path);
+        let held = trade("no", 0.40, 7, 5, "dip-T-1");
+        assert!((held.settled_pnl(true) - held.hold_pnl(true)).abs() < 1e-12);
     }
 }

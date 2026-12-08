@@ -139,44 +139,6 @@ pub fn v2_order_terms(side: Side, cost: f64) -> (&'static str, String) {
     }
 }
 
-/// V2 terms for selling a held `side` at `price` dollars per contract: selling YES is an ask at
-/// the YES price, selling NO is a bid at 1 - price.
-pub fn v2_sell_terms(side: Side, price: f64) -> (&'static str, String) {
-    match side {
-        Side::Yes => ("ask", format!("{:.4}", price)),
-        Side::No => ("bid", format!("{:.4}", 1.0 - price)),
-    }
-}
-
-/// Dollars per contract a V2 sale of `side` brought in. `average_fill_price` is on the YES book, so
-/// a NO sale got 1 - price; if that is more than a tick under the limit the response was already in
-/// NO terms, and the value is used as it came.
-pub fn v2_sale_proceeds(side: Side, average_fill_price: f64, limit: f64) -> f64 {
-    match side {
-        Side::Yes => average_fill_price,
-        Side::No => {
-            let got = 1.0 - average_fill_price;
-            if got < limit - 0.011 {
-                average_fill_price
-            } else {
-                got
-            }
-        }
-    }
-}
-
-/// The take-profit exit: a held side is sold once its bid reaches this, so a late reversal cannot
-/// take back a won window. It sits on top of every entry rule and changes none of them.
-pub const TAKE_PROFIT_BID: f64 = 0.95;
-/// Trades bought at this price or more hold to the close: the exit would only trade pennies of upside for a second fee.
-pub const TAKE_PROFIT_MAX_ENTRY: f64 = 0.90;
-
-/// True when selling at `bid` after the taker fee beats what one contract cost with its buy fee,
-/// and the bid has reached the take-profit level.
-pub fn take_profit_due(bid: f64, cost_per_contract: f64) -> bool {
-    bid >= TAKE_PROFIT_BID - 1e-9 && bid < 1.0 && bid - taker_fee(bid) > cost_per_contract
-}
-
 /// Cost per contract of a V2 fill. `average_fill_price` is on the YES book, so a NO fill
 /// costs 1 - price. If that would exceed the limit by more than a tick the response was
 /// already in NO terms, and the value is used as it came.
@@ -248,26 +210,6 @@ mod tests {
         assert_eq!(v2_order_terms(Side::Yes, 0.91), ("bid", "0.9100".to_string()));
         assert_eq!(v2_order_terms(Side::No, 0.30), ("ask", "0.7000".to_string()));
         assert_eq!(v2_order_terms(Side::No, 0.905), ("ask", "0.0950".to_string()));
-    }
-
-    #[test]
-    fn selling_is_quoted_on_the_yes_book() {
-        assert_eq!(v2_sell_terms(Side::Yes, 0.95), ("ask", "0.9500".to_string()));
-        assert_eq!(v2_sell_terms(Side::No, 0.96), ("bid", "0.0400".to_string()));
-        assert!((v2_sale_proceeds(Side::Yes, 0.95, 0.95) - 0.95).abs() < 1e-9);
-        assert!((v2_sale_proceeds(Side::No, 0.04, 0.96) - 0.96).abs() < 1e-9);
-        assert!((v2_sale_proceeds(Side::No, 0.97, 0.96) - 0.97).abs() < 1e-9);
-    }
-
-    #[test]
-    fn take_profit_waits_for_95c_and_a_profit_after_both_fees() {
-        assert!(!take_profit_due(0.94, 0.70));
-        assert!(take_profit_due(0.95, 0.70));
-        assert!(take_profit_due(0.99, 0.15));
-        assert!(!take_profit_due(0.95, 0.95));
-        assert!(!take_profit_due(0.96, 0.96));
-        assert!(take_profit_due(0.98, 0.95));
-        assert!(!take_profit_due(1.0, 0.70));
     }
 
     #[test]

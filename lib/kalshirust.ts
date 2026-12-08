@@ -35,7 +35,7 @@ export type HostState = 'offline' | 'running' | 'stopped' | 'starting' | 'stoppi
 export interface KalshirustEvent {
   id: string;
   created_at: string;
-  kind: 'status' | 'signal' | 'settle' | 'error' | 'watch' | 'reconcile';
+  kind: 'status' | 'signal' | 'settle' | 'error' | 'watch' | 'reconcile' | 'learn';
   source: RustEventSource;
   mode: string | null;
   live: boolean;

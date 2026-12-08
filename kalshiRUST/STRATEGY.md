@@ -716,3 +716,56 @@ agreed to hold any trade bought at 90c or more to the close (`TAKE_PROFIT_MAX_EN
 
 **Hold to the close (Dec 8, 07:40 UTC).** Then the owner: "never cash out. Hold to the end to maximize profits." The
 take-profit exit is now off unless `TAKE_PROFIT=true` is set; the code and the 90c entry limit stay for that switch.
+
+## Dec 8: the live stake is flat
+
+08:30 UTC. Asked whether to keep the x2 and x3 stake tiers on the mirrored live ideas, the owner: "Flat".
+`IDEAS_LIVE_TIERS` is false, so `confidence_mult` returns 1 and every mirrored idea (pullback, chart) stakes `live_stake`
+once, whatever the walk reads. The reason is the Dec 7 calibration: on leader quotes a walk of 75% to 90% won 75% to
+78%, what the ask already said, so the tiers put two and three times the money where the read was least proven, and
+with the live bar at 75% every entry was at least doubled. Unchanged: the 75% bar, the repeat entries, the window cost
+cap that triples on a read of 85% or more (`idea_due_at`), and the comeback rules' own turn-sign multipliers. Set
+`IDEAS_LIVE_TIERS` to true to bring the tiers back once the live record shows the high reads win at their rate.
+
+## Dec 8: take-profit removed, the Buy buttons pay 3c, gold on paper
+
+08:45 UTC, three owner decisions.
+
+**Take-profit removed.** The owner: "Remove take profit". The exit had been off since 07:40 UTC ("never cash out");
+now the code is gone: `take_profit`, the `TAKE_PROFIT=true` switch, `sell_order` and the 95c and 90c constants. The bot
+has no way to sell. `Trade.exit` and its settlement math stay, so the 16 trades sold between 02:06 and 06:24 UTC keep
+settling and reconciling right.
+
+**Buy buttons.** Clicks stuck when the price moved: four on Dec 8 failed with "no fill up to 65c, the ask was 63c", a
+REST quote already 2c behind the book. A click is now priced on the window's own stream (`LiveQuote`; the REST quote
+only if the stream has been silent 10 s), may pay 3c over that ask (`MANUAL_CUSHION`, the owner's number), and is sent
+again at the same limit for 2 s before it fails. The queue is read every 250 ms, not every second. A click never pays
+more than 3c over the ask it was priced on: it retries, it does not chase.
+
+**Gold on paper.** The owner: "start paper record gold because I want to start combo trading". `src/gold.rs` writes
+KXGOLD15M's top of book every 5 s to `/var/lib/kalshirust/gold_quotes.jsonl` and each window's result to
+`gold_closes.jsonl`. It places no orders. There is no gold price inside the window, since Pyth's gold feed needs a paid
+key, so the record is the quotes, the strikes (each is the last window's settle) and the results: enough to measure how
+often gold's ask is right and how its results line up with BTC's windows on the same clock before a combo is tried.
+
+## Dec 8: the bot reports what it learns, the HUD starts over
+
+The owner: "Start everything on the hud from Scratch and move anything about Gold to The bottom. For the Hermes
+Section, instead of tracking trades... I want you to document the bot learning and evolving to make our trades more
+profitable based on the data gathered in real time".
+
+**Learning log.** `src/learn.rs` turns what the bot has learned into `kind: "learn"` rows in `kalshirust_events`, and the
+Hermes section of /kalshirust reads them. Each window `run_window` hands `Journal::notes` the tuner's `adaptive.json`,
+Hermes's tune file and `rules_line()`, and sends only what is new: a tuner decision that was not in the last run
+(`title: tuner`, the headline is the reason before the colon, the message the trades behind it), a rule that became
+proven or stopped being (`proven`), every rule's score once per tuner run (`scorecard`, the message is the
+`rule_scores` array), a tune Hermes put in force (`hermes`) and the rules this build runs when they differ from the
+last line sent (`rules`). A restart tells everything once. Nothing in it trades. The table's kind check allows `learn`
+from migration `20261208090000_kalshirust_learn.sql`.
+
+**Fresh start.** The book (`trades.jsonl`, `settle_calib.jsonl`, `lag_log.jsonl`) was archived under
+`/var/lib/kalshirust/archive/` and `kalshirust_config.shown_since` moved to the restart, so every number on the HUD
+counts from there. The tuner still reads the journal, so its scorecard keeps the history it learned from.
+
+**Gold on the HUD.** Section 10, the last one, shows KXGOLD15M's open window and its last 24 closed ones from Kalshi's
+public market data. It is a view of the same market `src/gold.rs` records; no gold order is placed.
