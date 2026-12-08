@@ -225,6 +225,9 @@ const COMEBACK_KELLY_DEFAULT: f64 = 0.25;
 /// half, worst window -$106; half the balance +$1,905 / +$2,857, worst -$53; the mirrored ideas' $15 +$655 /
 /// +$1,093, worst -$16. Half is the level where a losing window cannot also end the day.
 const COMEBACK_WINDOW_SHARE: f64 = 0.5;
+/// Dec 8, the owner: a comeback wins rarely, so a real one stakes at most this, once a window across the comeback
+/// rules. At 10c to 29c a $5 loss is the whole risk and a win pays $12 to $45.
+const COMEBACK_REAL_MAX_DOLLARS: f64 = 5.0;
 /// What is left of that cap after `spent`. A stake is shrunk to it, not skipped: a Kelly stake can be larger than the cap.
 fn comeback_window_room(spent: f64, balance: f64, daily_stop: f64) -> f64 {
     let cap = COMEBACK_WINDOW_SHARE * balance;
@@ -824,7 +827,10 @@ async fn comeback_rule_live(ctx: &Arc<Ctx>, rule: &'static str, ticker: &str, st
     }
     let balance = *ctx.balance.lock().unwrap();
     let kelly = if comeback_near(spot, strike) { ctx.comeback_kelly } else { 0.0 };
-    let dollars = comeback_stake(live_stake(ctx.mode().max_order_dollars, true, ctx.stake_fraction, balance), kelly, p_side, edge.price, balance, true) * mult;
+    if *comeback_spent > 0.0 {
+        return;
+    }
+    let dollars = (comeback_stake(live_stake(ctx.mode().max_order_dollars, true, ctx.stake_fraction, balance), kelly, p_side, edge.price, balance, true) * mult).min(COMEBACK_REAL_MAX_DOLLARS);
     let dollars = dollars.min(comeback_window_room(*comeback_spent, balance, ctx.daily_loss_limit));
     let allowed = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
     if (dollars / edge.price).floor() < 1.0 || !allowed {
@@ -2479,7 +2485,7 @@ async fn run_window(
                         // The comeback repeats inside a window up to its own cap, so it is not held to the mode's bets per window.
                         // The Kelly uplift, like the strong-turn stake, only with BTC near the strike (COMEBACK_STRONG_MAX_DIST).
                         let kelly = if comeback_near(spot, strike) { ctx.comeback_kelly } else { 0.0 };
-                        let dollars = comeback_stake(live_stake(mode.max_order_dollars, ctx.is_live(), ctx.stake_fraction, balance), kelly, p_side, edge.price, balance, ctx.is_live()) * mult;
+                        let dollars = (comeback_stake(live_stake(mode.max_order_dollars, ctx.is_live(), ctx.stake_fraction, balance), kelly, p_side, edge.price, balance, ctx.is_live()) * mult).min(COMEBACK_REAL_MAX_DOLLARS);
                         let dollars = dollars.min(comeback_window_room(comeback_spent, balance, ctx.daily_loss_limit));
                         let allowed = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
                         if (dollars / edge.price).floor() >= 1.0 && allowed {
