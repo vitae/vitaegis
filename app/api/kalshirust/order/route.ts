@@ -12,6 +12,7 @@ const ID = /^[0-9a-f-]{36}$/;
 /**
  * Queues a manual buy on the current BTC window; the Rust bot places it and writes the result back.
  * With limitCents the bot waits until the side's ask is at that price or under, then buys at it.
+ * With action 'cashout' the bot sells every live contract it holds on that side of the window, now.
  */
 export async function POST(req: NextRequest) {
   if (!adminAuthed(req)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
@@ -23,13 +24,23 @@ export async function POST(req: NextRequest) {
     side?: unknown;
     dollars?: unknown;
     limitCents?: unknown;
+    action?: unknown;
   } | null;
-  const { ticker, side, dollars, limitCents } = body ?? {};
+  const { ticker, side, dollars, limitCents, action } = body ?? {};
   if (typeof ticker !== 'string' || !/^KXBTC15M-[A-Z0-9-]{6,40}$/.test(ticker)) {
     return NextResponse.json({ error: 'ticker must be a 15 minute BTC window' }, { status: 400 });
   }
   if (side !== 'yes' && side !== 'no') {
     return NextResponse.json({ error: 'side must be yes or no' }, { status: 400 });
+  }
+  if (action === 'cashout') {
+    const { data, error } = await db
+      .from('kalshirust_orders')
+      .insert({ ticker, side, action: 'cashout', dollars: null })
+      .select(COLUMNS)
+      .single();
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ order: data });
   }
   if (typeof dollars !== 'number' || !STAKES.includes(dollars)) {
     return NextResponse.json({ error: 'dollars must be 5, 10 or 20' }, { status: 400 });
@@ -70,7 +81,8 @@ export async function DELETE(req: NextRequest) {
     .select(COLUMNS)
     .maybeSingle();
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  if (!data) return NextResponse.json({ error: 'That order is no longer waiting' }, { status: 409 });
+  if (!data)
+    return NextResponse.json({ error: 'That order is no longer waiting' }, { status: 409 });
   return NextResponse.json({ order: data });
 }
 
@@ -79,6 +91,25 @@ export async function GET(req: NextRequest) {
   const db = supabaseAdmin();
   if (!db) return NextResponse.json({ error: 'Supabase is not configured' }, { status: 503 });
 
+  // With a ticker: the contracts already cashed out on that window, by side.
+  const ticker = req.nextUrl.searchParams.get('ticker');
+  if (ticker != null) {
+    if (!/^KXBTC15M-[A-Z0-9-]{6,40}$/.test(ticker)) {
+      return NextResponse.json({ error: 'ticker must be a 15 minute BTC window' }, { status: 400 });
+    }
+    const { data, error } = await db
+      .from('kalshirust_orders')
+      .select('side, count')
+      .eq('ticker', ticker)
+      .eq('action', 'cashout')
+      .eq('status', 'filled');
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    const sold = { yes: 0, no: 0 };
+    for (const r of (data ?? []) as { side: string; count: number | null }[]) {
+      if (r.side === 'yes' || r.side === 'no') sold[r.side] += r.count ?? 0;
+    }
+    return NextResponse.json({ sold });
+  }
   const id = req.nextUrl.searchParams.get('id') ?? '';
   if (!ID.test(id)) {
     return NextResponse.json({ error: 'id is required' }, { status: 400 });

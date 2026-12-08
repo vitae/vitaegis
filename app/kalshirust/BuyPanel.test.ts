@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseLimit, winCents } from './BuyPanel';
+import { holdings, parseLimit, winCents } from './BuyPanel';
 
 describe('parseLimit', () => {
   it('takes whole cents from 1 to 99 and nothing else', () => {
@@ -9,6 +9,24 @@ describe('parseLimit', () => {
     expect(parseLimit('0')).toBeNull();
     expect(parseLimit('100')).toBeNull();
     expect(parseLimit('4.5')).toBeNull();
+  });
+});
+
+describe('holdings', () => {
+  const bought = [
+    { side: 'yes' as const, count: 10, costCents: 600, feeCents: 17 },
+    { side: 'yes' as const, count: 5, costCents: 350, feeCents: 8 },
+    { side: null, count: 3, costCents: 100, feeCents: 1 },
+  ];
+  it('gives what a side brings at the bid, what was bet and what it pays', () => {
+    expect(holdings(bought, { yes: 0, no: 0 }, { yes: 72, no: 25 })).toEqual([
+      { side: 'yes', count: 15, betCents: 975, cashCents: 15 * 72 - 22, payoutCents: 1500 },
+    ]);
+  });
+  it('drops what was already cashed out and scales the bet to what is left', () => {
+    const [h] = holdings(bought, { yes: 12, no: 0 }, { yes: null, no: null });
+    expect(h).toEqual({ side: 'yes', count: 3, betCents: 195, cashCents: null, payoutCents: 300 });
+    expect(holdings(bought, { yes: 15, no: 0 }, { yes: 72, no: 25 })).toEqual([]);
   });
 });
 

@@ -143,6 +143,31 @@ impl TradeBook {
         local.max(usize::from(self.exchange_open.contains(ticker)))
     }
 
+    /// Live contracts still held on one side of a market that has not closed: bought, not yet sold.
+    pub fn held_live(&self, ticker: &str, side: &str, now: i64) -> u32 {
+        self.trades.iter().filter(|t| t.live() && t.source != "shadow" && t.ticker == ticker && t.side == side && t.result.is_none() && t.close_ts > now).map(|t| t.count.saturating_sub(t.sold())).sum()
+    }
+
+    /// Book an early sale of `sold` contracts at `price` across the open live trades on that side, oldest first.
+    /// The sell fee is shared by contract.
+    pub fn cash_out(&mut self, ticker: &str, side: &str, sold: u32, price: f64, fee: f64, order_ids: &[String], ts: i64) {
+        let mut left = sold;
+        for t in self.trades.iter_mut().filter(|t| t.live() && t.source != "shadow" && t.ticker == ticker && t.side == side && t.result.is_none()) {
+            let n = t.count.saturating_sub(t.sold()).min(left);
+            if n == 0 {
+                continue;
+            }
+            let e = t.exit.get_or_insert_with(Exit::default);
+            e.price = (e.price * e.count as f64 + price * n as f64) / (e.count + n) as f64;
+            e.count += n;
+            e.fee += fee * n as f64 / sold as f64;
+            e.order_ids.extend(order_ids.iter().cloned());
+            e.ts = ts;
+            left -= n;
+        }
+        self.save();
+    }
+
     pub fn open_count(&self, source: &str) -> usize {
         self.trades.iter().filter(|t| t.source == source && t.result.is_none()).count()
     }
@@ -250,7 +275,7 @@ impl TradeBook {
                 row["result"] = json!(result);
                 row["pnl_cents"] = json!((pnl * 100.0).round() as i64);
                 if let Some(e) = &t.exit {
-                    row["message"] = json!(format!("{} | take-profit sold {} of {} at {:.0}c | holding would have made ${:+.2}", t.note, e.count, t.count, e.price * 100.0, t.hold_pnl(won)));
+                    row["message"] = json!(format!("{} | cashed out {} of {} at {:.0}c | holding would have made ${:+.2}", t.note, e.count, t.count, e.price * 100.0, t.hold_pnl(won)));
                 }
                 s.event(row);
             }
@@ -327,6 +352,28 @@ mod tests {
             "placed_ts": placed_ts, "close_ts": 9_999, "client_order_id": coid, "order_id": "o",
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn a_cash_out_sells_the_oldest_live_contracts_on_its_side_first() {
+        let mut book = TradeBook::load("/nonexistent/cash-out-test.jsonl", 10, 10);
+        let live = |side: &str, count: u32, coid: &str| {
+            let mut t = trade(side, 0.60, count, 100, coid);
+            t.close_ts = 1_000;
+            t
+        };
+        let mut paper = live("yes", 5, "paper");
+        paper.mode = "PAPER-NORMAL".into();
+        book.trades = vec![live("yes", 4, "a"), live("no", 9, "b"), live("yes", 6, "c"), paper];
+        assert_eq!(book.held_live("T", "yes", 500), 10, "paper trades are not held");
+        assert_eq!(book.held_live("T", "yes", 1_000), 0, "a closed window holds nothing to sell");
+        book.cash_out("T", "yes", 7, 0.80, 0.14, &["s1".to_string()], 600);
+        assert_eq!((book.trades[0].sold(), book.trades[1].sold(), book.trades[2].sold(), book.trades[3].sold()), (4, 0, 3, 0));
+        assert!((book.trades[0].exit.as_ref().unwrap().fee - 0.08).abs() < 1e-9 && (book.trades[2].exit.as_ref().unwrap().price - 0.80).abs() < 1e-9);
+        assert_eq!(book.held_live("T", "yes", 500), 3);
+        book.cash_out("T", "yes", 3, 0.70, 0.03, &["s2".to_string()], 700);
+        let e = book.trades[2].exit.clone().unwrap();
+        assert!(e.count == 6 && (e.price - 0.75).abs() < 1e-9 && e.order_ids == ["s1", "s2"] && book.held_live("T", "yes", 500) == 0);
     }
 
     #[test]

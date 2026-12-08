@@ -3172,6 +3172,17 @@ impl LiveQuote {
         self.side_ask(side)
     }
 
+    /// The last bid the stream gave for `side` of `ticker`, however old: what a sale of that side is priced on.
+    fn bid(&self, ticker: &str, side: Side) -> Option<f64> {
+        if self.ticker != ticker {
+            return None;
+        }
+        match side {
+            Side::Yes => self.yes_bid,
+            Side::No => self.yes_ask.map(|a| ((1.0 - a) * 100.0).round() / 100.0),
+        }
+    }
+
     /// The last ask the stream gave for `side`, however old: a quiet book has not moved.
     fn side_ask(&self, side: Side) -> Option<f64> {
         match side {
@@ -3276,6 +3287,7 @@ async fn manual_orders_loop(ctx: Arc<Ctx>, supa: Supa, spot_rx: tokio::sync::wat
             }
             let spot = *spot_rx.borrow();
             let patch = match manual_limit_price(row) {
+                _ if row["action"].as_str() == Some("cashout") => manual_cashout(&ctx, row).await.unwrap_or_else(|message| json!({ "status": "failed", "message": message })),
                 Ok(Some(limit)) => match manual_wait(&ctx, row, limit) {
                     Ok(w) => {
                         let patch = json!({ "status": "waiting", "message": format!("waiting for {} at {:.0}c or less", if w.side == Side::Yes { "UP" } else { "DOWN" }, limit * 100.0) });
@@ -3290,6 +3302,72 @@ async fn manual_orders_loop(ctx: Arc<Ctx>, supa: Supa, spot_rx: tokio::sync::wat
             finish(id.to_string(), patch, "").await;
         }
     }
+}
+
+/// The lowest price a cash-out accepts: the bid less the same cushion a buy pays over the ask, never under 1c.
+fn cashout_limit(bid: f64) -> f64 {
+    ((bid - MANUAL_CUSHION).max(0.01) * 100.0).round() / 100.0
+}
+
+/// The Cash out button (Dec 8, the owner): sell every live contract the book holds on one side of the open window,
+/// now, at the bid or up to 3c under it. Reduce-only and immediate-or-cancel, so it can never open a position or
+/// leave an order resting. What sells is booked on the trades it came from, oldest first; the rest is still held.
+async fn manual_cashout(ctx: &Arc<Ctx>, row: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let now = chrono::Utc::now().timestamp();
+    let ticker = row["ticker"].as_str().filter(|t| t.starts_with("KXBTC15M-")).ok_or("not a 15 minute BTC market")?.to_string();
+    let side = match row["side"].as_str() {
+        Some("yes") => Side::Yes,
+        Some("no") => Side::No,
+        _ => return Err("side must be yes or no".into()),
+    };
+    let asked = row["created_at"].as_str().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).map(|d| d.timestamp()).ok_or("no request time")?;
+    if now - asked > MANUAL_MAX_AGE_SECS {
+        return Err(format!("request was {} seconds old, not sold", now - asked));
+    }
+    if !ctx.is_live() {
+        return Err("the bot is in paper mode".into());
+    }
+    let held = ctx.book.lock().await.held_live(&ticker, side.as_str(), now);
+    if held < 1 {
+        return Err("nothing is held on that side to cash out".into());
+    }
+    let bid = ctx.quote.lock().unwrap().as_ref().and_then(|q| q.bid(&ticker, side)).filter(|b| *b >= 0.01).ok_or("no bid is quoted on that side")?;
+    let limit = cashout_limit(bid);
+    // V2 quotes the YES book: selling a side is buying the other at 1 - price, and reduce-only keeps it a sale.
+    let other = match side { Side::Yes => Side::No, Side::No => Side::Yes };
+    let started = Instant::now();
+    let (mut sold, mut proceeds, mut fee, mut order_ids) = (0u32, 0.0f64, 0.0f64, Vec::new());
+    let mut error = None;
+    while sold < held {
+        let client_order_id = format!("cashout-{}-{}", ticker, chrono::Utc::now().timestamp_millis());
+        match post_order(ctx, &ticker, v2_order_terms(other, 1.0 - limit), held - sold, &client_order_id, None, true).await.map_err(|e| e.to_string()) {
+            Ok(fill) if fill.filled > 0.0 => {
+                let n = (fill.filled.round() as u32).min(held - sold);
+                let price = fill.average_price.map_or(limit, |avg| match side { Side::Yes => avg, Side::No => 1.0 - avg });
+                sold += n;
+                proceeds += price * n as f64;
+                fee += fill.fee_per_contract.map_or_else(|| order_fee(price, n), |per| per * fill.filled);
+                order_ids.push(fill.order_id);
+            }
+            Ok(_) => {}
+            Err(e) => {
+                error = Some(e);
+                break;
+            }
+        }
+        if started.elapsed() >= MANUAL_RETRY {
+            break;
+        }
+        sleep(MANUAL_RETRY_GAP).await;
+    }
+    if sold == 0 {
+        return Err(error.unwrap_or_else(|| format!("no buyer down to {:.0}c over {:.1}s, the bid was {:.0}c", limit * 100.0, MANUAL_RETRY.as_secs_f64(), bid * 100.0)));
+    }
+    let price = proceeds / sold as f64;
+    ctx.book.lock().await.cash_out(&ticker, side.as_str(), sold, price, fee, &order_ids, now);
+    ctx.spend(fee - proceeds);
+    println!("[CASHOUT] {} | sold {} x{} of {} at {:.1}c, fee ${:.2}, ${:.2} back", ticker, side.as_str().to_uppercase(), sold, held, price * 100.0, fee, proceeds - fee);
+    Ok(json!({ "status": "filled", "price_cents": (price * 100.0).round() as i64, "count": sold, "order_id": order_ids.join(","), "message": format!("cashed out {} x{} at {:.0}c: ${:.2} back after the ${:.2} fee{}", if side == Side::Yes { "UP" } else { "DOWN" }, sold, price * 100.0, proceeds - fee, fee, if sold < held { format!(", {} still held", held - sold) } else { String::new() }) }))
 }
 
 /// Accept a limit request: it must be a fresh one for the window the bot has open, live, with a stake that buys a contract.
@@ -3779,6 +3857,18 @@ mod tests {
         assert!(line.contains("Comebacks up to 50% of the balance a window"), "{}", line);
         assert!(line.starts_with("Pullback, late and sure (93c-95c, 1.2+ engine sigmas) trade for real from a 75% read, pullback's on the larger of its walk and the engine sigma; chart, the early favourite and the fitted rule are paper | Stake x2 from a 75% read, x3 from 85%, up to 50% of the balance a window | Pullback's base stake is 6.5% of the balance while 87% of its last 30 real trades won, flat under 80% | 3 entries a window, 6 from a 85% read"), "{}", line);
         assert!(line.ends_with("Buy buttons pay up to 3c over the ask | Pullback buys asks up to 90c, down to 120 s left, BTC 0.30% past the strike, 3 more entries a window | RISK: BTC 0.25% past the strike and 6 more entries a window, same stakes"), "{}", line);
+    }
+
+    #[test]
+    fn a_cash_out_sells_at_the_bid_or_up_to_3c_under_it() {
+        assert!((cashout_limit(0.72) - 0.69).abs() < 1e-9 && (cashout_limit(0.02) - 0.01).abs() < 1e-9);
+        let q = LiveQuote { ticker: "KXBTC15M-X".into(), strike: 0.0, close_ts: 0, yes_bid: Some(0.70), yes_ask: Some(0.73), at: Instant::now() };
+        assert_eq!(q.bid("KXBTC15M-X", Side::Yes), Some(0.70));
+        assert_eq!(q.bid("KXBTC15M-X", Side::No), Some(0.27), "the NO bid is what the YES ask leaves");
+        assert_eq!(q.bid("KXBTC15M-Y", Side::Yes), None, "another window's book prices nothing");
+        // Selling YES at 69c is an ask at 69c on the YES book; selling NO at 24c is a bid at 76c.
+        assert_eq!(v2_order_terms(Side::No, 1.0 - 0.69), ("ask", "0.6900".to_string()));
+        assert_eq!(v2_order_terms(Side::Yes, 1.0 - 0.24), ("bid", "0.7600".to_string()));
     }
 
     #[test]

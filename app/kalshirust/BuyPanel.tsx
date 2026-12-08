@@ -3,6 +3,8 @@
 // Buy UP or Buy DOWN on the current window with $5, $10 or $20, one tap. The request is queued for the bot,
 // which holds the Kalshi key and places it within about a second. With a limit price the bot waits until
 // the side is offered at that price or under and buys it there; a waiting order can be cancelled.
+// Cash out sells what is held on a side at the current bid: the button shows what comes back now, what was
+// bet, and what the position pays if it is held and wins.
 
 import { useEffect, useState } from 'react';
 import { KEY_STORAGE } from '@/components/admin/AdminShell';
@@ -22,6 +24,8 @@ const POLL_MS = 700;
 const GIVE_UP_MS = 25_000;
 const WAIT_POLL_MS = 1500;
 const CUSHION_CENTS = 3;
+const SOLD_POLL_MS = 10_000;
+const dollars = (c: number) => `$${(c / 100).toFixed(2)}`;
 
 /**
  * What a stake makes if its side wins, after the fee: the bot sizes the order at the ask plus its cushion,
@@ -39,6 +43,51 @@ export function winCents(
   return count * (100 - price) - kalshiFeeCents(count, price);
 }
 
+export interface Holding {
+  side: Side;
+  count: number;
+  /** What those contracts cost, fees in. */
+  betCents: number;
+  /** What selling them at the bid brings back after the fee; null with no bid. */
+  cashCents: number | null;
+  /** What they pay if the side wins: $1 a contract. */
+  payoutCents: number;
+}
+
+/**
+ * What is held on each side of the window and what cashing it out brings now. `bought` is the live trades on the
+ * window, `sold` the contracts already cashed out by side; the bet is scaled to the contracts still held.
+ */
+export function holdings(
+  bought: {
+    side: Side | null;
+    count: number | null;
+    costCents: number | null;
+    feeCents: number | null;
+  }[],
+  sold: Record<Side, number>,
+  bids: Record<Side, number | null>,
+): Holding[] {
+  return (['yes', 'no'] as Side[]).flatMap((side) => {
+    const rows = bought.filter((t) => t.side === side && (t.count ?? 0) > 0);
+    const total = rows.reduce((n, t) => n + (t.count ?? 0), 0);
+    const count = total - Math.min(total, sold[side]);
+    if (count < 1) return [];
+    const paid = rows.reduce((c, t) => c + (t.costCents ?? 0) + (t.feeCents ?? 0), 0);
+    const bid = bids[side];
+    return [
+      {
+        side,
+        count,
+        betCents: Math.round((paid * count) / total),
+        cashCents:
+          bid == null || bid < 1 || bid > 99 ? null : count * bid - kalshiFeeCents(count, bid),
+        payoutCents: count * 100,
+      },
+    ];
+  });
+}
+
 /** The limit a typed price asks for: whole cents from 1 to 99, or none when the box is empty or not a price. */
 export function parseLimit(text: string): number | null {
   const t = text.trim();
@@ -51,11 +100,17 @@ export default function BuyPanel({
   ticker,
   upCents,
   downCents,
+  upBidCents,
+  downBidCents,
+  bought,
   left,
 }: {
   ticker: string | null;
   upCents: number | null;
   downCents: number | null;
+  upBidCents: number | null;
+  downBidCents: number | null;
+  bought: Parameters<typeof holdings>[0];
   left: number;
 }) {
   const [key, setKey] = useState<string | null>(null);
@@ -100,6 +155,77 @@ export default function BuyPanel({
     }, WAIT_POLL_MS);
     return () => clearInterval(timer);
   }, [waiting, key]);
+
+  // Contracts already cashed out on this window, so a sold position stops showing as held.
+  const [sold, setSold] = useState<Record<Side, number>>({ yes: 0, no: 0 });
+  const [soldTick, setSoldTick] = useState(0);
+  useEffect(() => {
+    setSold({ yes: 0, no: 0 });
+  }, [ticker]);
+  useEffect(() => {
+    if (!ticker || !key) return;
+    let stopped = false;
+    const read = async () => {
+      try {
+        const res = await fetch(`/api/kalshirust/order?ticker=${encodeURIComponent(ticker)}`, {
+          headers: { 'x-admin-key': key },
+        });
+        const body = (await res.json()) as { sold?: Record<Side, number> };
+        if (!stopped && res.ok && body.sold) setSold(body.sold);
+      } catch {
+        /* the next read tries again */
+      }
+    };
+    void read();
+    const timer = setInterval(read, SOLD_POLL_MS);
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }, [ticker, key, soldTick]);
+  const held = holdings(bought, sold, { yes: upBidCents, no: downBidCents });
+
+  const cashOut = async (h: Holding) => {
+    if (!ticker || !key) return;
+    setBusy(true);
+    const label = `Cash out ${h.side === 'yes' ? 'UP' : 'DOWN'}`;
+    setNote({ ok: true, text: `${label}: selling ${h.count} contracts…` });
+    const headers = { 'Content-Type': 'application/json', 'x-admin-key': key };
+    try {
+      const res = await fetch('/api/kalshirust/order', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ ticker, side: h.side, action: 'cashout' }),
+      });
+      const reply = (await res.json()) as { order?: Order; error?: string };
+      if (!res.ok || !reply.order) {
+        if (res.status === 403) setKey(null);
+        throw new Error(
+          res.status === 403 ? 'Admin key rejected (403)' : reply.error || `HTTP ${res.status}`,
+        );
+      }
+      const started = Date.now();
+      let order = reply.order;
+      while (order.status === 'pending' || order.status === 'placing') {
+        if (Date.now() - started > GIVE_UP_MS) {
+          throw new Error('The bot did not pick the cash-out up. It expires unsold after 20 s.');
+        }
+        await new Promise((r) => setTimeout(r, POLL_MS));
+        const poll = await fetch(`/api/kalshirust/order?id=${order.id}`, { headers });
+        const next = (await poll.json()) as { order?: Order };
+        if (poll.ok && next.order) order = next.order;
+      }
+      setNote({
+        ok: order.status === 'filled',
+        text: `${label}: ${order.message ?? order.status}`,
+      });
+      setSoldTick((n) => n + 1);
+    } catch (e) {
+      setNote({ ok: false, text: e instanceof Error ? e.message : 'Request failed.' });
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const cancel = async () => {
     if (!waiting || !key) return;
@@ -261,6 +387,22 @@ export default function BuyPanel({
           <div className="flex flex-1 flex-wrap gap-3">
             {button('yes')}
             {button('no')}
+            {held.map((h) => (
+              <button
+                key={h.side}
+                type="button"
+                disabled={busy || closed || h.cashCents == null}
+                onClick={() => void cashOut(h)}
+                className="flex-1 rounded-xl bg-vitae-yellow px-4 py-3 text-base font-bold uppercase tracking-[0.12em] text-black transition hover:brightness-110 disabled:opacity-40 sm:flex-none sm:min-w-[13rem]"
+              >
+                {`Cash out ${h.side === 'yes' ? 'UP' : 'DOWN'} ${h.cashCents == null ? '' : dollars(h.cashCents)}`}
+                <span className="mt-0.5 block text-xs font-semibold normal-case tracking-normal opacity-90">
+                  {h.cashCents == null
+                    ? 'no bid yet'
+                    : `${signedDollars(h.cashCents - h.betCents)} now · bet ${dollars(h.betCents)} · pays ${dollars(h.payoutCents)} if it wins`}
+                </span>
+              </button>
+            ))}
           </div>
           {waiting && (
             <button

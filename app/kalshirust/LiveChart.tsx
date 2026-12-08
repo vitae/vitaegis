@@ -424,7 +424,19 @@ export default function LiveChart({
         </div>
       </div>
 
-      <BuyPanel ticker={currentTicker} upCents={upCents} downCents={downCents} left={left} />
+      <BuyPanel
+        ticker={currentTicker}
+        upCents={upCents}
+        downCents={downCents}
+        upBidCents={book?.yesBid ?? liveStatus?.yes_bid_cents ?? null}
+        downBidCents={
+          book?.noBid ?? (liveStatus?.yes_ask_cents == null ? null : 100 - liveStatus.yes_ask_cents)
+        }
+        bought={trades.filter(
+          (t) => t.live && t.result == null && t.ticker != null && t.ticker === currentTicker,
+        )}
+        left={left}
+      />
 
       <div className="relative mt-4">
         {!view ? (
