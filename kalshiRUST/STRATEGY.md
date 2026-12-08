@@ -626,3 +626,21 @@ What this costs if the ideas are no better than their records: the chart rule lo
 65.5c against 68.1% needed), and the Dec 6 scoreboard has comeback8 and the leader ideas ahead on paper but on few
 windows. The owner chose to find out with real money; the daily stop bounds a bad day at about $50 of realized loss,
 though several ideas can be open in one window before any settles.
+
+## Dec 8: the take-profit exit at 95c
+
+The owner asked for the bot to cash out once a held side is nearly won, so a last-minute reversal cannot take it
+back: "if we are within 95% of our target, let's cash out". It is a guard on positions, not a rule of its own: no
+entry, stake or cap changes. On every book update (at most once a second, from 2 s before the close), each live
+trade whose side bids 95c or more is sold at that bid, immediate-or-cancel and reduce-only, when the sale beats what
+the contracts cost after both fees. What does not fill is tried again on the next update. The settlement engine's
+last-minute buys are left alone, since they rest on published prints. Paper trades still hold to the close, so the
+paper record is the hold-to-expiry baseline. A sold trade still settles at the close: its P&L books the sale, and the
+settle row's message says what holding would have made.
+
+What it costs, on Supabase status rows Nov 2 to Dec 8 (1,763 windows, outcome from the last spot against the strike,
+which matched all 179 windows with a settle row): the first time a side bid 95c+ (1,801 times) it went on to win
+96.2%, so 68 were reversals. Selling there instead of holding gave -0.51c a contract after the fee (train -0.55c,
+test -0.47c, standard error about 0.45c): close to a fair price for the insurance. On the bot's 62 live trades the
+exit would have lifted the win rate from 63% to 68% and the P&L from -$30.44 to -$26.14. The bot's own model sits far
+under the market near 95c (88% against 96c), so "sell when the model is below the bid" adds nothing.

@@ -203,7 +203,8 @@ pub fn reconcile(fills: &[Fill], settlements: &[Settlement], book: &[Trade], sin
         }
         if let (Some(pnl), Some(s)) = (t.pnl, settled.get(t.ticker.as_str())) {
             let side = order_fills[0].side.as_str();
-            let net = if s.result == side { count - cost - fee } else { -cost - fee };
+            let (sold, proceeds) = t.exit.as_ref().map_or((0.0, 0.0), |e| (e.count as f64, e.count as f64 * e.price - e.fee));
+            let net = if s.result == side { count - sold - cost - fee + proceeds } else { -cost - fee + proceeds };
             if differs(net, pnl) {
                 r.problems.push(format!("{}: Kalshi's records give ${:+.2}, the bot recorded ${:+.2}", t.ticker, net, pnl));
             }
@@ -212,7 +213,12 @@ pub fn reconcile(fills: &[Fill], settlements: &[Settlement], book: &[Trade], sin
 
     let mut unknown: BTreeMap<&str, usize> = BTreeMap::new();
     // Orders placed from the site's Buy buttons are in the book under source "manual" and count as recorded.
-    let known: Vec<&str> = book.iter().filter(|t| t.live() && t.placed_ts >= since).filter_map(|t| t.order_id.as_deref()).collect();
+    // The take-profit exit's sell orders are recorded on the trades they closed.
+    let known: Vec<&str> = book
+        .iter()
+        .filter(|t| t.live() && t.placed_ts >= since)
+        .flat_map(|t| t.order_id.as_deref().into_iter().chain(t.exit.iter().flat_map(|e| e.order_ids.iter().map(|o| o.as_str()))))
+        .collect();
     for f in fills.iter().filter(|f| f.ticker.starts_with(SERIES_PREFIX) && now - f.ts > RECORD_GRACE_SECS) {
         if !known.contains(&f.order_id.as_str()) {
             *unknown.entry(f.ticker.as_str()).or_default() += 1;
@@ -344,6 +350,18 @@ mod tests {
         assert_eq!(r.problems, Vec::<String>::new());
         assert_eq!(r.book_settled, 1);
         assert!((r.book_net - r.net).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_take_profit_sale_matches_kalshis_records() {
+        let fills = [fill("o1", T, "yes", true, 6.0, 0.78, 0.07, 2_000), fill("s1", T, "yes", false, 6.0, 0.95, 0.02, 2_500)];
+        let setts = [settled(T, "no", 0.0, 3_000)];
+        let mut t = trade(Some("o1"), 6, 0.78, 0.07, None);
+        t.exit = Some(crate::paper::Exit { count: 6, price: 0.95, fee: 0.02, order_ids: vec!["s1".into()], ts: 2_500 });
+        t.pnl = Some(t.settled_pnl(false));
+        let r = reconcile(&fills, &setts, &[t], SINCE, TODAY, NOW);
+        assert_eq!(r.problems, Vec::<String>::new());
+        assert!((r.book_net - r.net).abs() < 1e-9 && (r.net - (6.0 * 0.17 - 0.09)).abs() < 1e-9);
     }
 
     #[test]

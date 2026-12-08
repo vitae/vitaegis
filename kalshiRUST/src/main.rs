@@ -13,7 +13,7 @@ use tokio_tungstenite::{connect_async, tungstenite::protocol::Message};
 use base64::Engine as _;
 
 use analytics::{ExecutionSignal, KalshiBookTop, KxBtc15mEngine};
-use models::{best_edge, clamp_binding, clamp_prob, prob_above, taker_fee, tradable_price, v2_fill_cost, v2_order_terms, Side};
+use models::{best_edge, clamp_binding, clamp_prob, prob_above, taker_fee, tradable_price, v2_fill_cost, v2_order_terms, v2_sale_proceeds, v2_sell_terms, Side};
 use paper::{Trade, TradeBook};
 use kalshi_btc_bot::{reconcile, ufc};
 use scanner::ScanConfig;
@@ -260,6 +260,10 @@ const MIN_LIVE_BALANCE: f64 = 5.0;
 /// the ask keeps moving while the order is in flight: 7 of 7 live orders at the exact ask got no
 /// fill. The order still fills at the book's price, and paying 2c more keeps the rule positive.
 const IOC_CUSHION: f64 = 0.02;
+/// Seconds between take-profit attempts while a held side bids 95c+, and the last seconds it stops trying.
+const TAKE_PROFIT_RETRY_SECS: i64 = 1;
+const TAKE_PROFIT_MIN_SECS_LEFT: f64 = 2.0;
+const TAKE_PROFIT_BACKOFF_SECS: i64 = 10;
 const RECONCILE_SECS: u64 = 120;
 const RECONCILE_PUBLISH_SECS: i64 = 3600;
 /// The last-90 slot never buys a side whose mid fell by this much over the lookback.
@@ -1143,6 +1147,7 @@ async fn ufc_loop(ctx: Arc<Ctx>) {
                     result: None,
                     pnl: None,
                     note: String::new(),
+                    exit: None,
                 },
                 ctx.supa.as_ref(),
                 &note,
@@ -1717,6 +1722,7 @@ async fn run_window(
     let mut last_settle_entry = 0i64;
     let mut window_side: Option<&'static str> = None;
     let mut last_early_attempt = 0i64;
+    let mut last_take_profit = 0i64;
     let mut last_status = 0i64;
     let mut last_print = 0i64;
     let mut calib: Vec<(i64, f64, f64, f64, Option<f64>)> = Vec::new();
@@ -1820,6 +1826,12 @@ async fn run_window(
             continue;
         }
         let no_ask = yes_bid.map(|b| 1.0 - b);
+        if now - last_take_profit >= TAKE_PROFIT_RETRY_SECS {
+            last_take_profit = now;
+            if take_profit(ctx, &ticker, yes_bid, yes_ask, rem).await {
+                last_take_profit = now + TAKE_PROFIT_BACKOFF_SECS;
+            }
+        }
         let spot = *spot_rx.borrow();
         let mode = ctx.mode();
 
@@ -2369,6 +2381,48 @@ async fn run_window(
 
 /// Record a trade, placing it first when live. True when a position now exists.
 #[allow(clippy::too_many_arguments)]
+/// The take-profit exit, checked on every book update: when a side the bot holds live bids 95c or more and
+/// selling there locks in a profit after both fees, it is sold at that bid. What does not fill is tried again
+/// on a later update. Entries are untouched. True when an order was refused, so the caller backs off.
+async fn take_profit(ctx: &Arc<Ctx>, ticker: &str, yes_bid: Option<f64>, yes_ask: Option<f64>, rem: f64) -> bool {
+    if !ctx.is_live() || rem < TAKE_PROFIT_MIN_SECS_LEFT {
+        return false;
+    }
+    let mut refused = false;
+    let sides = [(Side::Yes, yes_bid), (Side::No, yes_ask.map(|a| ((1.0 - a) * 100.0).round() / 100.0))];
+    for (side, bid) in sides {
+        let Some(bid) = bid else { continue };
+        if bid < models::TAKE_PROFIT_BID - 1e-9 {
+            continue;
+        }
+        let count = ctx.book.lock().await.exit_count(ticker, side.as_str(), bid);
+        if count == 0 {
+            continue;
+        }
+        let client_order_id = format!("tp-{}-{}", ticker, chrono::Utc::now().timestamp_millis());
+        match sell_order(ctx, ticker, side, bid, count, &client_order_id).await {
+            Ok(fill) if fill.filled < 1.0 => {
+                println!("[TAKE PROFIT] {} {} x{} @ {:.0}c: no fill, will retry", ticker, side.as_str().to_uppercase(), count, bid * 100.0);
+            }
+            Ok(fill) => {
+                let filled = (fill.filled.floor() as u32).min(count);
+                let price = fill.average_price.map_or(bid, |avg| v2_sale_proceeds(side, avg, bid));
+                let fee = fill.fee_per_contract.map_or(taker_fee(price), |f| f) * fill.filled.min(count as f64);
+                ctx.book.lock().await.record_exit(ticker, side.as_str(), bid, filled, price, fee, &fill.order_id, chrono::Utc::now().timestamp());
+                println!("[TAKE PROFIT] {} sold {} x{} @ {:.1}c, fee ${:.2}, {}s left -> order {}", ticker, side.as_str().to_uppercase(), filled, price * 100.0, fee, rem as i64, fill.order_id);
+            }
+            Err(e) => {
+                eprintln!("[!] Take-profit sell failed: {}", e);
+                refused = true;
+                if let Some(s) = &ctx.supa {
+                    s.event(json!({ "kind": "error", "mode": ctx.mode_label(), "live": true, "ticker": ticker, "message": format!("take-profit sell: {}", e) }));
+                }
+            }
+        }
+    }
+    refused
+}
+
 async fn enter(
     ctx: &Arc<Ctx>,
     ticker: &str,
@@ -2457,6 +2511,7 @@ async fn enter(
             result: None,
             pnl: None,
             note: String::new(),
+            exit: None,
         },
         ctx.supa.as_ref(),
         note,
@@ -2563,6 +2618,7 @@ async fn manual_order(ctx: &Arc<Ctx>, row: &serde_json::Value, spot: f64) -> Res
             result: None,
             pnl: None,
             note: String::new(),
+            exit: None,
         },
         ctx.supa.as_ref(),
         &format!("manual buy | ${:.0} from the site | {:.0}s left", dollars, (close_ts - now) as f64),
@@ -2614,6 +2670,7 @@ async fn shadow_at(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, spo
             result: None,
             pnl: None,
             note: String::new(),
+            exit: None,
         },
         ctx.supa.as_ref(),
         note,
@@ -2704,6 +2761,7 @@ async fn rest_fav(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, spot
                 result: None,
                 pnl: None,
                 note: String::new(),
+                exit: None,
             },
             ctx.supa.as_ref(),
             &note,
@@ -2768,10 +2826,20 @@ async fn place_order(ctx: &Ctx, ticker: &str, side: Side, cost: f64, count: u32,
     if !ctx.funded() {
         return Err(waiting_message(*ctx.balance.lock().unwrap()).into());
     }
+    post_order(ctx, ticker, v2_order_terms(side, cost), count, client_order_id, rest_until, false).await
+}
+
+/// Sell up to `count` held contracts of `side` at `price` or better, immediate-or-cancel and reduce-only,
+/// so it can only close a position. No balance check: selling needs none.
+async fn sell_order(ctx: &Ctx, ticker: &str, side: Side, price: f64, count: u32, client_order_id: &str) -> Result<Fill, Box<dyn std::error::Error>> {
+    post_order(ctx, ticker, v2_sell_terms(side, price), count, client_order_id, None, true).await
+}
+
+async fn post_order(ctx: &Ctx, ticker: &str, terms: (&'static str, String), count: u32, client_order_id: &str, rest_until: Option<i64>, reduce_only: bool) -> Result<Fill, Box<dyn std::error::Error>> {
     let path = "/trade-api/v2/portfolio/events/orders";
     let ts = chrono::Utc::now().timestamp_millis().to_string();
     let signature = sign_message(&ctx.pem_path, &format!("{}POST{}", ts, path))?;
-    let (book_side, price) = v2_order_terms(side, cost);
+    let (book_side, price) = terms;
     let mut body = json!({
         "ticker": ticker,
         "client_order_id": client_order_id,
@@ -2784,6 +2852,9 @@ async fn place_order(ctx: &Ctx, ticker: &str, side: Side, cost: f64, count: u32,
     if let Some(until) = rest_until {
         body["post_only"] = json!(true);
         body["expiration_time"] = json!(until);
+    }
+    if reduce_only {
+        body["reduce_only"] = json!(true);
     }
     let resp = ctx
         .client

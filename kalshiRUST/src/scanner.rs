@@ -411,6 +411,7 @@ pub async fn scan(
                 result: None,
                 pnl: None,
                 note: String::new(),
+                exit: None,
             },
             supa,
             &format!("sniper | {} | {}m left | GBM on {} with horizon vol", c.strike_type, c.secs_left / 60, c.subtitle),
