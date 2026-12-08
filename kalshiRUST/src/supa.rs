@@ -88,6 +88,22 @@ impl Supa {
         });
     }
 
+    /// Fire-and-forget Realtime Broadcast: open HUD tabs get the payload without a database write.
+    pub fn broadcast(&self, topic: &str, event: &str, payload: &Value) {
+        let me = self.clone();
+        let body = serde_json::json!({ "messages": [{ "topic": topic, "event": event, "payload": payload }] });
+        tokio::spawn(async move {
+            let _ = me
+                .client
+                .post(format!("{}/realtime/v1/api/broadcast", me.url))
+                .header("apikey", &me.key)
+                .header("Authorization", format!("Bearer {}", me.key))
+                .json(&body)
+                .send()
+                .await;
+        });
+    }
+
     /// Rows from a PostgREST path, or None on any failure.
     pub async fn get_json(&self, path: &str) -> Option<Value> {
         let resp = self.req(reqwest::Method::GET, path).send().await.ok()?;

@@ -2758,6 +2758,7 @@ async fn run_window(
                             "message": format!("settlement engine | {}/60 prints known | est {:.2} ± {:.2} | strike {:.2} | {}", est.known_prints, est.mean, est.sd, strike, a_label),                        });
                         let mut quote = st.clone();
                         quote["created_at"] = json!(chrono::Utc::now().to_rfc3339());
+                        s.broadcast("kalshirust", "status", &quote);
                         s.patch_config(json!({ "live_status": quote }));
                         if now - last_status >= 5 {
                             s.event(st);
@@ -2883,6 +2884,7 @@ async fn run_window(
                     "message": format!("gbm {:.1}% | 2m momentum {:+.3}% | momentum weight {:.2} | model weight {:.2}", p_gbm * 100.0, mom * 100.0, ctx.momentum_weight, ctx.model_weight),                });
                 let mut quote = st.clone();
                 quote["created_at"] = json!(chrono::Utc::now().to_rfc3339());
+                s.broadcast("kalshirust", "status", &quote);
                 s.patch_config(json!({ "live_status": quote }));
                 if now - last_status >= 5 {
                     s.event(st);

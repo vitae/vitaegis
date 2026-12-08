@@ -12,6 +12,8 @@ import {
   summarizeBacktest,
   type HostConfig,
   type KalshirustEvent,
+  type Summary,
+  withLiveQuote,
   exchangeCheck,
   expectedProfitCents,
   maxBuyCents,
@@ -1166,5 +1168,26 @@ describe('chartCall', () => {
   it('is null without a strike or volatility', () => {
     expect(call({ strike: null })).toBeNull();
     expect(call({ vol: null })).toBeNull();
+  });
+});
+
+describe('withLiveQuote', () => {
+  const base = {
+    status: { id: 'a', kind: 'status', source: 'bot', created_at: '2026-12-08T18:00:00Z', spot: 1 },
+    online: false,
+  } as unknown as Pick<Summary, 'status' | 'online'>;
+
+  it('takes a newer pushed quote and marks the bot online', () => {
+    const quote = { created_at: '2026-12-08T18:00:01Z', spot: 2 } as KalshirustEvent;
+    const out = withLiveQuote(base, quote);
+    expect(out.status?.spot).toBe(2);
+    expect(out.status?.id).toBe('live');
+    expect(out.online).toBe(true);
+  });
+
+  it('keeps the polled status when the pushed quote is older or missing', () => {
+    const old = { created_at: '2026-12-08T17:59:59Z', spot: 3 } as KalshirustEvent;
+    expect(withLiveQuote(base, old)).toBe(base);
+    expect(withLiveQuote(base, null)).toBe(base);
   });
 });

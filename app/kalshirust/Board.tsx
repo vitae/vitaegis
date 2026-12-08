@@ -4,7 +4,7 @@
 // localStorage, RUN / STOP writes kalshirust_config.desired_state through /api/kalshirust/control
 // (the host's supervisor does the rest) and RISK flips kalshirust_config.mode through /api/kalshirust/mode.
 
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { KEY_STORAGE } from '@/components/admin/AdminShell';
 import {
   dollars,
@@ -36,7 +36,11 @@ import {
   sideCents,
   sideLabel,
   type WindowPoint,
+  type KalshirustEvent,
+  LIVE_TOPIC,
+  withLiveQuote,
 } from '@/lib/kalshirust';
+import { supabaseBrowser } from '@/lib/supabase-browser';
 import type { Learning } from '@/lib/kalshirust-learning';
 import { ledgerRows } from '@/lib/kalshirust-patterns';
 import Comeback from './Comeback';
@@ -124,13 +128,14 @@ export default function Board() {
   const [data, setData] = useState<Payload | null>(null);
   const [error, setError] = useState('');
   const [now, setNow] = useState(() => Date.now());
+  const pushed = useRef<KalshirustEvent | null>(null);
 
   const load = useCallback(async () => {
     try {
       const res = await fetch('/api/kalshirust', { cache: 'no-store' });
       const body = (await res.json()) as Payload & { error?: string };
       if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
-      setData(body);
+      setData(withLiveQuote(body, pushed.current));
       setError('');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not load the bot log.');
@@ -149,6 +154,22 @@ export default function Board() {
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [load]);
+
+  useEffect(() => {
+    const sb = supabaseBrowser();
+    if (!sb) return;
+    const channel = sb
+      .channel(LIVE_TOPIC)
+      .on('broadcast', { event: 'status' }, ({ payload }) => {
+        const quote = payload as KalshirustEvent;
+        pushed.current = quote;
+        setData((d) => (d ? withLiveQuote(d, quote) : d));
+      })
+      .subscribe();
+    return () => {
+      void sb.removeChannel(channel);
+    };
+  }, []);
 
   const onChanged = useCallback(
     async (patch: Partial<Config>) => {
