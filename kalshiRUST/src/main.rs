@@ -1184,22 +1184,25 @@ async fn reconcile_loop(ctx: Arc<Ctx>) {
     loop {
         match reconcile::fetch(&ctx.client, ctx.rest_base, &ctx.api_key_id, &ctx.pem_path, since).await {
             Err(e) => println!("[RECONCILE] Could not read Kalshi's records: {}", e),
-            Ok((fills, settlements)) => {
+            Ok(rec) => {
                 let now = chrono::Utc::now();
                 let day_start = now.date_naive().and_hms_opt(0, 0, 0).map(|d| d.and_utc().timestamp()).unwrap_or(0);
                 let report = {
                     let mut b = ctx.book.lock().await;
-                    let r = reconcile::reconcile(&fills, &settlements, &b.trades, since, day_start, now.timestamp());
+                    let r = reconcile::reconcile(&rec.fills, &rec.settlements, &rec.client_ids, &b.trades, since, day_start, now.timestamp());
                     b.exchange_open = r.open_tickers.iter().cloned().collect();
-                    b.exchange_pnl_today = Some(r.net_today);
+                    b.exchange_pnl_today = Some(r.bot_net_today);
+                    b.exchange_pnl_total = Some(r.bot_net);
+                    ctx.total_stop(&b);
                     r
                 };
                 let changed = last.as_ref() != Some(&report);
                 if changed || now.timestamp() - last_published >= RECONCILE_PUBLISH_SECS {
                     println!(
-                        "[RECONCILE] {} | Kalshi: {} fills, {} settled, net ${:+.2}, today ${:+.2} | book: {} settled, net ${:+.2} | open {}",
+                        "[RECONCILE] {} | Kalshi: {} fills, {} settled, net ${:+.2}, today ${:+.2}, bot's orders ${:+.2} (today ${:+.2}), outside ${:+.2} | book: {} settled, net ${:+.2} | open {}",
                         if report.problems.is_empty() { "MATCH" } else { "MISMATCH" },
-                        report.fills, report.settled_markets, report.net, report.net_today, report.book_settled, report.book_net, report.open_tickers.len()
+                        report.fills, report.settled_markets, report.net, report.net_today, report.bot_net, report.bot_net_today, report.outside_net,
+                        report.book_settled, report.book_net, report.open_tickers.len()
                     );
                     if let Some(s) = &ctx.supa {
                         s.event(json!({
@@ -1335,7 +1338,7 @@ impl Ctx {
     }
     /// Drops the bot to paper once the live run has lost the total limit. True when it just did.
     fn total_stop(&self, book: &TradeBook) -> bool {
-        let lost = book.live_pnl_total();
+        let lost = book.stop_pnl_total();
         if !self.is_live() || self.total_loss_limit <= 0.0 || lost > -self.total_loss_limit {
             return false;
         }
@@ -1710,7 +1713,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     let b = ctx.book.lock().await;
                     if !ctx.total_stop(&b) && b.daily_stopped(ctx.daily_loss_limit) {
-                        println!("[STOP] Daily loss limit ${:.0} reached (${:+.2} realized today). No new live trades until 00:00 UTC.", ctx.daily_loss_limit, b.live_pnl_today());
+                        println!("[STOP] Daily loss limit ${:.0} reached (${:+.2} realized today). No new live trades until 00:00 UTC.", ctx.daily_loss_limit, b.stop_pnl_today());
                     }
                 }
                 if let Err(e) = run_window(&ctx, ticker, strike, close_ts, &mut spot_rx).await {

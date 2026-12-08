@@ -3,7 +3,7 @@
 use base64::Engine as _;
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::paper::Trade;
 
@@ -20,9 +20,10 @@ const RECORD_GRACE_SECS: i64 = 30;
 pub struct Fill {
     pub order_id: String,
     pub ticker: String,
-    pub side: String,
-    pub buy: bool,
+    /// The outcome the fill put the account on: a YES buy or a NO sale is "yes", a NO buy or a YES sale is "no".
+    pub outcome: String,
     pub count: f64,
+    /// Dollars a contract of `outcome`.
     pub price: f64,
     pub fee: f64,
     pub ts: i64,
@@ -40,18 +41,34 @@ fn num(v: &Value, key: &str) -> Option<f64> {
     v[key].as_str().and_then(|s| s.parse().ok()).or_else(|| v[key].as_f64())
 }
 
+/// Kalshi's legacy `side` and `action` on fills no longer say which way a fill went (the bot's NO buys come back as
+/// "no"/"sell"), so the direction is read from `outcome_side`, then `book_side`, and only then the legacy pair.
+fn outcome(v: &Value) -> Option<String> {
+    if let Some(o) = v["outcome_side"].as_str() {
+        return Some(o.to_string());
+    }
+    match v["book_side"].as_str() {
+        Some("bid") => return Some("yes".into()),
+        Some("ask") => return Some("no".into()),
+        _ => {}
+    }
+    let yes = v["side"].as_str()? == "yes";
+    let buy = v["action"].as_str()? == "buy";
+    Some(if yes == buy { "yes" } else { "no" }.into())
+}
+
 pub fn parse_fill(v: &Value) -> Option<Fill> {
-    let side = v["side"].as_str()?.to_string();
-    let price = num(v, if side == "yes" { "yes_price_dollars" } else { "no_price_dollars" })?;
+    let outcome = outcome(v)?;
+    let price = num(v, if outcome == "yes" { "yes_price_dollars" } else { "no_price_dollars" })?;
+    let ts = v["ts"].as_i64().or_else(|| v["created_time"].as_str().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()).map(|d| d.timestamp()))?;
     Some(Fill {
         order_id: v["order_id"].as_str()?.to_string(),
         ticker: v["ticker"].as_str()?.to_string(),
-        buy: v["action"].as_str()? == "buy",
         count: num(v, "count_fp")?,
         price,
         fee: num(v, "fee_cost").unwrap_or(0.0),
-        ts: v["ts"].as_i64()?,
-        side,
+        ts,
+        outcome,
     })
 }
 
@@ -64,7 +81,9 @@ pub fn parse_settlement(v: &Value) -> Option<Settlement> {
     })
 }
 
-/// One market's net position, from its fills.
+/// One market's position, from its fills. Every fill buys contracts of its outcome at that outcome's price; a YES and a NO
+/// contract together pay $1 whatever the result, which is how Kalshi nets a sale, so the payout is the count on the
+/// winning outcome and a sale needs no sign of its own.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Position {
     pub yes_count: f64,
@@ -72,28 +91,25 @@ pub struct Position {
     pub cost: f64,
     pub fees: f64,
     pub fills: usize,
-    pub one_sided_buys: bool,
 }
 
 impl Position {
     fn add(&mut self, f: &Fill) {
-        let signed = if f.buy { f.count } else { -f.count };
-        if self.fills == 0 {
-            self.one_sided_buys = f.buy;
-        } else if !f.buy || (f.side == "yes" && self.no_count != 0.0) || (f.side == "no" && self.yes_count != 0.0) {
-            self.one_sided_buys = false;
+        match f.outcome.as_str() {
+            "yes" => self.yes_count += f.count,
+            _ => self.no_count += f.count,
         }
-        match f.side.as_str() {
-            "yes" => self.yes_count += signed,
-            _ => self.no_count += signed,
-        }
-        self.cost += signed * f.price;
+        self.cost += f.count * f.price;
         self.fees += f.fee;
         self.fills += 1;
     }
 
+    fn one_sided(&self) -> bool {
+        self.yes_count.abs() < 1e-6 || self.no_count.abs() < 1e-6
+    }
+
     pub fn is_open(&self) -> bool {
-        self.yes_count.abs() > 1e-6 || self.no_count.abs() > 1e-6
+        (self.yes_count - self.no_count).abs() > 1e-6
     }
 
     pub fn payout(&self, result: &str) -> f64 {
@@ -107,11 +123,35 @@ impl Position {
 
 /// Positions on the bot's series, by market.
 pub fn positions(fills: &[Fill]) -> BTreeMap<String, Position> {
+    positions_of(fills.iter())
+}
+
+fn positions_of<'a>(fills: impl Iterator<Item = &'a Fill>) -> BTreeMap<String, Position> {
     let mut out: BTreeMap<String, Position> = BTreeMap::new();
-    for f in fills.iter().filter(|f| f.ticker.starts_with(SERIES_PREFIX)) {
+    for f in fills.filter(|f| f.ticker.starts_with(SERIES_PREFIX)) {
         out.entry(f.ticker.clone()).or_default().add(f);
     }
     out
+}
+
+/// Whether a client order id is one the bot gave: "<rule>-<ticker>-<ms>" on the bot's series. The site's Buy
+/// buttons use "manual-"; orders from the Kalshi app or site carry neither.
+pub fn bot_client_id(client_order_id: &str) -> bool {
+    !client_order_id.starts_with("manual-") && client_order_id.contains(&format!("-{}-", SERIES_PREFIX))
+}
+
+/// Settled P&L of a set of positions: (all days, settled since `day_start`).
+fn settled_net(positions: &BTreeMap<String, Position>, settled: &HashMap<&str, &Settlement>, day_start: i64) -> (f64, f64) {
+    let mut net = (0.0, 0.0);
+    for (ticker, p) in positions {
+        if let Some(s) = settled.get(ticker.as_str()) {
+            net.0 += p.net(&s.result);
+            if s.settled_ts >= day_start {
+                net.1 += p.net(&s.result);
+            }
+        }
+    }
+    net
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -126,6 +166,11 @@ pub struct Report {
     /// Real-money P&L on settled markets, from Kalshi's records alone.
     pub net: f64,
     pub net_today: f64,
+    /// The part of `net` from orders the bot placed, whether or not its book still holds them: the loss stops read it.
+    pub bot_net: f64,
+    pub bot_net_today: f64,
+    /// The part from orders placed outside the bot and outside the site's Buy buttons.
+    pub outside_net: f64,
     /// The bot's own figure for the same trades.
     pub book_settled: usize,
     pub book_net: f64,
@@ -137,8 +182,9 @@ fn differs(a: f64, b: f64) -> bool {
     (a - b).abs() > TOLERANCE
 }
 
-/// Compares Kalshi's fills and settlements since `since` with the book's live bot trades.
-pub fn reconcile(fills: &[Fill], settlements: &[Settlement], book: &[Trade], since: i64, day_start: i64, now: i64) -> Report {
+/// Compares Kalshi's fills and settlements since `since` with the book's live bot trades. `client_ids` maps Kalshi
+/// order ids to their client order ids, which say who placed an order the book no longer holds.
+pub fn reconcile(fills: &[Fill], settlements: &[Settlement], client_ids: &HashMap<String, String>, book: &[Trade], since: i64, day_start: i64, now: i64) -> Report {
     let mut r = Report { since, ..Report::default() };
     let positions_by_market = positions(fills);
     let settled: HashMap<&str, &Settlement> = settlements.iter().map(|s| (s.ticker.as_str(), s)).collect();
@@ -164,7 +210,7 @@ pub fn reconcile(fills: &[Fill], settlements: &[Settlement], book: &[Trade], sin
         } else {
             r.losses += 1;
         }
-        if p.one_sided_buys && differs(s.revenue, p.payout(&s.result)) {
+        if p.one_sided() && differs(s.revenue, p.payout(&s.result)) {
             r.problems.push(format!("{}: Kalshi paid ${:.2}, the fills imply ${:.2}", ticker, s.revenue, p.payout(&s.result)));
         }
     }
@@ -202,7 +248,7 @@ pub fn reconcile(fills: &[Fill], settlements: &[Settlement], book: &[Trade], sin
             r.problems.push(format!("{}: Kalshi's fee is ${:.2}, the bot recorded ${:.2}", t.ticker, fee, t.fee));
         }
         if let (Some(pnl), Some(s)) = (t.pnl, settled.get(t.ticker.as_str())) {
-            let side = order_fills[0].side.as_str();
+            let side = order_fills[0].outcome.as_str();
             let (sold, proceeds) = t.exit.as_ref().map_or((0.0, 0.0), |e| (e.count as f64, e.count as f64 * e.price - e.fee));
             let net = if s.result == side { count - sold - cost - fee + proceeds } else { -cost - fee + proceeds };
             if differs(net, pnl) {
@@ -211,21 +257,36 @@ pub fn reconcile(fills: &[Fill], settlements: &[Settlement], book: &[Trade], sin
         }
     }
 
-    let mut unknown: BTreeMap<&str, usize> = BTreeMap::new();
     // Orders placed from the site's Buy buttons are in the book under source "manual" and count as recorded.
     // The take-profit exit's sell orders are recorded on the trades they closed.
-    let known: Vec<&str> = book
+    let known: HashSet<&str> = book
         .iter()
         .filter(|t| t.live() && t.placed_ts >= since)
         .flat_map(|t| t.order_id.as_deref().into_iter().chain(t.exit.iter().flat_map(|e| e.order_ids.iter().map(|o| o.as_str()))))
         .collect();
+    let manual: HashSet<&str> = book.iter().filter(|t| t.source == "manual").filter_map(|t| t.order_id.as_deref()).collect();
+    let client = |o: &str| client_ids.get(o).map(|c| c.as_str());
+    let by_bot = |f: &&Fill| !manual.contains(f.order_id.as_str()) && (client(&f.order_id).map_or(known.contains(f.order_id.as_str()), bot_client_id));
+    let outside = |f: &&Fill| !manual.contains(f.order_id.as_str()) && !by_bot(f) && client(&f.order_id).map_or(true, |c| !c.starts_with("manual-"));
+    (r.bot_net, r.bot_net_today) = settled_net(&positions_of(fills.iter().filter(by_bot)), &settled, day_start);
+    r.outside_net = settled_net(&positions_of(fills.iter().filter(outside)), &settled, day_start).0;
+
+    let mut unbooked: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut unknown: BTreeMap<&str, usize> = BTreeMap::new();
     for f in fills.iter().filter(|f| f.ticker.starts_with(SERIES_PREFIX) && now - f.ts > RECORD_GRACE_SECS) {
-        if !known.contains(&f.order_id.as_str()) {
-            *unknown.entry(f.ticker.as_str()).or_default() += 1;
+        if known.contains(f.order_id.as_str()) {
+            continue;
+        }
+        match client(&f.order_id) {
+            Some(c) if bot_client_id(c) || c.starts_with("manual-") => *unbooked.entry(f.ticker.as_str()).or_default() += 1,
+            _ => *unknown.entry(f.ticker.as_str()).or_default() += 1,
         }
     }
+    for (ticker, n) in unbooked {
+        r.problems.push(format!("{}: {} fill(s) from the bot's own orders that its book no longer holds", ticker, n));
+    }
     for (ticker, n) in unknown {
-        r.problems.push(format!("{}: {} fill(s) in Kalshi's records that the bot did not record", ticker, n));
+        r.problems.push(format!("{}: {} fill(s) from orders placed outside the bot (Kalshi app, site or another client)", ticker, n));
     }
     r
 }
@@ -281,11 +342,26 @@ async fn listing(client: &reqwest::Client, base: &str, key_id: &str, pem: &str, 
     }
 }
 
-/// Kalshi's fills and settlements since `since`.
-pub async fn fetch(client: &reqwest::Client, base: &str, key_id: &str, pem: &str, since: i64) -> Result<(Vec<Fill>, Vec<Settlement>), String> {
+pub struct Records {
+    pub fills: Vec<Fill>,
+    pub settlements: Vec<Settlement>,
+    /// Kalshi order id to client order id, for every order since the start.
+    pub client_ids: HashMap<String, String>,
+}
+
+/// Kalshi's fills, settlements and orders since `since`.
+pub async fn fetch(client: &reqwest::Client, base: &str, key_id: &str, pem: &str, since: i64) -> Result<Records, String> {
     let fills = listing(client, base, key_id, pem, "/portfolio/fills", "fills", since).await?;
     let settlements = listing(client, base, key_id, pem, "/portfolio/settlements", "settlements", since).await?;
-    Ok((fills.iter().filter_map(parse_fill).collect(), settlements.iter().filter_map(parse_settlement).collect()))
+    let orders = listing(client, base, key_id, pem, "/portfolio/orders", "orders", since).await?;
+    Ok(Records {
+        fills: fills.iter().filter_map(parse_fill).collect(),
+        settlements: settlements.iter().filter_map(parse_settlement).collect(),
+        client_ids: orders
+            .iter()
+            .filter_map(|o| Some((o["order_id"].as_str()?.to_string(), o["client_order_id"].as_str().unwrap_or("").to_string())))
+            .collect(),
+    })
 }
 
 #[cfg(test)]
@@ -299,8 +375,15 @@ mod tests {
     const NOW: i64 = 100_000;
     const TODAY: i64 = 50_000;
 
+    /// A buy of `side` at `price`, or a sale of it, which Kalshi records as a buy of the other outcome at 1 - `price`.
     fn fill(order: &str, ticker: &str, side: &str, buy: bool, count: f64, price: f64, fee: f64, ts: i64) -> Fill {
-        Fill { order_id: order.into(), ticker: ticker.into(), side: side.into(), buy, count, price, fee, ts }
+        let other = if side == "yes" { "no" } else { "yes" };
+        let (outcome, price) = if buy { (side, price) } else { (other, 1.0 - price) };
+        Fill { order_id: order.into(), ticker: ticker.into(), outcome: outcome.into(), count, price, fee, ts }
+    }
+
+    fn none() -> HashMap<String, String> {
+        HashMap::new()
     }
 
     fn settled(ticker: &str, result: &str, revenue: f64, ts: i64) -> Settlement {
@@ -319,13 +402,64 @@ mod tests {
     #[test]
     fn parses_kalshis_fill_and_settlement_rows() {
         let f = parse_fill(&json!({"action":"buy","count_fp":"57.00","fee_cost":"0.748200","no_price_dollars":"0.7500","order_id":"o1","side":"yes","ticker":T,"ts":1793503117,"yes_price_dollars":"0.2500"})).unwrap();
-        assert_eq!((f.side.as_str(), f.buy, f.count, f.price, f.ts), ("yes", true, 57.0, 0.25, 1793503117));
+        assert_eq!((f.outcome.as_str(), f.count, f.price, f.ts), ("yes", 57.0, 0.25, 1793503117));
         assert!((f.fee - 0.7482).abs() < 1e-9);
         let n = parse_fill(&json!({"action":"sell","count_fp":"12.00","no_price_dollars":"0.6500","order_id":"o2","side":"no","ticker":T,"ts":5,"yes_price_dollars":"0.3500"})).unwrap();
-        assert_eq!((n.buy, n.price), (false, 0.65));
+        assert_eq!((n.outcome.as_str(), n.price), ("yes", 0.35));
         let s = parse_settlement(&json!({"market_result":"no","revenue":1200,"settled_time":"2026-11-01T03:30:03.607259Z","ticker":T})).unwrap();
         assert_eq!((s.result.as_str(), s.revenue), ("no", 12.0));
         assert!(s.settled_ts > 0);
+    }
+
+    #[test]
+    fn reads_the_direction_from_outcome_side_over_the_legacy_fields() {
+        // How Kalshi returned the bot's NO buys on Dec 8: legacy fields say "sell no", outcome_side says NO.
+        let bot = parse_fill(&json!({"action":"sell","side":"no","outcome_side":"no","book_side":"ask","count_fp":"8.00","fee_cost":"0.12","no_price_dollars":"0.6100","yes_price_dollars":"0.3900","order_id":"o","ticker":T,"ts":5})).unwrap();
+        assert_eq!((bot.outcome.as_str(), bot.price), ("no", 0.61));
+        let bid = parse_fill(&json!({"book_side":"bid","count_fp":"42.16","no_price_dollars":"0.986","yes_price_dollars":"0.014","order_id":"o","ticker":T,"created_time":"2026-12-08T01:27:29Z"})).unwrap();
+        assert_eq!((bid.outcome.as_str(), bid.price, bid.ts), ("yes", 0.014, 1796693249));
+    }
+
+    #[test]
+    fn a_sale_of_no_on_a_no_win_books_the_sale_price() {
+        // 072030 on Dec 8: 28 NO bought at about 66c, then all of it sold at 98.6c before a NO result.
+        let fills = [fill("o1", T, "no", true, 28.0, 0.66, 0.4, 2_000), fill("s", T, "no", false, 28.0, 0.986, 0.03, 2_500)];
+        let r = reconcile(&fills, &[settled(T, "no", 0.0, 3_000)], &none(), &[], SINCE, TODAY, NOW);
+        assert!((r.net - (28.0 * (0.986 - 0.66) - 0.43)).abs() < 1e-9, "{}", r.net);
+        assert!(r.open_tickers.is_empty());
+    }
+
+    #[test]
+    fn splits_the_bots_orders_from_orders_placed_elsewhere() {
+        let other = "KXBTC15M-26NOV020315-15";
+        let fills = [
+            fill("archived", T, "no", true, 6.0, 0.70, 0.1, 2_000),
+            fill("app", T, "no", true, 7.62, 0.62, 0.12, 2_100),
+            fill("site", other, "yes", true, 5.0, 0.60, 0.05, 2_200),
+        ];
+        let ids: HashMap<String, String> = [
+            ("archived".to_string(), format!("pullback-{}-1796690000000", T)),
+            ("app".to_string(), "3f1c2a90-77d4-4b1e-9c51-0d6c2b8b6a10".to_string()),
+            ("site".to_string(), format!("manual-{}-1796690000000", other)),
+        ]
+        .into_iter()
+        .collect();
+        let setts = [settled(T, "yes", 0.0, 60_000), settled(other, "yes", 5.0, 60_000)];
+        let r = reconcile(&fills, &setts, &ids, &[], SINCE, TODAY, NOW);
+        assert!((r.bot_net - (-4.2 - 0.1)).abs() < 1e-9 && (r.bot_net_today - r.bot_net).abs() < 1e-9);
+        assert!((r.outside_net - (-7.62 * 0.62 - 0.12)).abs() < 1e-9);
+        let text = r.problems.join(" | ");
+        assert!(text.contains(&format!("{}: 1 fill(s) from the bot's own orders that its book no longer holds", T)), "{text}");
+        assert!(text.contains(&format!("{}: 1 fill(s) from orders placed outside the bot", T)), "{text}");
+    }
+
+    #[test]
+    fn knows_the_bots_client_order_ids() {
+        assert!(bot_client_id("pullback-KXBTC15M-26DEC072030-30-1796692832000"));
+        assert!(bot_client_id("tp-KXBTC15M-26DEC072030-30-1796692832000"));
+        assert!(!bot_client_id("manual-KXBTC15M-26DEC072030-30-1796692832000"));
+        assert!(!bot_client_id("3f1c2a90-77d4-4b1e-9c51-0d6c2b8b6a10"));
+        assert!(!bot_client_id(""));
     }
 
     #[test]
@@ -333,7 +467,7 @@ mod tests {
         let other = "KXBTC15M-26NOV020315-15";
         let fills = [fill("o1", T, "yes", true, 6.0, 0.78, 0.07, 2_000), fill("o2", other, "no", true, 6.0, 0.80, 0.06, 2_100)];
         let setts = [settled(T, "yes", 6.0, 60_000), settled(other, "yes", 0.0, 3_000)];
-        let r = reconcile(&fills, &setts, &[], SINCE, TODAY, NOW);
+        let r = reconcile(&fills, &setts, &none(), &[], SINCE, TODAY, NOW);
         assert_eq!((r.settled_markets, r.wins, r.losses), (2, 1, 1));
         let win = 6.0 - 6.0 * 0.78 - 0.07;
         let loss = -(6.0 * 0.80) - 0.06;
@@ -346,7 +480,7 @@ mod tests {
         let fills = [fill("o1", T, "yes", true, 6.0, 0.78, 0.07, 2_000)];
         let setts = [settled(T, "yes", 6.0, 3_000)];
         let book = [trade(Some("o1"), 6, 0.78, 0.07, Some(6.0 - 6.0 * 0.78 - 0.07))];
-        let r = reconcile(&fills, &setts, &book, SINCE, TODAY, NOW);
+        let r = reconcile(&fills, &setts, &none(), &book, SINCE, TODAY, NOW);
         assert_eq!(r.problems, Vec::<String>::new());
         assert_eq!(r.book_settled, 1);
         assert!((r.book_net - r.net).abs() < 1e-9);
@@ -359,7 +493,7 @@ mod tests {
         let mut t = trade(Some("o1"), 6, 0.78, 0.07, None);
         t.exit = Some(crate::paper::Exit { count: 6, price: 0.95, fee: 0.02, order_ids: vec!["s1".into()], ts: 2_500 });
         t.pnl = Some(t.settled_pnl(false));
-        let r = reconcile(&fills, &setts, &[t], SINCE, TODAY, NOW);
+        let r = reconcile(&fills, &setts, &none(), &[t], SINCE, TODAY, NOW);
         assert_eq!(r.problems, Vec::<String>::new());
         assert!((r.book_net - r.net).abs() < 1e-9 && (r.net - (6.0 * 0.17 - 0.09)).abs() < 1e-9);
     }
@@ -369,7 +503,7 @@ mod tests {
         let fills = [fill("o1", T, "yes", true, 5.0, 0.80, 0.20, 2_000)];
         let setts = [settled(T, "no", 0.0, 3_000)];
         let book = [trade(Some("o1"), 6, 0.78, 0.07, Some(1.25))];
-        let r = reconcile(&fills, &setts, &book, SINCE, TODAY, NOW);
+        let r = reconcile(&fills, &setts, &none(), &book, SINCE, TODAY, NOW);
         let text = r.problems.join(" | ");
         assert!(text.contains("filled 5.00 contracts, the bot recorded 6"), "{text}");
         assert!(text.contains("cost is $4.00"), "{text}");
@@ -380,16 +514,16 @@ mod tests {
     #[test]
     fn flags_a_fill_the_bot_did_not_record_after_the_grace_period() {
         let old = [fill("x", T, "yes", true, 6.0, 0.78, 0.07, NOW - 100)];
-        assert!(reconcile(&old, &[], &[], SINCE, TODAY, NOW).problems[0].contains("did not record"));
+        assert!(reconcile(&old, &[], &none(), &[], SINCE, TODAY, NOW).problems[0].contains("placed outside the bot"));
         let fresh = [fill("x", T, "yes", true, 6.0, 0.78, 0.07, NOW - 5)];
-        assert!(reconcile(&fresh, &[], &[], SINCE, TODAY, NOW).problems.is_empty());
+        assert!(reconcile(&fresh, &[], &none(), &[], SINCE, TODAY, NOW).problems.is_empty());
     }
 
     #[test]
     fn flags_a_recorded_order_with_no_fill_after_the_grace_period() {
         let book = [trade(Some("o1"), 6, 0.78, 0.07, None)];
-        assert!(reconcile(&[], &[], &book, SINCE, TODAY, NOW).problems[0].contains("no fill"));
-        assert!(reconcile(&[], &[], &book, SINCE, TODAY, 2_010).problems.is_empty());
+        assert!(reconcile(&[], &[], &none(), &book, SINCE, TODAY, NOW).problems[0].contains("no fill"));
+        assert!(reconcile(&[], &[], &none(), &book, SINCE, TODAY, 2_010).problems.is_empty());
     }
 
     #[test]
@@ -398,7 +532,7 @@ mod tests {
         paper.mode = "PAPER-NORMAL".into();
         let mut old = trade(Some("q"), 6, 0.78, 0.07, Some(1.25));
         old.placed_ts = SINCE - 1;
-        let r = reconcile(&[], &[], &[paper, old], SINCE, TODAY, NOW);
+        let r = reconcile(&[], &[], &none(), &[paper, old], SINCE, TODAY, NOW);
         assert!(r.problems.is_empty());
         assert_eq!(r.book_settled, 0);
     }
@@ -406,7 +540,7 @@ mod tests {
     #[test]
     fn ignores_other_markets_but_reports_open_positions_here() {
         let fills = [fill("o", "KXETH15M-1", "yes", true, 5.0, 0.5, 0.0, 2_000), fill("x", T, "yes", true, 5.0, 0.5, 0.0, NOW - 5)];
-        let r = reconcile(&fills, &[], &[], SINCE, TODAY, NOW);
+        let r = reconcile(&fills, &[], &none(), &[], SINCE, TODAY, NOW);
         assert_eq!(r.fills, 1);
         assert_eq!(r.open_tickers, vec![T.to_string()]);
     }
@@ -414,7 +548,7 @@ mod tests {
     #[test]
     fn checks_what_kalshi_paid_on_a_one_sided_position() {
         let fills = [fill("o1", T, "yes", true, 6.0, 0.78, 0.07, 2_000)];
-        let r = reconcile(&fills, &[settled(T, "yes", 5.0, 3_000)], &[trade(Some("o1"), 6, 0.78, 0.07, None)], SINCE, TODAY, NOW);
+        let r = reconcile(&fills, &[settled(T, "yes", 5.0, 3_000)], &none(), &[trade(Some("o1"), 6, 0.78, 0.07, None)], SINCE, TODAY, NOW);
         assert!(r.problems[0].contains("Kalshi paid $5.00"));
     }
 
@@ -428,11 +562,15 @@ mod tests {
     }
 
     #[test]
-    fn the_daily_stop_ignores_losses_the_bot_did_not_make() {
+    fn the_loss_stops_count_the_bots_orders_its_book_lost() {
         let path = std::env::temp_dir().join("kalshirust_reconcile_test_missing2.jsonl");
         let mut book = TradeBook::load(path.to_str().unwrap(), 10, 10);
         assert!(!book.daily_stopped(30.0));
         book.exchange_pnl_today = Some(-31.0);
+        book.exchange_pnl_total = Some(-31.0);
+        assert!(book.daily_stopped(30.0));
+        assert_eq!(book.stop_pnl_total(), -31.0);
+        book.exchange_pnl_today = Some(5.0);
         assert!(!book.daily_stopped(30.0));
     }
 }

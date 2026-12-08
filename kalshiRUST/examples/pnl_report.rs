@@ -22,7 +22,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .and_then(|v| v.parse().ok())
         .ok_or("give a start time in Unix seconds, or set RECONCILE_SINCE")?;
     let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).build()?;
-    let (fills, settlements) = reconcile::fetch(&client, base, &key_id, &pem, since).await?;
+    let reconcile::Records { fills, settlements, client_ids } = reconcile::fetch(&client, base, &key_id, &pem, since).await?;
 
     println!("market | fills | YES | NO | cost | fees | result | net");
     for (ticker, p) in reconcile::positions(&fills) {
@@ -38,10 +38,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let book = TradeBook::load("trades.jsonl", usize::MAX, usize::MAX);
     let now = chrono::Utc::now();
     let day_start = now.date_naive().and_hms_opt(0, 0, 0).map(|d| d.and_utc().timestamp()).unwrap_or(0);
-    let r = reconcile::reconcile(&fills, &settlements, &book.trades, since, day_start, now.timestamp());
+    let r = reconcile::reconcile(&fills, &settlements, &client_ids, &book.trades, since, day_start, now.timestamp());
     println!("--------");
     println!("Kalshi's records: {} fills | {} settled markets | {} wins, {} losses", r.fills, r.settled_markets, r.wins, r.losses);
     println!("cost ${:.2} | fees ${:.2} | net ${:+.2} | today ${:+.2}", r.cost, r.fees, r.net, r.net_today);
+    println!("bot's orders ${:+.2} (today ${:+.2}) | outside the bot ${:+.2}", r.bot_net, r.bot_net_today, r.outside_net);
     println!("the bot's book: {} settled live trades | net ${:+.2}", r.book_settled, r.book_net);
     println!("open positions: {}", if r.open_tickers.is_empty() { "none".to_string() } else { r.open_tickers.join(", ") });
     if r.problems.is_empty() {

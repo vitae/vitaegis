@@ -111,8 +111,10 @@ pub struct TradeBook {
     pub trades: Vec<Trade>,
     /// Markets where Kalshi's records show an open position.
     pub exchange_open: HashSet<String>,
-    /// Today's real-money P&L from Kalshi's records, once a check has run.
+    /// Real-money P&L of the bot's own orders from Kalshi's records, today and since the live run began, once a check
+    /// has run. The loss stops take the worse of these and the book, so a trade the book lost still counts.
     pub exchange_pnl_today: Option<f64>,
+    pub exchange_pnl_total: Option<f64>,
 }
 
 impl TradeBook {
@@ -121,7 +123,7 @@ impl TradeBook {
         let trades = fs::read_to_string(&path)
             .map(|s| s.lines().filter_map(|l| serde_json::from_str(l).ok()).collect())
             .unwrap_or_default();
-        Self { path, bot_limit, sniper_limit, trades, exchange_open: HashSet::new(), exchange_pnl_today: None }
+        Self { path, bot_limit, sniper_limit, trades, exchange_open: HashSet::new(), exchange_pnl_today: None, exchange_pnl_total: None }
     }
 
     fn save(&self) {
@@ -224,14 +226,24 @@ impl TradeBook {
         self.trades.iter().filter(|t| t.source == "bot" && t.live() && t.placed_ts >= day_start).filter_map(|t| t.pnl).sum()
     }
 
-    /// Realized P&L of every live bot trade in the book, over all days: the total loss stop reads it.
+    /// Realized P&L of every live bot trade in the book, over all days.
     pub fn live_pnl_total(&self) -> f64 {
         self.trades.iter().filter(|t| t.source == "bot" && t.live()).filter_map(|t| t.pnl).sum()
     }
 
-    /// The daily stop counts the bot's own live trades only: bets placed by hand in the same account do not trip it.
+    /// Today's loss as the daily stop sees it: the worse of the book and Kalshi's records of the bot's orders.
+    pub fn stop_pnl_today(&self) -> f64 {
+        self.live_pnl_today().min(self.exchange_pnl_today.unwrap_or(f64::INFINITY))
+    }
+
+    /// The live run's loss as the total stop sees it, the same way.
+    pub fn stop_pnl_total(&self) -> f64 {
+        self.live_pnl_total().min(self.exchange_pnl_total.unwrap_or(f64::INFINITY))
+    }
+
+    /// The daily stop counts the bot's own orders only: bets placed by hand in the same account do not trip it.
     pub fn daily_stopped(&self, limit: f64) -> bool {
-        limit > 0.0 && self.live_pnl_today() <= -limit
+        limit > 0.0 && self.stop_pnl_today() <= -limit
     }
 
     pub fn settled_bot_count(&self) -> usize {

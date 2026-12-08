@@ -582,6 +582,9 @@ describe('exchangeCheck', () => {
           net: -3.61,
           net_today: -3.61,
           book_settled: 2,
+          bot_net: 15.66,
+          bot_net_today: 15.66,
+          outside_net: -25.89,
           book_net: -3.61,
           open_tickers: ['T1'],
           problems: [],
@@ -589,6 +592,9 @@ describe('exchangeCheck', () => {
       ),
     );
     expect(c).toMatchObject({
+      botNetCents: 1566,
+      botNetTodayCents: 1566,
+      outsideNetCents: -2589,
       fills: 3,
       settledMarkets: 2,
       wins: 1,
@@ -600,6 +606,13 @@ describe('exchangeCheck', () => {
       openTickers: ['T1'],
       matches: true,
       at: '2026-11-02T09:00:00Z',
+    });
+  });
+
+  it('leaves the split empty on reports from before it existed', () => {
+    expect(exchangeCheck(row(JSON.stringify({ net: 1 })))).toMatchObject({
+      botNetCents: null,
+      outsideNetCents: null,
     });
   });
 

@@ -283,7 +283,12 @@ export default function Board() {
               title="Trade detail"
               note="Totals, the running profit and loss, and each trade with its charts."
             >
-              <Trades trades={data.trades} totals={data.totals} now={now} />
+              <Trades
+                trades={data.trades}
+                totals={data.totals}
+                now={now}
+                kalshiNetCents={data.exchange?.botNetCents ?? null}
+              />
             </Section>
 
             <Section
@@ -874,13 +879,29 @@ function KalshiRecords({ check }: { check: ExchangeCheck | null }) {
         </p>
       ) : (
         <>
-          <div className="mt-3 grid gap-3 sm:grid-cols-3 lg:grid-cols-5">
+          <div className="mt-3 grid gap-3 sm:grid-cols-3 lg:grid-cols-7">
             <Stat
               label="Net P&L per Kalshi"
               value={check.settledMarkets ? signedDollars(check.netCents) : '—'}
               sub={`${check.settledMarkets} settled · ${check.wins}W ${check.losses}L`}
               toneClass={tone(check.settledMarkets ? check.netCents : null)}
             />
+            {check.botNetCents != null && (
+              <Stat
+                label="Bot's orders per Kalshi"
+                value={signedDollars(check.botNetCents)}
+                sub={`today ${signedDollars(check.botNetTodayCents ?? 0)} · the stops read this`}
+                toneClass={tone(check.botNetCents)}
+              />
+            )}
+            {check.outsideNetCents != null && (
+              <Stat
+                label="Outside the bot"
+                value={signedDollars(check.outsideNetCents)}
+                sub="Kalshi app, site or other clients"
+                toneClass={tone(check.outsideNetCents || null)}
+              />
+            )}
             <Stat
               label="Bot's own number"
               value={check.bookSettled ? signedDollars(check.bookNetCents) : '—'}
@@ -929,10 +950,12 @@ function Trades({
   trades,
   totals,
   now,
+  kalshiNetCents,
 }: {
   trades: Trade[];
   totals: Summary['totals'];
   now: number;
+  kalshiNetCents: number | null;
 }) {
   const allPaper = trades.length > 0 && trades.every((t) => !t.live);
   const sniper = totals.bySource.sniper;
@@ -948,12 +971,21 @@ function Trades({
         {allPaper ? `${TRADE_ROWS} TRADE PAPER RUN` : `${TRADE_ROWS} TRADE RUN`}
       </h2>
       <div className="mt-3 grid gap-3 sm:grid-cols-4 lg:grid-cols-8">
-        <Stat
-          label="Live P&L"
-          value={live.settled ? signedDollars(live.pnlCents) : '—'}
-          sub={`${live.settled} settled · stops at −${dollars(TOTAL_LOSS_LIMIT_CENTS)}`}
-          toneClass={tone(live.settled ? live.pnlCents : null)}
-        />
+        {kalshiNetCents == null ? (
+          <Stat
+            label="Live P&L"
+            value={live.settled ? signedDollars(live.pnlCents) : '—'}
+            sub={`${live.settled} settled · stops at −${dollars(TOTAL_LOSS_LIMIT_CENTS)}`}
+            toneClass={tone(live.settled ? live.pnlCents : null)}
+          />
+        ) : (
+          <Stat
+            label="Live P&L per Kalshi"
+            value={signedDollars(kalshiNetCents)}
+            sub={`bot's orders · book says ${live.settled ? signedDollars(live.pnlCents) : '—'}`}
+            toneClass={tone(kalshiNetCents)}
+          />
+        )}
         <Stat label="Trades" value={String(totals.trades)} />
         <Stat label="Settled" value={String(totals.settled)} />
         <Stat label="Wins / losses" value={`${totals.wins} / ${totals.losses}`} />

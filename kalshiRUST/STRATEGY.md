@@ -689,3 +689,22 @@ before Dec 8. What ships: onecross, late and the favourite paper pair removed.
 (`IDEAS_LIVE_DOUBLE_P` 0.75) and x3 from 85%. comeback8 and hermes go live through `comeback_rule_live`, exempt from the
 floor: their own edge test (8c, or Hermes's tune) is the gate, about a third of legs win, and they may buy against a
 side another rule holds but never against their own.
+
+## Dec 8: the exchange check reads fills by outcome, and the loss stops read Kalshi
+
+The owner saw Kalshi at about -$30 for the day while the bot's book said -$4.41. A read-only look at the VPS found
+three causes. (1) Kalshi now returns the bot's NO buys with the legacy fields `side: no, action: sell`, so the check
+counted them as sales and printed -$29.69; read by `outcome_side` (then `book_side`) Kalshi's net since the 23:46 UTC
+fresh start was -$10.23. (2) `trades.jsonl` was archived again at 01:55 UTC while the 21:00 ET window was open, so
+22 live trades (and four that never settled) left the book, and the daily stop no longer saw them. (3) Seven orders
+between 01:08 and 01:34 UTC (NO buys of 7.62, 15.47, 7.85, 6.31, 7.09 and 14.38 contracts, and a sale of the whole
+42.16 NO on the 20:30 ET window at 98.6c) came from outside the bot: their sizes are dollar amounts and no journal
+holds them. Net of all three windows they lost about $26.
+
+Now each fill counts as a buy of its outcome at that outcome's price, and a market pays the count on the winning
+outcome (a YES and a NO contract together pay $1, which is how Kalshi nets a sale). The check also reads
+`/portfolio/orders` for client order ids: `<rule>-KXBTC15M-...` is the bot, `manual-` is the site's Buy buttons, and
+anything else is outside the bot. The report carries `bot_net`, `bot_net_today` and `outside_net`. The daily and
+total stops take the worse of the book and Kalshi's figure for the bot's own orders, so an archived or lost trade
+still counts, while bets placed by hand still do not. The total runs from `RECONCILE_SINCE`, so a fresh start
+should move that too. The HUD's Live P&L shows Kalshi's figure for the bot's orders once a check has run.

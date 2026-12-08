@@ -324,6 +324,11 @@ export interface ExchangeCheck {
   feesCents: number;
   netCents: number;
   netTodayCents: number;
+  /** Kalshi's net on the bot's own orders, even those its book lost; null on reports from before Dec 8. */
+  botNetCents: number | null;
+  botNetTodayCents: number | null;
+  /** Kalshi's net on orders placed outside the bot and the site's Buy buttons. */
+  outsideNetCents: number | null;
   bookSettled: number;
   bookNetCents: number;
   openTickers: string[];
@@ -337,6 +342,7 @@ export function exchangeCheck(e: KalshirustEvent | undefined): ExchangeCheck | n
     const r = JSON.parse(e.message) as Record<string, unknown>;
     const dollars = (key: string) => Math.round((Number(r[key]) || 0) * 100);
     const count = (key: string) => Number(r[key]) || 0;
+    const maybe = (key: string) => (r[key] == null ? null : dollars(key));
     const list = (key: string) => (Array.isArray(r[key]) ? (r[key] as unknown[]).map(String) : []);
     const problems = list('problems');
     return {
@@ -349,6 +355,9 @@ export function exchangeCheck(e: KalshirustEvent | undefined): ExchangeCheck | n
       feesCents: dollars('fees'),
       netCents: dollars('net'),
       netTodayCents: dollars('net_today'),
+      botNetCents: maybe('bot_net'),
+      botNetTodayCents: maybe('bot_net_today'),
+      outsideNetCents: maybe('outside_net'),
       bookSettled: count('book_settled'),
       bookNetCents: dollars('book_net'),
       openTickers: list('open_tickers'),
