@@ -607,24 +607,38 @@ const IDEAS_LIVE_TRIPLE_P: f64 = 0.85;
 /// or more paid for it: 26 of 31 pullback windows won at about 78c, and x3 there took the full record from +$44 to
 /// +$62 with the window's real spend held to its cap. Reads of 85% to 90% won 65% of 34 on the first half, so they
 /// stay at x1. A thin sample: the first tier to drop if the live record disagrees.
-const IDEAS_LIVE_SURE_P: f64 = 0.90;
+/// Dec 8, 10:10 UTC, the owner: "earlier we were making multiple trades every window and profiting, let's recreate
+/// that era". That hour was 07:00 UTC (15 real pullback trades in 3 windows at about $12, all won, +$39.10) under x2
+/// from 75% and x3 from 85%, with no real-money cap but the paper one. Back to those tiers. Replay, $5 base: -$105 /
+/// +$60 by half and +$274 on the last 7 days, against +$0 / +$35 / +$144 flat: more in recent weeks, a harder swing.
+/// New with it: an idea's real spend a window also stops at IDEAS_WINDOW_SHARE of the balance (`live_window_room`).
+const IDEAS_LIVE_DOUBLE_P: f64 = 0.75;
+const IDEAS_LIVE_DOUBLE_MULT: f64 = 2.0;
+const IDEAS_LIVE_SURE_P: f64 = 0.85;
 const IDEAS_LIVE_SURE_MULT: f64 = 3.0;
-/// The stake multiplier for a win chance: IDEAS_LIVE_SURE_MULT from IDEAS_LIVE_SURE_P, otherwise 1.
+const IDEAS_WINDOW_SHARE: f64 = 0.5;
+/// The stake multiplier for a win chance: x3 from IDEAS_LIVE_SURE_P, x2 from IDEAS_LIVE_DOUBLE_P, otherwise 1.
 fn confidence_mult(p_side: f64) -> f64 {
-    if p_side >= IDEAS_LIVE_SURE_P { IDEAS_LIVE_SURE_MULT } else { 1.0 }
+    if p_side >= IDEAS_LIVE_SURE_P {
+        IDEAS_LIVE_SURE_MULT
+    } else if p_side >= IDEAS_LIVE_DOUBLE_P {
+        IDEAS_LIVE_DOUBLE_MULT
+    } else {
+        1.0
+    }
 }
 
 /// Whether a mirrored idea has room for `cost` more real dollars this window: the cap of `idea_due_at`, in real money.
 /// The paper record counts $5 an entry, so without this a x3 stake would spend three times the window's cap.
-fn live_window_room(spent: f64, cost: f64, p_side: f64, scale: f64) -> bool {
+fn live_window_room(spent: f64, cost: f64, p_side: f64, scale: f64, balance: f64) -> bool {
     let cap = if p_side >= IDEAS_LIVE_TRIPLE_P { 3.0 * IDEA_WINDOW_DOLLARS } else { IDEA_WINDOW_DOLLARS };
-    spent + cost <= cap * scale + 1e-9
+    spent + cost <= (cap * confidence_mult(p_side) * scale).min(IDEAS_WINDOW_SHARE * balance) + 1e-9
 }
 
 /// The live rules this build runs, in one line for the HUD's learning log. Built from the constants, so it cannot
 /// say something the bot does not do.
 fn rules_line() -> String {
-    let stake = format!("flat, x{:.0} from a {:.0}% read", IDEAS_LIVE_SURE_MULT, IDEAS_LIVE_SURE_P * 100.0);
+    let stake = format!("x{:.0} from a {:.0}% read, x{:.0} from {:.0}%, up to {:.0}% of the balance a window", IDEAS_LIVE_DOUBLE_MULT, IDEAS_LIVE_DOUBLE_P * 100.0, IDEAS_LIVE_SURE_MULT, IDEAS_LIVE_SURE_P * 100.0, IDEAS_WINDOW_SHARE * 100.0);
     let live = |on: bool| if on { "live" } else { "paper" };
     format!(
         "Pullback, chart and late trade for real from a {:.0}% read | Stake {} | ${:.0} a window, ${:.0} from a {:.0}% read | Every position holds to the close | comeback8 {} | Hermes's rule {} | Comebacks up to {:.0}% of the balance a window | Buy buttons pay up to {:.0}c over the ask",
@@ -666,7 +680,7 @@ async fn mirror_live(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, s
     }
     let cost = (dollars / price).floor() * price;
     let spent = live_spent.get(rule).copied().unwrap_or(0.0);
-    if !live_window_room(spent, cost, p_side, risk_scale(&ctx.mode())) {
+    if !live_window_room(spent, cost, p_side, risk_scale(&ctx.mode()), balance) {
         println!("[LIVE] {} | {} {} @ {:.0}c skipped: ${:.2} more would pass the window's real-money cap (${:.2} spent)", ticker, rule, side.as_str().to_uppercase(), price * 100.0, cost, spent);
         return;
     }
@@ -3271,7 +3285,7 @@ mod tests {
     fn the_rules_line_says_what_the_constants_say() {
         let line = rules_line();
         assert!(line.contains("Comebacks up to 50% of the balance a window"), "{}", line);
-        assert!(line.starts_with("Pullback, chart and late trade for real from a 75% read | Stake flat, x3 from a 90% read | $15 a window, $45 from a 85% read"), "{}", line);
+        assert!(line.starts_with("Pullback, chart and late trade for real from a 75% read | Stake x2 from a 75% read, x3 from 85%, up to 50% of the balance a window | $15 a window, $45 from a 85% read"), "{}", line);
         assert!(line.ends_with("Buy buttons pay up to 3c over the ask"), "{}", line);
     }
 
@@ -3794,12 +3808,13 @@ mod tests {
         assert!(!idea_due_at(None, 14.0, 0.97, None, 1_000, None));
         assert!(idea_due_at(Some(985), 14.0, 0.97, Some(1.0), 1_000, Some(0.99)), "a likely win may pass $15");
         assert!(!idea_due_at(Some(985), 44.0, 0.97, Some(1.0), 1_000, Some(0.99)), "but not $45");
-        assert_eq!(confidence_mult(0.80), 1.0, "Dec 8, the owner: flat");
-        assert_eq!(confidence_mult(0.89), 1.0, "85% to 90% reads lost on the first half of the replay");
-        assert_eq!(confidence_mult(0.90), 3.0, "Dec 8, the owner: increase the stakes when really confident");
-        assert!(live_window_room(0.0, 15.0, 0.80, 1.0) && !live_window_room(15.0, 5.0, 0.80, 1.0), "$15 of real money a window under an 85% read");
-        assert!(live_window_room(30.0, 15.0, 0.92, 1.0) && !live_window_room(45.0, 15.0, 0.92, 1.0), "a x3 stake still stops at $45");
-        assert!(live_window_room(11.0, 5.5, 0.80, 1.1) && !live_window_room(16.5, 5.5, 0.80, 1.1), "RISK: three $5.50 entries, $16.50 a window");
+        assert_eq!(confidence_mult(0.74), 1.0);
+        assert_eq!(confidence_mult(0.80), 2.0, "Dec 8, 10:10 UTC, the owner: recreate the 07:00 hour");
+        assert_eq!(confidence_mult(0.85), 3.0);
+        assert!(live_window_room(20.0, 10.0, 0.80, 1.0, 1_000.0) && !live_window_room(30.0, 10.0, 0.80, 1.0, 1_000.0), "three x2 entries, $30 a window under an 85% read");
+        assert!(live_window_room(120.0, 15.0, 0.92, 1.0, 1_000.0) && !live_window_room(135.0, 15.0, 0.92, 1.0, 1_000.0), "nine x3 entries, $135");
+        assert!(live_window_room(15.0, 15.0, 0.92, 1.0, 65.0) && !live_window_room(30.0, 15.0, 0.92, 1.0, 65.0), "never more than half the balance: $32.50 on $65");
+        assert!(live_window_room(22.0, 11.0, 0.80, 1.1, 1_000.0) && !live_window_room(33.0, 11.0, 0.80, 1.1, 1_000.0), "RISK: three $11 entries, $33 a window");
     }
 
     #[test]
