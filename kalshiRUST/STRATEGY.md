@@ -770,3 +770,36 @@ scorecard reads `trades.jsonl`, so every rule's score and its count toward prove
 
 **Gold on the HUD.** Section 10, the last one, shows KXGOLD15M's open window and its last 24 closed ones from Kalshi's
 public market data. It is a view of the same market `src/gold.rs` records; no gold order is placed.
+
+## Dec 8: x3 on reads of 90% or more, real-money window cap
+
+09:05 UTC. The owner: "Why is the bot only making one trade per window? If we are really confident and sure about the
+win probability, increase the stakes and add more trades per window. Especially when we know it's a guaranteed win
+early".
+
+**What the log says.** Since the 75% bar went in (05:45 UTC) the bot traded 5 of 14 windows with 2, 3, 3, 6 and 7 real
+orders; the other 9 had no read of 75% that still paid after the fee. An order is $5 at most (15% of the balance, the
+mode's cap) and a window stops at $15, or $45 from a read of 85%.
+
+**What the replay says** (`confident.js` on the Hermes harness, 1,732 windows, first half before Nov 24, second after):
+
+| Question | First half | Second half |
+|---|---|---|
+| Early leader read at 95-98%, ask 55-89c: won | 89% of 46 | 88% of 52 |
+| Early leader read at 98%+, ask 90-98c: won, at | 94% of 85, 94c | 96% of 68, 95c |
+| Pullback now ($5, $15 / $45 a window) | -$1.95 | +$45.99 |
+| Pullback, caps doubled ($30 / $90) | -$6.60 | +$22.16 |
+| Pullback, $45 flat cap | -$32.24 | -$21.19 |
+| Pullback, $10 from an 85% read | -$38.99 | +$73.89 |
+| Pullback, $15 from a 90% read | -$15.23 | +$77.54 |
+| Pullback, only 90%+ reads at $5: windows won | 6 of 8 | 20 of 23 |
+
+No read is a sure thing: the walk's 95% and up won 88% to 96%, and at 90c and over the ask already charges for it
+(about +0.5c a contract; one loss costs 15 to 20 wins). More entries a window lose on both halves: the later buys are
+the same bet at a worse price. The one step the record supports is more stake on reads of 90% or more, and thinly (31
+windows).
+
+**What changed.** `IDEAS_LIVE_SURE_P` 0.90 and `IDEAS_LIVE_SURE_MULT` 3: a mirrored idea stakes x3 on a read of 90% or
+more, x1 below. `live_window_room` holds each idea's real spend in a window to the paper cap ($15, $45 from an 85%
+read); before it a x3 stake could spend three times the cap, because the paper record counts $5 an entry. The window
+caps and the 75% bar are unchanged. Worst replay window: -$43 (was -$33), inside the $50 daily stop.
