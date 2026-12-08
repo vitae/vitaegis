@@ -20,11 +20,14 @@ import {
   usd,
 } from './ui';
 
-type Filter = 'all' | 'traded' | 'live' | 'liveWon' | 'liveLost';
+/** A trade the bot placed while the RISK button was on. */
+const inRisk = (t: { mode: string | null }) => t.mode?.includes('RISK') === true;
+
+type Filter = 'all' | 'risk' | 'live' | 'liveWon' | 'liveLost';
 
 const SHOW: Record<Filter, (r: LedgerRow) => boolean> = {
   all: () => true,
-  traded: (r) => r.trades.length > 0,
+  risk: (r) => r.trades.some(inRisk),
   live: (r) => liveOutcome(r.trades) != null,
   liveWon: (r) => liveOutcome(r.trades) === 'won',
   liveLost: (r) => liveOutcome(r.trades) === 'lost',
@@ -33,21 +36,21 @@ const SHOW: Record<Filter, (r: LedgerRow) => boolean> = {
 /** The chip when it is the one pressed, and its resting colour; live chips keep their colour at rest. */
 const CHIP_ON: Record<Filter, string> = {
   all: 'bg-white/20 text-white',
-  traded: 'bg-vitae-yellow text-black',
+  risk: 'bg-vitae-yellow text-black',
   live: 'bg-vitae-magenta text-black',
   liveWon: 'bg-vitae-green text-black',
   liveLost: 'bg-vitae-red text-black',
 };
 const CHIP_OFF: Record<Filter, string> = {
   all: 'text-white/60 hover:text-white',
-  traded: 'text-vitae-yellow/80 hover:text-vitae-yellow',
+  risk: 'text-vitae-yellow/80 hover:text-vitae-yellow',
   live: 'text-vitae-magenta/80 hover:text-vitae-magenta',
   liveWon: 'text-vitae-green/80 hover:text-vitae-green',
   liveLost: 'text-vitae-red/80 hover:text-vitae-red',
 };
 const EMPTY: Record<Filter, string> = {
   all: 'No windows recorded yet.',
-  traded: 'No traded windows yet.',
+  risk: 'No windows traded in RISK mode yet.',
   live: 'No live trades yet.',
   liveWon: 'No live wins yet.',
   liveLost: 'No live losses yet.',
@@ -132,6 +135,7 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
       liveLost: outcomes.filter((o) => o === 'lost').length,
       windows: rows.length,
       traded: rows.filter((r) => r.trades.length > 0).length,
+      risk: rows.filter((r) => r.trades.some(inRisk)).length,
       ups: closed.filter((r) => r.outcome === 'UP').length,
       downs: closed.filter((r) => r.outcome === 'DOWN').length,
       trades: trades.length,
@@ -237,7 +241,7 @@ export default function Ledger({ rows, now }: { rows: LedgerRow[]; now: number }
             [
               ['all', `All windows (${stats.windows})`],
               ['live', `Live trades (${stats.liveWindows})`],
-              ['traded', `Traded only (${stats.traded})`],
+              ['risk', `Risk only (${stats.risk})`],
               ['liveWon', `Live wins (${stats.liveWon})`],
               ['liveLost', `Live losses (${stats.liveLost})`],
             ] as [Filter, string][]
