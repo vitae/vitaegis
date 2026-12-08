@@ -275,6 +275,18 @@ fn pullback_ok(side: Side, spot: f64, strike: f64, secs_left: f64, avg: Option<f
     let lead = sign * (spot / strike - 1.0);
     with_avg && (secs_left <= PULLBACK_EARLY_SECS || lead >= PULLBACK_EARLY_LEAD - 1e-12)
 }
+/// Dec 8, after real pullback buys read at 77% to 86% lost four windows with BTC 0.13% to 0.31% past the strike: the
+/// walk on 15 minutes of one-minute closes runs low on volatility, so the pullback's win chance uses the larger of it
+/// and the engine's 15-minute sigma (`sigma_15m`, candles or ticks). Market replay, Nov 2 to Dec 8, leaders at 55c to
+/// 89c with 5 to 14.5 minutes left: under 0.6 engine sigmas past the strike the leader lost money in every price band on
+/// both halves (about -$1,180 on $5 a window), from 0.6 it mostly paid. The 75% bar on this read needs about 0.67.
+fn cautious_sigma(idea_per_sec: Option<f64>, engine_15m: Option<f64>) -> Option<f64> {
+    let engine = engine_15m.filter(|s| *s > 0.0).map(|s| s / 900f64.sqrt());
+    match (idea_per_sec.filter(|s| *s > 0.0), engine) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    }
+}
 /// A strike cross counts once BTC is this far past the strike on the other side, so jitter at the strike is not a cross.
 const CROSS_BAND: f64 = 0.0002;
 /// The late idea, back for real on Dec 8 at the owner's direction (the high win rate rules, live), on a tighter cut
@@ -640,9 +652,11 @@ const IDEAS_LIVE_TRIPLE_P: f64 = 0.85;
 /// +$60 by half and +$274 on the last 7 days, against +$0 / +$35 / +$144 flat: more in recent weeks, a harder swing.
 /// New with it: an idea's real spend a window also stops at IDEAS_WINDOW_SHARE of the balance (`live_window_room`).
 const IDEAS_LIVE_DOUBLE_P: f64 = 0.75;
-const IDEAS_LIVE_DOUBLE_MULT: f64 = 2.0;
+/// x1 from Dec 8 18:00 UTC, the owner: "focus on smaller guaranteed wins ... eventually if it has high win rate, we can
+/// bet more". Every live pullback had read 75% or more, so every real loss was at least doubled.
+const IDEAS_LIVE_DOUBLE_MULT: f64 = 1.0;
 const IDEAS_LIVE_SURE_P: f64 = 0.85;
-const IDEAS_LIVE_SURE_MULT: f64 = 3.0;
+const IDEAS_LIVE_SURE_MULT: f64 = 1.0;
 const IDEAS_WINDOW_SHARE: f64 = 0.5;
 /// Entries a window an idea may make: IDEA_WINDOW_DOLLARS of $5 paper entries, and twice that from a read of
 /// IDEAS_LIVE_TRIPLE_P. It was three times until Dec 8, 11:00 UTC. Replay of the live pullback with the caps lifted,
@@ -729,10 +743,14 @@ fn rules_line() -> String {
 }
 
 fn rules_line_safe() -> String {
-    let stake = format!("x{:.0} from a {:.0}% read, x{:.0} from {:.0}%, up to {:.0}% of the balance a window", IDEAS_LIVE_DOUBLE_MULT, IDEAS_LIVE_DOUBLE_P * 100.0, IDEAS_LIVE_SURE_MULT, IDEAS_LIVE_SURE_P * 100.0, IDEAS_WINDOW_SHARE * 100.0);
+    let stake = if IDEAS_LIVE_DOUBLE_MULT <= 1.0 && IDEAS_LIVE_SURE_MULT <= 1.0 {
+        format!("flat at every read, up to {:.0}% of the balance a window", IDEAS_WINDOW_SHARE * 100.0)
+    } else {
+        format!("x{:.0} from a {:.0}% read, x{:.0} from {:.0}%, up to {:.0}% of the balance a window", IDEAS_LIVE_DOUBLE_MULT, IDEAS_LIVE_DOUBLE_P * 100.0, IDEAS_LIVE_SURE_MULT, IDEAS_LIVE_SURE_P * 100.0, IDEAS_WINDOW_SHARE * 100.0)
+    };
     let live = |on: bool| if on { "live" } else { "paper" };
     format!(
-        "Pullback and late trade for real from a {:.0}% read; chart, the early favourite and the fitted rule are paper | Stake {} | Pullback's base stake is {:.1}% of the balance while {:.0}% of its last {} real trades won, flat under {:.0}% | {:.0} entries a window, {:.0} from a {:.0}% read | Every position holds to the close | comeback8 {} | Hermes's rule {} | Comebacks up to {:.0}% of the balance a window | Buy buttons pay up to {:.0}c over the ask",
+        "Pullback and late trade for real from a {:.0}% read, pullback's on the larger of its walk and the engine sigma; chart, the early favourite and the fitted rule are paper | Stake {} | Pullback's base stake is {:.1}% of the balance while {:.0}% of its last {} real trades won, flat under {:.0}% | {:.0} entries a window, {:.0} from a {:.0}% read | Every position holds to the close | comeback8 {} | Hermes's rule {} | Comebacks up to {:.0}% of the balance a window | Buy buttons pay up to {:.0}c over the ask",
         IDEAS_LIVE_MIN_P * 100.0,
         stake,
         FORM_HOT_SHARE * 100.0,
@@ -2488,9 +2506,11 @@ async fn run_window(
             let avg = ctx.vol.lock().unwrap().mean_close(now, PULLBACK_AVG_MINUTES, PULLBACK_AVG_MIN_CLOSES);
             let pullback = lead.filter(|(side, _)| pullback_ok(*side, spot, strike, rem, avg)).and_then(|(side, price)| range.and_then(|(lo, hi)| range_position(side, spot, lo, hi)).filter(|p| *p < PULLBACK_MAX_POS).map(|p| (side, price, format!("{:.0}% up its 15-minute range", p * 100.0))));
             let p_yes = sigma.and_then(|s| walk_p_yes(spot, strike, rem, s));
+            let p_pull = cautious_sigma(sigma, ctx.vol.lock().unwrap().sigma_15m()).and_then(|s| walk_p_yes(spot, strike, rem, s));
             let late = sigma.and_then(|s| late_entry(bid, ask, spot, strike, rem, s)).map(|(side, price)| (side, price, format!("BTC {:.1}+ sigmas past the strike", LATE_MIN_Z)));
             for (rule, hit) in [("pullback", pullback), ("late", late)] {
                 let Some((side, price, why)) = hit else { continue };
+                let p_yes = if rule == "pullback" { p_pull } else { p_yes };
                 let ev = p_yes.map(|p| models::ev_cents(p, side, price));
                 let st = ideas.entry(rule).or_insert((None, 0.0, 0));
                 // The late idea was scored on one entry a window.
@@ -3612,7 +3632,7 @@ mod tests {
     fn the_rules_line_says_what_the_constants_say() {
         let line = rules_line();
         assert!(line.contains("Comebacks up to 50% of the balance a window"), "{}", line);
-        assert!(line.starts_with("Pullback and late trade for real from a 75% read; chart, the early favourite and the fitted rule are paper | Stake x2 from a 75% read, x3 from 85%, up to 50% of the balance a window | Pullback's base stake is 6.5% of the balance while 87% of its last 30 real trades won, flat under 80% | 3 entries a window, 6 from a 85% read"), "{}", line);
+        assert!(line.starts_with("Pullback and late trade for real from a 75% read, pullback's on the larger of its walk and the engine sigma; chart, the early favourite and the fitted rule are paper | Stake flat at every read, up to 50% of the balance a window | Pullback's base stake is 6.5% of the balance while 87% of its last 30 real trades won, flat under 80% | 3 entries a window, 6 from a 85% read"), "{}", line);
         assert!(line.ends_with("Buy buttons pay up to 3c over the ask | RISK: pullback also buys asks up to 90c, down to 120 s left, 3 more entries a window, same stakes"), "{}", line);
     }
 
@@ -4029,6 +4049,20 @@ mod tests {
     }
 
     #[test]
+    fn the_pullback_reads_its_chance_on_the_larger_sigma() {
+        let idea = 0.0004 / 60f64.sqrt();
+        let engine = 0.0077;
+        let s = cautious_sigma(Some(idea), Some(engine)).unwrap();
+        assert!((s - engine / 30.0).abs() < 1e-12, "the engine's sigma when it is larger");
+        assert_eq!(cautious_sigma(Some(idea), None), Some(idea));
+        assert!((cautious_sigma(None, Some(engine)).unwrap() - engine / 30.0).abs() < 1e-12);
+        assert_eq!(cautious_sigma(None, None), None);
+        let p_low = walk_p_yes(47_800.0, 47_876.59, 653.0, idea).unwrap();
+        let p_safe = walk_p_yes(47_800.0, 47_876.59, 653.0, s).unwrap();
+        assert!(1.0 - p_low > 0.75 && 1.0 - p_safe < 0.75, "the 06:45 UTC NO buys read over 75% on the short walk, under it on the larger sigma");
+    }
+
+    #[test]
     fn the_pullback_needs_the_average_behind_it_and_a_bigger_lead_early() {
         assert!(pullback_ok(Side::Yes, 50_110.0, 50_000.0, 500.0, Some(50_050.0)), "over the average, 0.22% up, 500 s left");
         assert!(!pullback_ok(Side::Yes, 50_110.0, 50_000.0, 500.0, Some(50_150.0)), "under its 30-minute average");
@@ -4164,8 +4198,8 @@ mod tests {
         assert!(idea_due_at(Some(985), 14.0, 0.97, Some(1.0), 1_000, Some(0.99), 0.0), "a likely win may pass $15");
         assert!(!idea_due_at(Some(985), 29.5, 0.97, Some(1.0), 1_000, Some(0.99), 0.0), "but not $30: entries 7 and later lost on every replay sample");
         assert_eq!(confidence_mult(0.74), 1.0);
-        assert_eq!(confidence_mult(0.80), 2.0, "Dec 8, 10:10 UTC, the owner: recreate the 07:00 hour");
-        assert_eq!(confidence_mult(0.85), 3.0);
+        assert_eq!(confidence_mult(0.80), 1.0, "Dec 8, 18:00 UTC, the owner: smaller sure wins first, bet more once the win rate holds");
+        assert_eq!(confidence_mult(0.95), 1.0);
         assert!(live_window_room(20.0, 10.0, 0.80, 10.0, 1_000.0, 0.0) && !live_window_room(30.0, 10.0, 0.80, 10.0, 1_000.0, 0.0), "three x2 entries, $30 a window under an 85% read");
         assert!(live_window_room(75.0, 15.0, 0.92, 15.0, 1_000.0, 0.0) && !live_window_room(90.0, 15.0, 0.92, 15.0, 1_000.0, 0.0), "six x3 entries, $90");
         assert!(live_window_room(15.0, 15.0, 0.92, 15.0, 65.0, 0.0) && !live_window_room(30.0, 15.0, 0.92, 15.0, 65.0, 0.0), "never more than half the balance: $32.50 on $65");

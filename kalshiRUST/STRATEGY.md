@@ -827,3 +827,44 @@ The family won 50 of 195 windows on the first half and 30 of 103 on the second: 
 and is paid by the rest, so every dollar a cap holds back comes off the profit in proportion. The cap buys a bounded
 worst window, nothing else. These totals assume every order fills at the ask; the 08:42 orders show that at 10c to 29c
 on a moving book many do not. Raise the share only with the daily stop in mind: above it a single window ends the day.
+
+## Dec 8: the pullback reads its chance on the larger sigma, and live stakes go flat
+
+18:00 UTC. The owner: "look at our losses, you see how we are losing because the strike target is so close?" and
+"avoid losses at all costs and just focus on smaller guaranteed wins ... eventually if it has high win rate, we can bet
+more".
+
+**What the losses were.** Since 23:00 UTC Dec 7 the real pullback lost five windows (06:45, 07:30, 11:00, 11:15 UTC
+Dec 8 and 01:15 UTC): BTC sat 0.13% to 0.32% past the strike at entry, and the walk read 77% to 86% for every one of
+them. Measured against the engine's sigma (the `vol_window` on status rows) they were only 0.2 to 0.6 sigmas past the
+strike: about a 58% to 72% chance, with asks at 68c to 80c. The walk's sigma, 15 minutes of one-minute closes, ran low,
+so the read was overconfident exactly when BTC was close to the strike for the volatility of the hour. Every winning
+real pullback at 0.75 engine sigmas or more (04:34, 04:50 UTC Dec 8) won.
+
+**What the market replay says** (status rows Nov 2 to Dec 8, 1,822 settled windows, leader at 55c to 89c with 5 to
+14.5 minutes left, first quote per window in each bucket, $5 at the ask with the fee, halves split Nov 28):
+
+| Engine sigmas past the strike | 55-64c | 65-74c | 75-80c | 81-89c |
+|---|---|---|---|---|
+| under 0.6, first / second half | -$235 / -$182 | -$155 / -$189 | -$58 / -$223 | -$33 / -$102 |
+| 0.6 to 0.9 | +$25 / +$4 (thin) | +$8 / +$22 | -$75 / +$28 | -$103 / -$44 |
+| 0.9 or more | thin | +$10 / +$10 | +$16 / +$2 | -$26 / +$3 |
+
+Under 0.6 sigmas the leader lost in every price band on both halves: the ask charges for a lead the volatility does not
+support. Distance in dollars alone does not separate them (0.40%+ leads still lost on the second half), because the
+same 0.25% is a safe lead in a quiet hour and a coin flip in a busy one. On the current pullback (0.20% / 0.25% early,
+30-minute average, 15-minute range), first entry a window: -$22 / -$28 / Dec 8 -$11 on 39 / 250 / 27 windows at 69% /
+72% / 70% won; the trades under 0.6 sigmas lost on all three samples, and the 75% bar on the engine sigma (about 0.67
+sigmas) kept 24 / 50 / 3 windows at 75% / 78% / 100% won, -$4 / +$1 / +$4.
+
+**The chart and UP or DOWN.** At 9 to 10 minutes left the side BTC is on wins 58% under 0.3 sigmas, 71% at 0.3 to 0.6,
+82% at 0.6 to 1 and 92% from 1, each within about 2 points of what the ask already charged. BTC on its side of the
+30-minute average flipped sign between halves (74% vs 61% then 71% vs 76% at 0.3 to 0.6). The data predicts direction
+only as well as the distance in sigmas does, and the market prices that; what it can do is say when not to bet.
+
+**What changed.** The pullback's win chance (the 75% live bar, the EV check, the repeat and window-cap tiers) is the
+walk on the larger of its own sigma and the engine's (`cautious_sigma`); the paper record still logs every entry. The
+x2 from 75% and x3 from 85% stake tiers are x1 (`IDEAS_LIVE_DOUBLE_MULT`, `IDEAS_LIVE_SURE_MULT`): every live pullback
+had read 75% or more, so every loss was doubled or tripled. Expect about a third as many pullback trades, winning about
+75% to 80% at about 77c, near break-even per trade. Bring the tiers back once 30 or more real pullbacks on this read
+have won at a rate above their average ask.
