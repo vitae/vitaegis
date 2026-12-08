@@ -190,7 +190,7 @@ export default function Board() {
                 pulse={online}
                 label={
                   online
-                    ? `Online · ${heartbeatAge ?? 0}s`
+                    ? 'Online'
                     : heartbeatAge == null
                       ? 'Offline'
                       : `Offline · ${heartbeatAge < 3600 ? `${heartbeatAge}s` : hst(status?.created_at)}`
@@ -450,7 +450,9 @@ function HostPill({
   const detail = [
     uptime,
     made == null ? null : `${made} trade${made === 1 ? '' : 's'}`,
-    seenAgo == null ? null : `seen ${seenAgo < 3600 ? `${seenAgo}s ago` : hst(config.hostSeenAt)}`,
+    running || seenAgo == null
+      ? null
+      : `seen ${seenAgo < 3600 ? `${seenAgo}s ago` : hst(config.hostSeenAt)}`,
   ]
     .filter(Boolean)
     .join(' · ');

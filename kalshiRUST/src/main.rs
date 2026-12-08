@@ -2149,6 +2149,7 @@ async fn run_window(
     let mut comeback_spent = 0.0_f64;
     let mut last_early_attempt = 0i64;
     let mut last_status = 0i64;
+    let mut last_live = 0i64;
     let mut last_print = 0i64;
     let mut calib: Vec<(i64, f64, f64, f64, Option<f64>)> = Vec::new();
     let mut engine = KxBtc15mEngine::new(strike, ctx.settle_noise_dollars);
@@ -2639,9 +2640,9 @@ async fn run_window(
                     );
                     last_print = now;
                 }
-                if now - last_status >= 5 {
+                if now != last_live {
                     if let Some(s) = &ctx.supa {
-                        s.event(json!({
+                        let st = json!({
                             "kind": "status", "source": "bot", "mode": ctx.mode_label(), "live": ctx.is_live(),
                             "ticker": ticker, "close_time": chrono::DateTime::from_timestamp(close_ts, 0).map(|d| d.to_rfc3339()),
                             "seconds_to_close": rem as i64, "spot": spot, "strike": strike, "vol_window": est.sd / strike,
@@ -2650,10 +2651,16 @@ async fn run_window(
                             "no_ask_cents": no_ask.map(|a| (a * 100.0).round() as i64),
                             "model_prob": est.p_yes, "edge_cents": edge.map(|e| e.cents),
                             "side": edge.map(|e| e.side.as_str()), "price_cents": edge.map(|e| (e.price * 100.0).round() as i64),
-                            "message": format!("settlement engine | {}/60 prints known | est {:.2} ± {:.2} | strike {:.2} | {}", est.known_prints, est.mean, est.sd, strike, a_label),
-                        }));
+                            "message": format!("settlement engine | {}/60 prints known | est {:.2} ± {:.2} | strike {:.2} | {}", est.known_prints, est.mean, est.sd, strike, a_label),                        });
+                        let mut quote = st.clone();
+                        quote["created_at"] = json!(chrono::Utc::now().to_rfc3339());
+                        s.patch_config(json!({ "live_status": quote }));
+                        if now - last_status >= 5 {
+                            s.event(st);
+                            last_status = now;
+                        }
                     }
-                    last_status = now;
+                    last_live = now;
                 }
                 if let Some(edge) = edge {
                     let settle_p_win = match edge.side { Side::Yes => est.p_yes, Side::No => 1.0 - est.p_yes };
@@ -2756,9 +2763,9 @@ async fn run_window(
             );
             last_print = now;
         }
-        if now - last_status >= 5 {
+        if now != last_live {
             if let Some(s) = &ctx.supa {
-                s.event(json!({
+                let st = json!({
                     "kind": "status", "source": "bot", "mode": ctx.mode_label(), "live": ctx.is_live(),
                     "ticker": ticker, "close_time": chrono::DateTime::from_timestamp(close_ts, 0).map(|d| d.to_rfc3339()),
                     "seconds_to_close": rem as i64, "spot": spot, "strike": strike, "vol_window": sigma,
@@ -2769,10 +2776,16 @@ async fn run_window(
                     "edge_cents": edge.map(|e| e.cents),
                     "side": edge.map(|e| e.side.as_str()),
                     "price_cents": edge.map(|e| (e.price * 100.0).round() as i64),
-                    "message": format!("gbm {:.1}% | 2m momentum {:+.3}% | momentum weight {:.2} | model weight {:.2}", p_gbm * 100.0, mom * 100.0, ctx.momentum_weight, ctx.model_weight),
-                }));
+                    "message": format!("gbm {:.1}% | 2m momentum {:+.3}% | momentum weight {:.2} | model weight {:.2}", p_gbm * 100.0, mom * 100.0, ctx.momentum_weight, ctx.model_weight),                });
+                let mut quote = st.clone();
+                quote["created_at"] = json!(chrono::Utc::now().to_rfc3339());
+                s.patch_config(json!({ "live_status": quote }));
+                if now - last_status >= 5 {
+                    s.event(st);
+                    last_status = now;
+                }
             }
-            last_status = now;
+            last_live = now;
         }
 
         let Some(edge) = edge else { continue };

@@ -66,6 +66,10 @@ export async function GET() {
     if ((e.kind === 'signal' || e.kind === 'settle') && !e.live) continue;
     live.set(e.id, e);
   }
+  const quote = cfg?.live_status;
+  if (quote?.created_at && (!since || quote.created_at >= since)) {
+    live.set('live', { ...quote, id: 'live', kind: 'status', source: 'bot' } as KalshirustEvent);
+  }
   return NextResponse.json(
     {
       config: {
