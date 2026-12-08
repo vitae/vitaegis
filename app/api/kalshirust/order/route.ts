@@ -5,9 +5,14 @@ import { adminAuthed } from '@/lib/admin-auth';
 export const dynamic = 'force-dynamic';
 
 const STAKES = [5, 10, 20];
-const COLUMNS = 'id, created_at, ticker, side, dollars, status, message, price_cents, count';
+const COLUMNS =
+  'id, created_at, ticker, side, dollars, status, message, price_cents, count, limit_cents';
+const ID = /^[0-9a-f-]{36}$/;
 
-/** Queues a manual buy on the current BTC window; the Rust bot places it and writes the result back. */
+/**
+ * Queues a manual buy on the current BTC window; the Rust bot places it and writes the result back.
+ * With limitCents the bot waits until the side's ask is at that price or under, then buys at it.
+ */
 export async function POST(req: NextRequest) {
   if (!adminAuthed(req)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   const db = supabaseAdmin();
@@ -17,8 +22,9 @@ export async function POST(req: NextRequest) {
     ticker?: unknown;
     side?: unknown;
     dollars?: unknown;
+    limitCents?: unknown;
   } | null;
-  const { ticker, side, dollars } = body ?? {};
+  const { ticker, side, dollars, limitCents } = body ?? {};
   if (typeof ticker !== 'string' || !/^KXBTC15M-[A-Z0-9-]{6,40}$/.test(ticker)) {
     return NextResponse.json({ error: 'ticker must be a 15 minute BTC window' }, { status: 400 });
   }
@@ -28,13 +34,43 @@ export async function POST(req: NextRequest) {
   if (typeof dollars !== 'number' || !STAKES.includes(dollars)) {
     return NextResponse.json({ error: 'dollars must be 5, 10 or 20' }, { status: 400 });
   }
+  const hasLimit = limitCents != null;
+  if (
+    hasLimit &&
+    (typeof limitCents !== 'number' ||
+      !Number.isInteger(limitCents) ||
+      limitCents < 1 ||
+      limitCents > 99)
+  ) {
+    return NextResponse.json({ error: 'limitCents must be 1 to 99' }, { status: 400 });
+  }
 
   const { data, error } = await db
     .from('kalshirust_orders')
-    .insert({ ticker, side, dollars })
+    .insert({ ticker, side, dollars, ...(hasLimit ? { limit_cents: limitCents } : {}) })
     .select(COLUMNS)
     .single();
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  return NextResponse.json({ order: data });
+}
+
+/** Cancels a limit buy that is still waiting for its price. One the bot is already placing is not touched. */
+export async function DELETE(req: NextRequest) {
+  if (!adminAuthed(req)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  const db = supabaseAdmin();
+  if (!db) return NextResponse.json({ error: 'Supabase is not configured' }, { status: 503 });
+
+  const id = req.nextUrl.searchParams.get('id') ?? '';
+  if (!ID.test(id)) return NextResponse.json({ error: 'id is required' }, { status: 400 });
+  const { data, error } = await db
+    .from('kalshirust_orders')
+    .update({ status: 'cancelled', message: 'cancelled', updated_at: new Date().toISOString() })
+    .eq('id', id)
+    .in('status', ['pending', 'waiting'])
+    .select(COLUMNS)
+    .maybeSingle();
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (!data) return NextResponse.json({ error: 'That order is no longer waiting' }, { status: 409 });
   return NextResponse.json({ order: data });
 }
 
@@ -44,7 +80,7 @@ export async function GET(req: NextRequest) {
   if (!db) return NextResponse.json({ error: 'Supabase is not configured' }, { status: 503 });
 
   const id = req.nextUrl.searchParams.get('id') ?? '';
-  if (!/^[0-9a-f-]{36}$/.test(id)) {
+  if (!ID.test(id)) {
     return NextResponse.json({ error: 'id is required' }, { status: 400 });
   }
   const { data, error } = await db

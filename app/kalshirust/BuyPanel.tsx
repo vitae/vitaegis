@@ -1,7 +1,8 @@
 'use client';
 
 // Buy UP or Buy DOWN on the current window with $5, $10 or $20, one tap. The request is queued for the bot,
-// which holds the Kalshi key and places it within about a second.
+// which holds the Kalshi key and places it within about a second. With a limit price the bot waits until
+// the side is offered at that price or under and buys it there; a waiting order can be cancelled.
 
 import { useEffect, useState } from 'react';
 import { KEY_STORAGE } from '@/components/admin/AdminShell';
@@ -12,21 +13,38 @@ import { cents } from './ui';
 type Side = 'yes' | 'no';
 interface Order {
   id: string;
-  status: 'pending' | 'placing' | 'filled' | 'failed';
+  status: 'pending' | 'placing' | 'waiting' | 'filled' | 'failed' | 'cancelled';
   message: string | null;
 }
 
 const STAKES = [5, 10, 20];
 const POLL_MS = 700;
 const GIVE_UP_MS = 25_000;
+const WAIT_POLL_MS = 1500;
 const CUSHION_CENTS = 3;
 
-/** What a stake makes if its side wins, after the fee: the bot sizes the order at the ask plus its cushion. */
-export function winCents(stake: number, priceCents: number | null): number | null {
-  if (priceCents == null || priceCents < 1 || priceCents > 99) return null;
-  const count = Math.floor((stake * 100) / Math.min(99, priceCents + CUSHION_CENTS));
+/**
+ * What a stake makes if its side wins, after the fee: the bot sizes the order at the ask plus its cushion,
+ * or with a limit at the limit itself, which is also the most it pays.
+ */
+export function winCents(
+  stake: number,
+  priceCents: number | null,
+  limitCents: number | null = null,
+): number | null {
+  const price = limitCents ?? priceCents;
+  if (price == null || price < 1 || price > 99) return null;
+  const count = Math.floor((stake * 100) / (limitCents ?? Math.min(99, price + CUSHION_CENTS)));
   if (count < 1) return null;
-  return count * (100 - priceCents) - kalshiFeeCents(count, priceCents);
+  return count * (100 - price) - kalshiFeeCents(count, price);
+}
+
+/** The limit a typed price asks for: whole cents from 1 to 99, or none when the box is empty or not a price. */
+export function parseLimit(text: string): number | null {
+  const t = text.trim();
+  if (!/^\d{1,2}$/.test(t)) return null;
+  const c = Number(t);
+  return c >= 1 && c <= 99 ? c : null;
 }
 
 export default function BuyPanel({
@@ -54,17 +72,65 @@ export default function BuyPanel({
     }
   }, []);
 
+  const [limitText, setLimitText] = useState('');
+  const [waiting, setWaiting] = useState<{ id: string; label: string } | null>(null);
+  const limit = parseLimit(limitText);
+
+  // A limit buy the bot is holding: watch it until it fills, fails, or is cancelled.
+  useEffect(() => {
+    if (!waiting || !key) return;
+    const timer = setInterval(async () => {
+      try {
+        const poll = await fetch(`/api/kalshirust/order?id=${waiting.id}`, {
+          headers: { 'x-admin-key': key },
+        });
+        const next = (await poll.json()) as { order?: Order };
+        const order = poll.ok ? next.order : undefined;
+        if (!order) return;
+        const text = `${waiting.label}: ${order.message ?? order.status}`;
+        if (order.status === 'waiting' || order.status === 'placing') {
+          setNote({ ok: true, text });
+          return;
+        }
+        setNote({ ok: order.status === 'filled', text });
+        setWaiting(null);
+      } catch {
+        /* the next poll tries again */
+      }
+    }, WAIT_POLL_MS);
+    return () => clearInterval(timer);
+  }, [waiting, key]);
+
+  const cancel = async () => {
+    if (!waiting || !key) return;
+    const res = await fetch(`/api/kalshirust/order?id=${waiting.id}`, {
+      method: 'DELETE',
+      headers: { 'x-admin-key': key },
+    }).catch(() => null);
+    if (res?.ok) {
+      setNote({ ok: false, text: `${waiting.label}: cancelled` });
+      setWaiting(null);
+    } else {
+      setNote({ ok: false, text: `${waiting.label}: not cancelled, the bot may be placing it` });
+    }
+  };
+
   const buy = async (side: Side) => {
     if (!ticker || !key) return;
     setBusy(true);
-    const label = `${side === 'yes' ? 'UP' : 'DOWN'} $${stake}`;
+    const label = `${side === 'yes' ? 'UP' : 'DOWN'} $${stake}${limit == null ? '' : ` at ${limit}c or less`}`;
     setNote({ ok: true, text: `Sending ${label}…` });
     const headers = { 'Content-Type': 'application/json', 'x-admin-key': key };
     try {
       const res = await fetch('/api/kalshirust/order', {
         method: 'POST',
         headers,
-        body: JSON.stringify({ ticker, side, dollars: stake }),
+        body: JSON.stringify({
+          ticker,
+          side,
+          dollars: stake,
+          ...(limit == null ? {} : { limitCents: limit }),
+        }),
       });
       const reply = (await res.json()) as { order?: Order; error?: string };
       if (!res.ok || !reply.order) {
@@ -84,8 +150,9 @@ export default function BuyPanel({
         const next = (await poll.json()) as { order?: Order };
         if (poll.ok && next.order) order = next.order;
       }
+      if (order.status === 'waiting') setWaiting({ id: order.id, label });
       setNote({
-        ok: order.status === 'filled',
+        ok: order.status === 'filled' || order.status === 'waiting',
         text: `${label}: ${order.message ?? order.status}`,
       });
     } catch (e) {
@@ -99,11 +166,11 @@ export default function BuyPanel({
   const button = (side: Side) => {
     const up = side === 'yes';
     const price = up ? upCents : downCents;
-    const win = winCents(stake, price);
+    const win = winCents(stake, price, limit);
     return (
       <button
         type="button"
-        disabled={busy || closed}
+        disabled={busy || closed || waiting != null}
         onClick={() => void buy(side)}
         className={`flex-1 rounded-xl px-4 py-3 text-base font-bold uppercase tracking-[0.12em] transition disabled:opacity-40 sm:flex-none sm:min-w-[13rem] ${
           up
@@ -112,7 +179,9 @@ export default function BuyPanel({
         }`}
       >
         {`${up ? '▲ Buy UP' : '▼ Buy DOWN'} $${stake}`}
-        <span className="ml-2 text-xs font-semibold opacity-80">{cents(price)}</span>
+        <span className="ml-2 text-xs font-semibold opacity-80">
+          {limit == null ? cents(price) : `at ${limit}c or less (now ${cents(price)})`}
+        </span>
         <span className="mt-0.5 block text-xs font-semibold normal-case tracking-normal opacity-90">
           {win == null ? 'no price yet' : `${signedDollars(win)} if it wins`}
         </span>
@@ -175,10 +244,33 @@ export default function BuyPanel({
               </button>
             ))}
           </div>
+          <label className="flex items-center gap-2 text-xs text-white/60">
+            Limit
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={2}
+              placeholder="none"
+              aria-label="Limit price in cents, empty to buy at the current ask"
+              value={limitText}
+              onChange={(e) => setLimitText(e.target.value.replace(/\D/g, ''))}
+              className="w-16 rounded-lg border border-white/20 bg-black px-2 py-2.5 text-center text-sm text-white"
+            />
+            c
+          </label>
           <div className="flex flex-1 flex-wrap gap-3">
             {button('yes')}
             {button('no')}
           </div>
+          {waiting && (
+            <button
+              type="button"
+              onClick={() => void cancel()}
+              className="rounded-lg border border-white/20 px-4 py-2.5 text-sm font-semibold text-white hover:bg-white/10"
+            >
+              Cancel limit
+            </button>
+          )}
         </div>
       )}
       <p
@@ -188,7 +280,9 @@ export default function BuyPanel({
         {note?.text ??
           (closed
             ? 'Waiting for the next window.'
-            : 'Real money. One tap sends it at the current ask.')}
+            : limit == null
+              ? 'Real money. One tap sends it at the current ask.'
+              : `Real money. One tap waits for ${limit}c or less this window, then buys at it.`)}
       </p>
     </div>
   );
