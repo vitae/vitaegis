@@ -872,3 +872,26 @@ pullback trades, winning about 75% to 80% at about 77c, near break-even per trad
 under the strike. It now buys only when the walk on the engine sigma gives its side 75% or more (`dip_far_enough`);
 on the replay the 65c to 80c leaders under 0.6 sigmas lost on both halves. Chart and the early favourite are already
 paper, so their losses (-$14.12, -$8.05) are not repeated live.
+
+## Dec 8: the sure idea, and the first comeback kept off real money far from the strike
+
+18:12 UTC, the owner: "we need to take more trades that are guaranteed wins ... recognize pattern signals that lead to
+losses and skip that trade all together ... time is on our side". Market replay (status rows Nov 2 to Dec 8, first
+quote a window, $5 at the ask with the fee, halves split Nov 28, then Dec 8 alone):
+
+| Entry | Won | P&L |
+|---|---|---|
+| Leader 93c-95c, 1.2+ engine sigmas, 2-14.5 min left (`sure`) | 94.5% of 420 / 96.1% of 255 / 3 of 3 | +$5.00 / +$23.04 / +$1.00 |
+| Same at 1.5+ sigmas | 96.0% of 200 / 95.6% of 114 | +$16.41 / +$6.48 |
+| Leader 92c-98c, 2-4 min left, under 1.2 sigmas | 93.9% / 95.3% | -$8.02 / +$11.78 |
+| Trailing side 10c-29c, 0.6-0.9 sigmas behind | 21% / 20% | -$173 / -$246 |
+| Trailing side 10c-29c, 0.9+ sigmas behind | 14% / 13% | -$433 / -$271 |
+| Trailing side 10c-29c, under 0.3 sigmas | 29% / 33% | -$2 / +$168 |
+
+**Sure.** A new idea, paper and live like pullback: one buy a window of the 93c-95c leader with BTC 1.2 engine
+sigmas or more past the strike. Its live bar uses the replay's 95.5% (`SURE_P_WIN`), which also puts it on the x3
+tier. It still loses about 1 in 25, and one x3 loss at 95c costs about 20 wins; that is the price of the volume.
+
+**Comeback.** The first comeback rule's real buys with BTC 0.6 engine sigmas or more past the strike against it go
+to paper (`COMEBACK_MAX_ENGINE_Z`): 1 of 17 won on paper, its one real one lost $22.89, and the market lost there on
+both halves. comeback8 and Hermes are left alone: their paper record there (11 and 7 entries) is mostly one window.

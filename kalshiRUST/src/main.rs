@@ -748,7 +748,7 @@ fn rules_line_safe() -> String {
     };
     let live = |on: bool| if on { "live" } else { "paper" };
     format!(
-        "Pullback and late trade for real from a {:.0}% read, pullback's on the larger of its walk and the engine sigma; chart, the early favourite and the fitted rule are paper | Stake {} | Pullback's base stake is {:.1}% of the balance while {:.0}% of its last {} real trades won, flat under {:.0}% | {:.0} entries a window, {:.0} from a {:.0}% read | Every position holds to the close | comeback8 {} | Hermes's rule {} | Comebacks up to {:.0}% of the balance a window | Buy buttons pay up to {:.0}c over the ask",
+        "Pullback, late and sure (93c-95c, 1.2+ engine sigmas) trade for real from a {:.0}% read, pullback's on the larger of its walk and the engine sigma; chart, the early favourite and the fitted rule are paper | Stake {} | Pullback's base stake is {:.1}% of the balance while {:.0}% of its last {} real trades won, flat under {:.0}% | {:.0} entries a window, {:.0} from a {:.0}% read | Every position holds to the close | comeback8 {} | Hermes's rule {} | Comebacks up to {:.0}% of the balance a window | Buy buttons pay up to {:.0}c over the ask",
         IDEAS_LIVE_MIN_P * 100.0,
         stake,
         FORM_HOT_SHARE * 100.0,
@@ -1000,6 +1000,40 @@ fn dip_entry(yes_bid: f64, yes_ask: f64, then_bid: f64, then_ask: f64) -> Option
 /// the walk on the engine's 15-minute sigma, and not at all without one.
 fn dip_far_enough(side: Side, spot: f64, strike: f64, secs_left: f64, sigma_15m: Option<f64>) -> bool {
     cautious_sigma(None, sigma_15m).and_then(|s| walk_p_yes(spot, strike, secs_left, s)).map_or(false, |p| match side { Side::Yes => p, Side::No => 1.0 - p } >= IDEAS_LIVE_MIN_P)
+}
+
+/// How many engine sigmas BTC sits past the strike, either way: |ln(spot/strike)| over the walk on `sigma_15m`.
+fn engine_z(spot: f64, strike: f64, secs_left: f64, sigma_15m: Option<f64>) -> Option<f64> {
+    let s = cautious_sigma(None, sigma_15m)?;
+    (spot > 0.0 && strike > 0.0 && secs_left > 0.0).then(|| (spot / strike).ln().abs() / (s * secs_left.sqrt()))
+}
+
+/// Dec 8, the owner: "recognize pattern signals that lead to losses and skip that trade". The first comeback rule's
+/// trailing-side buys with BTC 0.6 engine sigmas or more past the strike won 1 of 17 on paper (-$72) and lost its
+/// real one (-$22.89); on the market replay (Nov 2 to Dec 8) the trailing side at 10c to 29c there lost on both halves
+/// (-$607 / -$517 at $5 a window). It stays on paper there. comeback8 and Hermes's rule are not gated: their paper
+/// record past 0.6 sigmas is a handful of windows, mostly winners.
+const COMEBACK_MAX_ENGINE_Z: f64 = 0.6;
+
+/// The sure idea (Dec 8, the owner: "take more trades that are guaranteed wins"): the leader asking 93c to 95c with BTC
+/// SURE_MIN_Z engine sigmas or more past the strike and 2 to 14.5 minutes left, one buy a window. Market replay, first
+/// such quote a window, $5 at the ask with the fee: 94.5% of 420 won (+$5.00) before Nov 28, 96.1% of 255 (+$23.04)
+/// after, and 3 of 3 on Dec 8. Over 95c the fee takes the edge; under 1.2 sigmas the 92c to 98c leaders lost on the
+/// first half. Its win chance for the live bar is the replay's, SURE_P_WIN, not the walk, which reads 88% to 93% here.
+const SURE_MIN_PRICE: f64 = 0.93;
+const SURE_MAX_PRICE: f64 = 0.95;
+const SURE_MIN_Z: f64 = 1.2;
+const SURE_MIN_SECS_LEFT: f64 = 120.0;
+const SURE_MAX_SECS_LEFT: f64 = 870.0;
+const SURE_P_WIN: f64 = 0.955;
+
+/// The sure idea's side and ask at this quote, if any.
+fn sure_entry(yes_bid: f64, yes_ask: f64, spot: f64, strike: f64, secs_left: f64, sigma_15m: Option<f64>) -> Option<(Side, f64)> {
+    if !(SURE_MIN_SECS_LEFT..=SURE_MAX_SECS_LEFT).contains(&secs_left) || engine_z(spot, strike, secs_left, sigma_15m)? < SURE_MIN_Z {
+        return None;
+    }
+    let (side, price) = if spot > strike { (Side::Yes, yes_ask) } else { (Side::No, 1.0 - yes_bid) };
+    (price >= SURE_MIN_PRICE - 1e-9 && price <= SURE_MAX_PRICE + 1e-9).then_some((side, price))
 }
 
 fn dip_limit(price: f64) -> f64 {
@@ -2427,6 +2461,10 @@ async fn run_window(
                     if paper {
                         shadow_at(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "comeback", &format!("paper comeback | {}", detail), SHADOW_DOLLARS * mult).await;
                         comeback_paper_side = Some(edge.side);
+                    } else if engine_z(spot, strike, rem, ctx.vol.lock().unwrap().sigma_15m()).map_or(false, |z| z >= COMEBACK_MAX_ENGINE_Z) {
+                        println!("[COMEBACK] {} | {:.0}s left | {} @ {:.0}c kept to paper: BTC {:.2}+ engine sigmas past the strike against it", ticker, rem, edge.side.as_str().to_uppercase(), edge.price * 100.0, COMEBACK_MAX_ENGINE_Z);
+                        shadow_at(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "comeback", &format!("paper comeback | {} | too far for real money", detail), SHADOW_DOLLARS * mult).await;
+                        comeback_paper_side = Some(edge.side);
                     } else if window_side.map_or(false, |w| w != edge.side.as_str()) {
                         println!("[COMEBACK] {} | {:.0}s left | {} @ {:.0}c is against the trade already made, skipped", ticker, rem, edge.side.as_str().to_uppercase(), edge.price * 100.0);
                     } else {
@@ -2513,13 +2551,15 @@ async fn run_window(
             let p_yes = sigma.and_then(|s| walk_p_yes(spot, strike, rem, s));
             let p_pull = cautious_sigma(sigma, ctx.vol.lock().unwrap().sigma_15m()).and_then(|s| walk_p_yes(spot, strike, rem, s));
             let late = sigma.and_then(|s| late_entry(bid, ask, spot, strike, rem, s)).map(|(side, price)| (side, price, format!("BTC {:.1}+ sigmas past the strike", LATE_MIN_Z)));
-            for (rule, hit) in [("pullback", pullback), ("late", late)] {
+            let sure = sure_entry(bid, ask, spot, strike, rem, ctx.vol.lock().unwrap().sigma_15m()).map(|(side, price)| (side, price, format!("BTC {:.1}+ engine sigmas past the strike", SURE_MIN_Z)));
+            let p_sure = sure.as_ref().map(|(side, _, _)| match side { Side::Yes => SURE_P_WIN, Side::No => 1.0 - SURE_P_WIN });
+            for (rule, hit) in [("pullback", pullback), ("late", late), ("sure", sure)] {
                 let Some((side, price, why)) = hit else { continue };
-                let p_yes = if rule == "pullback" { p_pull } else { p_yes };
+                let p_yes = match rule { "pullback" => p_pull, "sure" => p_sure, _ => p_yes };
                 let ev = p_yes.map(|p| models::ev_cents(p, side, price));
                 let st = ideas.entry(rule).or_insert((None, 0.0, 0));
-                // The late idea was scored on one entry a window.
-                if rule == "late" && st.2 >= 1 {
+                // The late and sure ideas were scored on one entry a window.
+                if (rule == "late" || rule == "sure") && st.2 >= 1 {
                     continue;
                 }
                 let p_side = p_yes.map(|p| match side { Side::Yes => p, Side::No => 1.0 - p });
@@ -3640,7 +3680,7 @@ mod tests {
     fn the_rules_line_says_what_the_constants_say() {
         let line = rules_line();
         assert!(line.contains("Comebacks up to 50% of the balance a window"), "{}", line);
-        assert!(line.starts_with("Pullback and late trade for real from a 75% read, pullback's on the larger of its walk and the engine sigma; chart, the early favourite and the fitted rule are paper | Stake x2 from a 75% read, x3 from 85%, up to 50% of the balance a window | Pullback's base stake is 6.5% of the balance while 87% of its last 30 real trades won, flat under 80% | 3 entries a window, 6 from a 85% read"), "{}", line);
+        assert!(line.starts_with("Pullback, late and sure (93c-95c, 1.2+ engine sigmas) trade for real from a 75% read, pullback's on the larger of its walk and the engine sigma; chart, the early favourite and the fitted rule are paper | Stake x2 from a 75% read, x3 from 85%, up to 50% of the balance a window | Pullback's base stake is 6.5% of the balance while 87% of its last 30 real trades won, flat under 80% | 3 entries a window, 6 from a 85% read"), "{}", line);
         assert!(line.ends_with("Buy buttons pay up to 3c over the ask | RISK: pullback also buys asks up to 90c, down to 120 s left, 3 more entries a window, same stakes"), "{}", line);
     }
 
@@ -4054,6 +4094,25 @@ mod tests {
     fn sharp_slot_only_trades_with_positive_expected_profit() {
         let e = sharp_entry(0.30, 0.48, 0.49).unwrap();
         assert!(e.cents > 0.0 && e.cents < SHARP_EDGE * 100.0);
+    }
+
+    #[test]
+    fn the_sure_idea_buys_93_to_95c_leaders_far_past_the_strike() {
+        let sig = Some(0.004);
+        assert!(matches!(sure_entry(0.93, 0.94, 50_200.0, 50_000.0, 400.0, sig), Some((Side::Yes, p)) if (p - 0.94).abs() < 1e-9), "0.4% up is 1.3+ sigmas");
+        assert!(matches!(sure_entry(0.05, 0.06, 49_800.0, 50_000.0, 400.0, sig), Some((Side::No, p)) if (p - 0.95).abs() < 1e-9));
+        assert!(sure_entry(0.93, 0.94, 50_100.0, 50_000.0, 400.0, sig).is_none(), "0.2% is under 1.2 sigmas");
+        assert!(sure_entry(0.95, 0.96, 50_200.0, 50_000.0, 400.0, sig).is_none(), "96c: the fee takes the edge");
+        assert!(sure_entry(0.93, 0.94, 50_200.0, 50_000.0, 100.0, sig).is_none(), "under 2 minutes");
+        assert!(sure_entry(0.93, 0.94, 50_200.0, 50_000.0, 400.0, None).is_none(), "no sigma, no trade");
+        let e = models::Edge { side: Side::Yes, price: 0.95, cents: models::ev_cents(SURE_P_WIN, Side::Yes, 0.95), p_yes: SURE_P_WIN };
+        assert!(e.cents > 0.0 && SURE_P_WIN >= IDEAS_LIVE_MIN_P, "passes the live bar and the fee at 95c");
+    }
+
+    #[test]
+    fn the_comeback_stays_on_paper_far_from_the_strike() {
+        assert!(engine_z(46_911.26, 46_788.7, 276.0, Some(0.0074)).unwrap() >= COMEBACK_MAX_ENGINE_Z, "the 17:40 UTC Dec 8 loss, NO at 13c");
+        assert!(engine_z(46_322.45, 46_368.53, 185.0, Some(0.0074)).unwrap() < COMEBACK_MAX_ENGINE_Z, "the 16:11 UTC comeback8 win was near the strike");
     }
 
     #[test]
