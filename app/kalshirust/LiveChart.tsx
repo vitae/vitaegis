@@ -818,7 +818,7 @@ export default function LiveChart({
       </div>
 
       <div
-        className="mt-3 inline-flex max-w-full rounded-lg border border-white/15 text-xs"
+        className="mx-auto mt-3 flex w-fit max-w-full rounded-lg border border-white/15 text-xs"
         role="group"
         aria-label="Chart range"
       >
