@@ -1,10 +1,20 @@
 // Appends what the bot saw since the last run: quotes from its journal, settled windows from its calibration log,
-// one-minute candles from Coinbase. Safe to rerun; learn.js runs it every hour. Prints one line per source.
+// one-minute candles from Coinbase, Kalshi's results from its public API. Safe to rerun; learn.js runs it every hour. Prints one line per source.
 const fs = require('fs');
 const { execFileSync } = require('child_process');
 const dir = __dirname + '/';
 const CALIB = process.env.KR_CALIB_DIR || '/var/lib/kalshirust';
-const closeTime = (ticker) => { const m = ticker.match(/-(\d\d)([A-Z]{3})(\d\d)(\d\d)(\d\d)-/); if (!m) return null; const mon = { JAN: 0, FEB: 1, MAR: 2, APR: 3, MAY: 4, JUN: 5, JUL: 6, AUG: 7, SEP: 8, OCT: 9, NOV: 10, DEC: 11 }[m[2]]; return Date.UTC(2000 + +m[1], mon, +m[3], +m[4], +m[5]) / 1000; };
+const nyFmt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' });
+const nyOffset = (ms) => { const p = {}; for (const x of nyFmt.formatToParts(new Date(ms))) p[x.type] = +x.value; return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - ms; };
+const closeCache = new Map();
+const closeTime = (ticker) => { // the ticker's clock is New York time
+  if (closeCache.has(ticker)) return closeCache.get(ticker);
+  const m = ticker.match(/-(\d\d)([A-Z]{3})(\d\d)(\d\d)(\d\d)-/); if (!m) return null;
+  const mon = { JAN: 0, FEB: 1, MAR: 2, APR: 3, MAY: 4, JUN: 5, JUL: 6, AUG: 7, SEP: 8, OCT: 9, NOV: 10, DEC: 11 }[m[2]];
+  const wall = Date.UTC(2000 + +m[1], mon, +m[3], +m[4], +m[5]);
+  const t = (wall - nyOffset(wall - nyOffset(wall))) / 1000;
+  closeCache.set(ticker, t); return t;
+};
 const lines = (f) => fs.readFileSync(f, 'utf8').split('\n').filter(Boolean);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -53,4 +63,21 @@ async function candles() {
   return `candles: +${sorted.length}${failed ? ` (${failed} chunks failed)` : ''} (through ${new Date((sorted.length ? sorted[sorted.length - 1][0] : lastC) * 1000).toISOString().slice(0, 16)}Z)`;
 }
 
-(async () => { console.log(quotes()); console.log(closes()); console.log(await candles()); })();
+// Kalshi's own result for each settled window, so the replay is scored on what Kalshi paid, not on the bot's price.
+async function results() {
+  const f = dir + 'results.csv'; if (!fs.existsSync(f)) fs.writeFileSync(f, 'ticker,close_time,result,expiration_value,floor_strike\n');
+  const have = new Set(lines(f).map((l) => l.split(',')[0]));
+  const need = new Set(lines(dir + 'closes.csv').slice(1).map((l) => l.split(',')[0]).filter((t) => !have.has(t)));
+  if (!need.size) return `results: +0, ${have.size - 1} official`;
+  const api = 'https://api.elections.kalshi.com/trade-api/v2/markets'; const rows = [];
+  const get = async (url) => { for (let a = 0; a < 4; a++) { try { const r = await fetch(url, { headers: { 'User-Agent': 'kalshirust-research' } }); if (r.status === 429) { await sleep(2000); continue; } if (r.status === 404) return null; if (!r.ok) throw new Error('HTTP ' + r.status); return await r.json(); } catch { await sleep(1000 * (a + 1)); } } return null; };
+  const take = (m) => { if (m && need.has(m.ticker) && (m.result === 'yes' || m.result === 'no')) { need.delete(m.ticker); rows.push([m.ticker, m.close_time, m.result, m.expiration_value, m.floor_strike].join(',')); } };
+  let cursor = '';
+  for (let page = 0; page < 8 && need.size; page++) { const j = await get(`${api}?series_ticker=KXBTC15M&status=settled&limit=1000${cursor ? '&cursor=' + cursor : ''}`); if (!j || !j.markets || !j.markets.length) break; j.markets.forEach(take); cursor = j.cursor; if (!cursor) break; await sleep(200); }
+  let asked = 0;
+  for (const t of [...need]) { if (asked++ >= 400) break; const j = await get(`${api}/${t}`); take(j && j.market); await sleep(120); }
+  rows.sort(); if (rows.length) fs.appendFileSync(f, rows.join('\n') + '\n');
+  return `results: +${rows.length}, ${have.size - 1 + rows.length} official${need.size ? `, ${need.size} not settled or not found` : ''}`;
+}
+
+(async () => { console.log(quotes()); console.log(closes()); console.log(await candles()); console.log(await results()); })();

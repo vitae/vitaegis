@@ -4,7 +4,7 @@
 //   node backtest.js build            recompute features.json from the CSVs (learn.js does this every hour)
 // As a module: const bt = require('./backtest'); const quotes = bt.load(); bt.table(bt.scoreAll(rules, quotes))
 // Each quote q carries: ticker, t (epoch), rem (seconds left), spot, strike, ya/na/yb (yes ask, no ask, yes bid, cents),
-// yesWon, train, recent, d (% from strike), z (d over the 15 min vol for the time left), r1 r3 r5 r15 r30 r60 (% returns),
+// yesWon (Kalshi's result, see results.csv), train, recent, d (% from strike), z (d over the 15 min vol for the time left), r1 r3 r5 r15 r30 r60 (% returns),
 // vol15 vol60 (% per minute), rangepos (0..1 in the 60 min range), streak (signed run of minute closes), vwapdev, ema (10 vs 30),
 // nearHi15, nearLo15, openMove (% since the window opened), hour (UTC).
 const fs = require('fs');
@@ -13,10 +13,16 @@ const csv = (f) => { const [h, ...rows] = fs.readFileSync(dir + f, 'utf8').trim(
 const mean = (a) => a.reduce((s, x) => s + x, 0) / a.length;
 const std = (a) => { const m = mean(a); return Math.sqrt(mean(a.map((x) => (x - m) ** 2))); };
 function Phi(z) { const t = 1 / (1 + 0.2316419 * Math.abs(z)); const d = 0.3989423 * Math.exp(-z * z / 2); let p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274)))); return z > 0 ? 1 - p : p; }
-const closeTime = (ticker) => { // KXBTC15M-26DEC060245-45 -> epoch of the close (the ticker is in UTC)
+const nyFmt = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' });
+const nyOffset = (ms) => { const p = {}; for (const x of nyFmt.formatToParts(new Date(ms))) p[x.type] = +x.value; return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - ms; };
+const closeCache = new Map();
+const closeTime = (ticker) => { // KXBTC15M-26DEC060245-45 -> epoch of the close (the ticker is New York time)
+  if (closeCache.has(ticker)) return closeCache.get(ticker);
   const m = ticker.match(/-(\d\d)([A-Z]{3})(\d\d)(\d\d)(\d\d)-/); if (!m) return null;
   const mon = { JAN: 0, FEB: 1, MAR: 2, APR: 3, MAY: 4, JUN: 5, JUL: 6, AUG: 7, SEP: 8, OCT: 9, NOV: 10, DEC: 11 }[m[2]];
-  return Date.UTC(2000 + +m[1], mon, +m[3], +m[4], +m[5]) / 1000;
+  const wall = Date.UTC(2000 + +m[1], mon, +m[3], +m[4], +m[5]);
+  const t = (wall - nyOffset(wall - nyOffset(wall))) / 1000;
+  closeCache.set(ticker, t); return t;
 };
 const SPLIT = Date.UTC(2026, 10, 24) / 1000;
 const RECENT_DAYS = 7;
@@ -27,7 +33,14 @@ function build() {
   function lastCandle(ts) { for (let k = 0; k < 5; k++) { const c = byTs.get(ts - 60 * k); if (c) return c; } return null; }
   function series(ts, n) { const out = []; let miss = 0; for (let i = n - 1; i >= 0; i--) { const c = byTs.get(ts - 60 * i); if (c) out.push(c); else if (++miss > n * 0.2) return null; } return out.length >= Math.floor(n * 0.8) ? out : null; }
   const won = new Map();
-  for (const r of csv('closes.csv')) if (+r.spot > 0 && +r.strike > 0) won.set(r.ticker, +r.spot >= +r.strike);
+  // Kalshi's own result where refresh.js has fetched it (results.csv); the bot's settle price against its strike otherwise.
+  const official = new Map(); if (fs.existsSync(dir + 'results.csv')) for (const r of csv('results.csv')) if (r.result === 'yes' || r.result === 'no') official.set(r.ticker, r.result === 'yes');
+  const lab = { official: 0, fallback: 0, disagree: [] };
+  for (const r of csv('closes.csv')) if (+r.spot > 0 && +r.strike > 0) {
+    const mine = +r.spot >= +r.strike;
+    if (official.has(r.ticker)) { lab.official++; if (official.get(r.ticker) !== mine) lab.disagree.push(r.ticker); won.set(r.ticker, official.get(r.ticker)); } else { lab.fallback++; won.set(r.ticker, mine); }
+  }
+  fs.writeFileSync(dir + 'labels.json', JSON.stringify(lab));
   const quotes = [];
   for (const q of csv('quotes.csv')) {
     if (!won.has(q.ticker)) continue;
@@ -61,7 +74,7 @@ let cache = null;
 function load({ rebuild = false } = {}) {
   if (cache) return cache;
   const fj = dir + 'features.json';
-  const newest = Math.max(...['quotes.csv', 'closes.csv', 'candles.csv'].map((f) => fs.statSync(dir + f).mtimeMs));
+  const newest = Math.max(...['quotes.csv', 'closes.csv', 'candles.csv', 'results.csv'].filter((f) => fs.existsSync(dir + f)).map((f) => fs.statSync(dir + f).mtimeMs));
   const fresh = fs.existsSync(fj) && fs.statSync(fj).mtimeMs >= newest;
   cache = !rebuild && fresh ? JSON.parse(fs.readFileSync(fj, 'utf8')) : build();
   const cut = Date.now() / 1000 - RECENT_DAYS * 86400;
@@ -108,6 +121,7 @@ if (require.main === module) {
   const quotes = load({ rebuild: args.includes('build') });
   const c = coverage(quotes);
   console.log(`quotes ${c.quotes} | windows ${c.windows} (train ${c.train}, test ${c.test}, last ${RECENT_DAYS} days ${c.recent}) | ${c.first} to ${c.last}`);
+  if (fs.existsSync(dir + 'labels.json')) { const l = JSON.parse(fs.readFileSync(dir + 'labels.json', 'utf8')); console.log(`results: ${l.official} windows on Kalshi's own result, ${l.fallback} on the bot's settle price; the two disagree on ${l.disagree.length}`); }
   if (!args.includes('build')) {
     const rulesFile = args.includes('--rules') ? args[args.indexOf('--rules') + 1] : dir + 'rules.json';
     console.log(table(scoreAll(JSON.parse(fs.readFileSync(rulesFile, 'utf8')), quotes)));
