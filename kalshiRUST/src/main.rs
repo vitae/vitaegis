@@ -283,6 +283,9 @@ const MIN_LIVE_BALANCE: f64 = 5.0;
 /// fill. The order still fills at the book's price, and paying 2c more keeps the rule positive.
 const IOC_CUSHION: f64 = 0.02;
 const RECONCILE_SECS: u64 = 120;
+/// A failed balance read is tried again no sooner than this, and a good one is repeated this long into the window.
+const BALANCE_RETRY: Duration = Duration::from_secs(20);
+const BALANCE_SECOND_READ: Duration = Duration::from_secs(120);
 const RECONCILE_PUBLISH_SECS: i64 = 3600;
 /// The last-90 slot never buys a side whose mid fell by this much over the lookback.
 const FALLING_LOOKBACK_SECS: i64 = 30;
@@ -1419,6 +1422,13 @@ fn spendable_balance(v: &serde_json::Value) -> f64 {
 }
 
 impl Ctx {
+    /// Takes a fill's cost off the balance the stakes are sized on, so sizing is current between the reads from
+    /// Kalshi (one at each window's start and one two minutes in, which corrects any drift).
+    fn spend(&self, dollars: f64) {
+        let mut b = self.balance.lock().unwrap();
+        *b = (*b - dollars).max(0.0);
+    }
+
     fn mode(&self) -> ModeParams {
         mode_params(&self.mode.lock().unwrap())
     }
@@ -1754,6 +1764,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut spot_rx = spot_rx;
     let mut windows_seen: Vec<String> = Vec::new();
     let mut last_settled = usize::MAX;
+    let mut balance_read_for: Option<String> = None;
+    let mut balance_tried: Option<Instant> = None;
     loop {
         {
             let mut b = ctx.book.lock().await;
@@ -1801,11 +1813,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     windows_seen.push(ticker.clone());
                 }
                 ctx.strikes.lock().unwrap().push(close_ts, strike);
-                if ctx.is_live() {
+                // Once a window, not once a pass: at a window's end this loop turns every 3 s until the next market
+                // opens, and reading the balance each time drew 429s from Kalshi (27 in 25 minutes on Dec 8).
+                let due = balance_read_for.as_deref() != Some(ticker.as_str()) && balance_tried.map_or(true, |t: Instant| t.elapsed() >= BALANCE_RETRY);
+                if ctx.is_live() && due {
+                    balance_tried = Some(Instant::now());
                     auto_topup(&ctx).await;
                     match kalshi_balance(&ctx.client, ctx.rest_base, &ctx.api_key_id, &ctx.pem_path).await {
                         Ok(bal) => {
                             *ctx.balance.lock().unwrap() = bal;
+                            balance_read_for = Some(ticker.clone());
+                            // The last window's payout lands a minute or two after its close: read once more then.
+                            let c = ctx.clone();
+                            tokio::spawn(async move {
+                                sleep(BALANCE_SECOND_READ).await;
+                                if let Ok(bal) = kalshi_balance(&c.client, c.rest_base, &c.api_key_id, &c.pem_path).await {
+                                    *c.balance.lock().unwrap() = bal;
+                                }
+                            });
                             if bal < MIN_LIVE_BALANCE {
                                 let msg = waiting_message(bal);
                                 println!("[LIVE] {}", msg);
@@ -1814,7 +1839,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 }
                             }
                         }
-                        Err(e) => println!("[LIVE] Could not refresh the balance ({}); sizing on ${:.2}", e, *ctx.balance.lock().unwrap()),
+                        Err(e) => {
+                            // A window's start is when settlements, discovery and the exchange check all call Kalshi,
+                            // so one refused read is common: try again through the window until one lands.
+                            println!("[LIVE] Could not refresh the balance ({}); sizing on ${:.2}, trying again", e, *ctx.balance.lock().unwrap());
+                            balance_read_for = Some(ticker.clone());
+                            let c = ctx.clone();
+                            tokio::spawn(async move {
+                                for wait in [5u64, 10, 20, 40, 80] {
+                                    sleep(Duration::from_secs(wait)).await;
+                                    if let Ok(bal) = kalshi_balance(&c.client, c.rest_base, &c.api_key_id, &c.pem_path).await {
+                                        *c.balance.lock().unwrap() = bal;
+                                        println!("[LIVE] Balance read on a later try: ${:.2}", bal);
+                                        break;
+                                    }
+                                }
+                            });
+                        }
                     }
                     let b = ctx.book.lock().await;
                     if !ctx.total_stop(&b) && b.daily_stopped(ctx.daily_loss_limit) {
@@ -3135,6 +3176,7 @@ async fn rest_fav(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, spot
         }
         let count = (state.filled.round() as u32).max(1);
         println!("[LIVE ORDER] {} resting bid filled {:.2} @ {:.2}c, fee ${:.2} -> order {}", ticker, state.filled, edge.price * 100.0, state.fees, order_id);
+        ctx.spend(state.filled * edge.price + state.fees);
         filled_flag.store(true, Ordering::Relaxed);
         ctx.book.lock().await.record(
             Trade {
@@ -3225,7 +3267,11 @@ async fn place_order(ctx: &Ctx, ticker: &str, side: Side, cost: f64, count: u32,
     if !ctx.funded() {
         return Err(waiting_message(*ctx.balance.lock().unwrap()).into());
     }
-    post_order(ctx, ticker, v2_order_terms(side, cost), count, client_order_id, rest_until, false).await
+    let fill = post_order(ctx, ticker, v2_order_terms(side, cost), count, client_order_id, rest_until, false).await?;
+    if rest_until.is_none() && fill.filled > 0.0 {
+        ctx.spend(fill.filled * (fill.average_price.unwrap_or(cost) + fill.fee_per_contract.unwrap_or(0.0)));
+    }
+    Ok(fill)
 }
 
 async fn post_order(ctx: &Ctx, ticker: &str, terms: (&'static str, String), count: u32, client_order_id: &str, rest_until: Option<i64>, reduce_only: bool) -> Result<Fill, Box<dyn std::error::Error>> {
