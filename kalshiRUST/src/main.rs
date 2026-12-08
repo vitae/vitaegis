@@ -257,7 +257,9 @@ const HERMES_TUNE_PATH: &str = "/var/lib/kalshirust-hermes/tune.json";
 /// buy, and stops at IDEA_WINDOW_DOLLARS of cost per idea per window, so a reversal against all three costs at most
 /// $45, inside the $50 daily stop. Paper only (source "shadow").
 const LEADER_MIN_PRICE: f64 = 0.55;
-const LEADER_MAX_PRICE: f64 = 0.80;
+/// 90c and 120 s from Dec 8 (were 80c and 300 s): the owner made the old RISK band the standard. With the 0.30% lead it
+/// won 92% [89-96] and $31 a day [7 to 61] over 22 days against 89% [82-96] and $12 [2 to 26] for the 80c, 300 s band.
+const LEADER_MAX_PRICE: f64 = 0.90;
 /// 0.20% from Dec 8 (was 0.12%), after four real NO buys 0.13% to 0.16% under the strike with ten minutes left lost
 /// $43.40 when BTC closed $8.84 over it. Replay of the live pullback by minimum lead, later half / last 7 days:
 /// 0.12% +$26 / +$242 at 77% / 79% won; 0.20% +$207 / +$287 at 80% / 81%, on about two thirds of the trades.
@@ -266,7 +268,7 @@ const LEADER_MAX_PRICE: f64 = 0.80;
 /// -$158; 0.30% won 89% [82-96], $12 a day [2 to 26], worst day -$18, on half the trades. 0.25% and 0.35% sit either
 /// side of it and are also up, so it is not a lone peak. Most of the trades come from Dec 1 to 8.
 const LEADER_MIN_LEAD: f64 = 0.0030;
-const LEADER_MIN_SECS_LEFT: f64 = 300.0;
+const LEADER_MIN_SECS_LEFT: f64 = 120.0;
 const LEADER_MAX_SECS_LEFT: f64 = 870.0;
 const PULLBACK_RANGE_MINUTES: i64 = 15;
 const PULLBACK_MIN_CLOSES: usize = 10;
@@ -348,7 +350,7 @@ const NORMAL_PRICE_BANDS: &[(f64, f64)] = &[(0.50, 0.82)];
 const BIG_WIN_MAX_PRICE: f64 = 0.625;
 
 /// Entry rules for one mode. NORMAL (SAFE on the HUD) is the measured-edge default; RISK is the same rules with
-/// a wider pullback (RISK_LEADER_MAX_PRICE), switched by the HUD's RISK / SAFE button.
+/// a looser pullback (RISK_LEADER_MIN_LEAD), switched by the HUD's RISK / SAFE button.
 #[derive(Debug, Clone)]
 struct ModeParams {
     name: String,
@@ -386,16 +388,16 @@ struct ModeParams {
     price_bands: &'static [(f64, f64)],
 }
 
-/// RISK is SAFE (stored as NORMAL) with a wider pullback, at the same stakes (Dec 8, the owner: "more trades per window
-/// with a slightly riskier win rate while still winning and being profitable more often than not"). In RISK the
-/// pullback also buys leaders asking up to RISK_LEADER_MAX_PRICE, down to RISK_LEADER_MIN_SECS_LEFT, with
-/// RISK_EXTRA_ENTRIES more entries a window. Replay, $10 and $15 entries: 3.8 trades a window against 2.4, 82% won
-/// against 77%, +$302 against +$26 on the later half and +$527 against +$242 on the last 7 days, but -$133 against
-/// -$83 on the earlier half: a loss at 90c costs nine wins. A lower win-chance floor lost on every sample (72%: -$39
-/// later half; 70%: -$70), so the floor stays at 75%.
-const RISK_LEADER_MAX_PRICE: f64 = 0.90;
-const RISK_LEADER_MIN_SECS_LEFT: f64 = 120.0;
-const RISK_EXTRA_ENTRIES: f64 = 3.0;
+/// RISK is SAFE (stored as NORMAL) with a looser pullback at the same stakes. Dec 8, the owner: "make SAFE into RISK
+/// because it has a higher win percentage and profit over time... and make RISK riskier than RISK". So SAFE took the
+/// old RISK band (LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT, PULLBACK_EXTRA_ENTRIES), and RISK now takes a leader
+/// RISK_LEADER_MIN_LEAD past the strike with RISK_EXTRA_ENTRIES more entries a window. Replay over 22 days on Kalshi's
+/// results, whole days resampled: SAFE 539 trades, 92% won [89-96], $31 a day [7 to 61], worst day -$27, 4 losing
+/// days; RISK 819 trades, 89% [84-94], $32 a day [0 to 73], worst day -$83, 7 losing days. A 0.20% lead (85%, worst
+/// day -$244) and asks to 93c or 95c (ranges reach a loss) were scored and left out.
+const RISK_LEADER_MIN_LEAD: f64 = 0.0025;
+const PULLBACK_EXTRA_ENTRIES: f64 = 3.0;
+const RISK_EXTRA_ENTRIES: f64 = 6.0;
 fn mode_params(name: &str) -> ModeParams {
     let f = |k: &str, d: f64| env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
     if name.eq_ignore_ascii_case("RISK") {
@@ -751,7 +753,7 @@ fn live_window_room(spent: f64, cost: f64, p_side: f64, entry_dollars: f64, bala
 /// The live rules this build runs, in one line for the HUD's learning log. Built from the constants, so it cannot
 /// say something the bot does not do.
 fn rules_line() -> String {
-    format!("{} | RISK: pullback also buys asks up to {:.0}c, down to {:.0} s left, {:.0} more entries a window, same stakes", rules_line_safe(), RISK_LEADER_MAX_PRICE * 100.0, RISK_LEADER_MIN_SECS_LEFT, RISK_EXTRA_ENTRIES)
+    format!("{} | Pullback buys asks up to {:.0}c, down to {:.0} s left, BTC {:.2}% past the strike, {:.0} more entries a window | RISK: BTC {:.2}% past the strike and {:.0} more entries a window, same stakes", rules_line_safe(), LEADER_MAX_PRICE * 100.0, LEADER_MIN_SECS_LEFT, LEADER_MIN_LEAD * 100.0, PULLBACK_EXTRA_ENTRIES, RISK_LEADER_MIN_LEAD * 100.0, RISK_EXTRA_ENTRIES)
 }
 
 fn rules_line_safe() -> String {
@@ -807,7 +809,7 @@ async fn mirror_live(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, s
     }
     let cost = (dollars / price).floor() * price;
     let spent = live_spent.get(rule).copied().unwrap_or(0.0);
-    if !live_window_room(spent, cost, p_side, dollars, balance, if rule == "pullback" && ctx.mode().name == "RISK" { RISK_EXTRA_ENTRIES } else { 0.0 }) {
+    if !live_window_room(spent, cost, p_side, dollars, balance, if rule != "pullback" { 0.0 } else if ctx.mode().name == "RISK" { RISK_EXTRA_ENTRIES } else { PULLBACK_EXTRA_ENTRIES }) {
         println!("[LIVE] {} | {} {} @ {:.0}c skipped: ${:.2} more would pass the window's real-money cap (${:.2} spent)", ticker, rule, side.as_str().to_uppercase(), price * 100.0, cost, spent);
         return;
     }
@@ -1144,17 +1146,17 @@ fn comeback_entry_in(yes_bid: f64, yes_ask: f64, spot: f64, strike: f64, secs_le
     Some(models::Edge { side, price, cents: models::ev_cents(p_up, side, price), p_yes: p_up })
 }
 
-/// The leader the pullback and one-cross ideas buy: the side asking 55c to 80c with BTC 0.30% or more past the strike
-/// its way, and 5 to 14.5 minutes left.
-fn leader(yes_bid: f64, yes_ask: f64, spot: f64, strike: f64, secs_left: f64, max_price: f64, min_secs_left: f64) -> Option<(Side, f64)> {
+/// The leader the pullback and one-cross ideas buy: the side asking 55c to `max_price` with BTC `min_lead` or more
+/// past the strike its way, and `min_secs_left` to 14.5 minutes left.
+fn leader(yes_bid: f64, yes_ask: f64, spot: f64, strike: f64, secs_left: f64, max_price: f64, min_secs_left: f64, min_lead: f64) -> Option<(Side, f64)> {
     if !(spot > 0.0 && strike > 0.0) || secs_left < min_secs_left || secs_left > LEADER_MAX_SECS_LEFT {
         return None;
     }
     let in_band = |p: f64| p >= LEADER_MIN_PRICE - 1e-9 && p <= max_price + 1e-9;
     let lead = spot / strike - 1.0;
-    if in_band(yes_ask) && lead >= LEADER_MIN_LEAD - 1e-12 {
+    if in_band(yes_ask) && lead >= min_lead - 1e-12 {
         Some((Side::Yes, yes_ask))
-    } else if in_band(1.0 - yes_bid) && -lead >= LEADER_MIN_LEAD - 1e-12 {
+    } else if in_band(1.0 - yes_bid) && -lead >= min_lead - 1e-12 {
         Some((Side::No, 1.0 - yes_bid))
     } else {
         None
@@ -2565,7 +2567,7 @@ async fn run_window(
         if let Some((bid, ask)) = yes_bid.zip(yes_ask) {
             let (sigma, range) = { let v = ctx.vol.lock().unwrap(); (v.sigma_per_sec_over(now, IDEA_VOL_MINUTES, IDEA_MIN_RETURNS), v.range_over(now, PULLBACK_RANGE_MINUTES, PULLBACK_MIN_CLOSES)) };
             let risk = ctx.mode().name == "RISK";
-            let lead = if risk { leader(bid, ask, spot, strike, rem, RISK_LEADER_MAX_PRICE, RISK_LEADER_MIN_SECS_LEFT) } else { leader(bid, ask, spot, strike, rem, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT) };
+            let lead = leader(bid, ask, spot, strike, rem, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT, if risk { RISK_LEADER_MIN_LEAD } else { LEADER_MIN_LEAD });
             let avg = ctx.vol.lock().unwrap().mean_close(now, PULLBACK_AVG_MINUTES, PULLBACK_AVG_MIN_CLOSES);
             let pullback = lead.filter(|(side, _)| pullback_ok(*side, spot, strike, rem, avg)).and_then(|(side, price)| range.and_then(|(lo, hi)| range_position(side, spot, lo, hi)).filter(|p| *p < PULLBACK_MAX_POS).map(|p| (side, price, format!("{:.0}% up its 15-minute range", p * 100.0))));
             let p_yes = sigma.and_then(|s| walk_p_yes(spot, strike, rem, s));
@@ -2583,7 +2585,7 @@ async fn run_window(
                     continue;
                 }
                 let p_side = p_yes.map(|p| match side { Side::Yes => p, Side::No => 1.0 - p });
-                if !idea_due_at(st.0, st.1, price, ev, now, p_side, if risk && rule == "pullback" { RISK_EXTRA_ENTRIES } else { 0.0 }) {
+                if !idea_due_at(st.0, st.1, price, ev, now, p_side, if rule != "pullback" { 0.0 } else if risk { RISK_EXTRA_ENTRIES } else { PULLBACK_EXTRA_ENTRIES }) {
                     continue;
                 }
                 st.0 = Some(now);
@@ -3703,7 +3705,7 @@ mod tests {
         let line = rules_line();
         assert!(line.contains("Comebacks up to 50% of the balance a window"), "{}", line);
         assert!(line.starts_with("Pullback, late and sure (93c-95c, 1.2+ engine sigmas) trade for real from a 75% read, pullback's on the larger of its walk and the engine sigma; chart, the early favourite and the fitted rule are paper | Stake x2 from a 75% read, x3 from 85%, up to 50% of the balance a window | Pullback's base stake is 6.5% of the balance while 87% of its last 30 real trades won, flat under 80% | 3 entries a window, 6 from a 85% read"), "{}", line);
-        assert!(line.ends_with("Buy buttons pay up to 3c over the ask | RISK: pullback also buys asks up to 90c, down to 120 s left, 3 more entries a window, same stakes"), "{}", line);
+        assert!(line.ends_with("Buy buttons pay up to 3c over the ask | Pullback buys asks up to 90c, down to 120 s left, BTC 0.30% past the strike, 3 more entries a window | RISK: BTC 0.25% past the strike and 6 more entries a window, same stakes"), "{}", line);
     }
 
     #[test]
@@ -4173,9 +4175,9 @@ mod tests {
     fn risk_is_safe_with_a_wider_pullback_at_the_same_stakes() {
         let (safe, risk) = (mode_params("NORMAL"), mode_params("RISK"));
         assert!((risk.max_order_dollars - safe.max_order_dollars).abs() < 1e-9);
-        assert!(leader(0.87, 0.88, 50_160.0, 50_000.0, 150.0, RISK_LEADER_MAX_PRICE, RISK_LEADER_MIN_SECS_LEFT).is_some(), "RISK buys an 88c leader with 150 s left");
-        assert!(leader(0.91, 0.92, 50_160.0, 50_000.0, 150.0, RISK_LEADER_MAX_PRICE, RISK_LEADER_MIN_SECS_LEFT).is_none(), "but not at 92c");
-        assert!(idea_due_at(Some(985), 25.0, 0.70, Some(5.0), 1_000, None, RISK_EXTRA_ENTRIES) && !idea_due_at(Some(985), 29.4, 0.70, Some(5.0), 1_000, None, RISK_EXTRA_ENTRIES), "RISK: six entries under an 85% read");
+        assert!(leader(0.87, 0.88, 50_130.0, 50_000.0, 150.0, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT, RISK_LEADER_MIN_LEAD).is_some(), "RISK buys a leader 0.26% past the strike");
+        assert!(leader(0.87, 0.88, 50_130.0, 50_000.0, 150.0, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT, LEADER_MIN_LEAD).is_none(), "SAFE does not");
+        assert!(idea_due_at(Some(985), 25.0, 0.70, Some(5.0), 1_000, None, PULLBACK_EXTRA_ENTRIES) && !idea_due_at(Some(985), 29.4, 0.70, Some(5.0), 1_000, None, PULLBACK_EXTRA_ENTRIES), "six entries under an 85% read");
         assert_eq!((risk.settle_min_pwin, risk.settle_trades, risk.early_engine, risk.sharp_slot), (safe.settle_min_pwin, safe.settle_trades, safe.early_engine, safe.sharp_slot));
     }
 
@@ -4257,12 +4259,12 @@ mod tests {
 
     #[test]
     fn the_leader_is_the_55_to_80c_side_btc_already_sits_past_the_strike_for() {
-        assert!(matches!(leader(0.62, 0.63, 50_160.0, 50_000.0, 600.0, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT), Some((Side::Yes, p)) if (p - 0.63).abs() < 1e-9));
-        assert!(matches!(leader(0.30, 0.31, 49_840.0, 50_000.0, 600.0, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT), Some((Side::No, p)) if (p - 0.70).abs() < 1e-9));
-        assert!(leader(0.62, 0.63, 50_040.0, 50_000.0, 600.0, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT).is_none(), "0.08% is not a lead");
-        assert!(leader(0.62, 0.63, 50_160.0, 50_000.0, 200.0, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT).is_none(), "under 5 minutes");
-        assert!(leader(0.62, 0.63, 50_160.0, 50_000.0, 890.0, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT).is_none(), "the first 30 seconds");
-        assert!(leader(0.85, 0.86, 50_160.0, 50_000.0, 600.0, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT).is_none(), "over 80c");
+        assert!(matches!(leader(0.62, 0.63, 50_160.0, 50_000.0, 600.0, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT, LEADER_MIN_LEAD), Some((Side::Yes, p)) if (p - 0.63).abs() < 1e-9));
+        assert!(matches!(leader(0.30, 0.31, 49_840.0, 50_000.0, 600.0, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT, LEADER_MIN_LEAD), Some((Side::No, p)) if (p - 0.70).abs() < 1e-9));
+        assert!(leader(0.62, 0.63, 50_040.0, 50_000.0, 600.0, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT, LEADER_MIN_LEAD).is_none(), "0.08% is not a lead");
+        assert!(leader(0.62, 0.63, 50_160.0, 50_000.0, 100.0, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT, LEADER_MIN_LEAD).is_none(), "under 2 minutes");
+        assert!(leader(0.62, 0.63, 50_160.0, 50_000.0, 890.0, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT, LEADER_MIN_LEAD).is_none(), "the first 30 seconds");
+        assert!(leader(0.91, 0.92, 50_160.0, 50_000.0, 600.0, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT, LEADER_MIN_LEAD).is_none(), "over 90c");
     }
 
     #[test]
@@ -4300,7 +4302,7 @@ mod tests {
         assert!(live_window_room(20.0, 10.0, 0.80, 10.0, 1_000.0, 0.0) && !live_window_room(30.0, 10.0, 0.80, 10.0, 1_000.0, 0.0), "three x2 entries, $30 a window under an 85% read");
         assert!(live_window_room(75.0, 15.0, 0.92, 15.0, 1_000.0, 0.0) && !live_window_room(90.0, 15.0, 0.92, 15.0, 1_000.0, 0.0), "six x3 entries, $90");
         assert!(live_window_room(15.0, 15.0, 0.92, 15.0, 65.0, 0.0) && !live_window_room(30.0, 15.0, 0.92, 15.0, 65.0, 0.0), "never more than half the balance: $32.50 on $65");
-        assert!(live_window_room(50.0, 10.0, 0.80, 10.0, 1_000.0, RISK_EXTRA_ENTRIES) && !live_window_room(60.0, 10.0, 0.80, 10.0, 1_000.0, RISK_EXTRA_ENTRIES), "RISK: six $10 entries, $60 a window");
+        assert!(live_window_room(50.0, 10.0, 0.80, 10.0, 1_000.0, PULLBACK_EXTRA_ENTRIES) && !live_window_room(60.0, 10.0, 0.80, 10.0, 1_000.0, PULLBACK_EXTRA_ENTRIES), "six $10 entries, $60 a window");
         assert!(live_window_room(52.0, 26.0, 0.80, 26.0, 400.0, 0.0) && !live_window_room(78.0, 26.0, 0.80, 26.0, 400.0, 0.0), "a hot stake of $26 keeps its three entries");
     }
 
