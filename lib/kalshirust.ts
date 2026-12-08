@@ -371,6 +371,20 @@ export function exchangeCheck(e: KalshirustEvent | undefined): ExchangeCheck | n
   }
 }
 
+/** Realtime Broadcast topic the bot pushes each second's quote on. */
+export const LIVE_TOPIC = 'kalshirust';
+
+/** The newer of the summary's status and a pushed quote; a pushed quote also marks the bot online. */
+export function withLiveQuote<T extends Pick<Summary, 'status' | 'online'>>(
+  summary: T,
+  quote: KalshirustEvent | null,
+): T {
+  if (!quote?.created_at) return summary;
+  const current = summary.status?.created_at ? Date.parse(summary.status.created_at) : -Infinity;
+  if (!(Date.parse(quote.created_at) > current)) return summary;
+  return { ...summary, status: { ...quote, id: 'live', kind: 'status', source: 'bot' }, online: true };
+}
+
 export interface Summary {
   status: KalshirustEvent | null;
   online: boolean;
