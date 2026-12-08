@@ -96,7 +96,7 @@ const EMPTY_CONFIG: Config = {
   botStartedAt: null,
 };
 
-const POLL_MS = 2_000;
+const POLL_MS = 1_000;
 const TRADE_ROWS = 16;
 
 /** Price calls made on the record, to be scored against the Coinbase print at the stated time. */
@@ -199,7 +199,7 @@ export default function Board() {
                 on={online}
                 pulse={online && status?.live === true}
                 tone={mode === 'RISK' ? 'red' : 'green'}
-                label={mode}
+                label={mode === 'RISK' ? 'RISK +10%' : 'SAFE'}
                 detail={online ? (status?.live ? 'trading' : 'paper') : undefined}
               />
               <Pill
@@ -565,14 +565,14 @@ function Controls({
           type="button"
           disabled={busy}
           onClick={() => act('mode')}
-          aria-pressed={risk}
+          aria-label={risk ? 'Switch to SAFE: normal stakes' : 'Switch to RISK: stakes 10% larger'}
           className={`rounded-2xl px-6 py-3 text-lg font-bold uppercase tracking-[0.2em] transition disabled:opacity-60 ${
             risk
-              ? `bg-vitae-yellow text-black ${styles.riskOn}`
+              ? 'border-2 border-vitae-green bg-vitae-green/10 text-vitae-green hover:bg-vitae-green hover:text-black'
               : 'border-2 border-vitae-yellow bg-vitae-yellow/10 text-vitae-yellow hover:bg-vitae-yellow hover:text-black'
           }`}
         >
-          {risk ? 'RISK ON' : 'RISK'}
+          {risk ? 'SAFE' : 'RISK'}
         </button>
       </div>
       {armed && !key && (
@@ -608,14 +608,15 @@ function Controls({
         </summary>
         <p className="mt-2 max-w-xs text-[11px] leading-snug text-white/60">
           RUN starts the bot on the VPS; STOP sends it a clean shutdown. Changes take up to 10 s.
+          RISK and SAFE switch within 2 s.
         </p>
         <p className="mt-2 max-w-xs text-[11px] leading-snug text-white/60">
           NORMAL: one trade a window of 15% of the balance ($5 max), checked with 5, 4, 3 and 1 min
           left: a 25¢+ rise over the prior minute into 30–49¢ or 66–82¢, only in the direction BTC
           moved over the prior hour, never while its price is falling. Live trading pauses for the
           UTC day after a $10 loss and stops for good once the live run is $30 down, after which
-          only paper trades are recorded. RISK: up to $100 a trade, as low as 60% in the last 90 s,
-          plus earlier trades from 7 min out with no win-chance floor.
+          only paper trades are recorded. RISK: the same rules with every stake, and each
+          rule&apos;s spend a window, 10% larger ($5.50 a trade). Press SAFE to go back.
         </p>
       </details>
     </div>
