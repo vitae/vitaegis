@@ -161,13 +161,15 @@ const COMEBACK_QUIET_HOURS_UTC: [u32; 4] = [22, 23, 0, 1];
 /// every window); until then, and in paper mode, it logs paper trades. Real entries respect the window's bet
 /// limit and the daily stop, and never bet against a side already held in the window.
 const COMEBACK_LIVE: bool = true;
-/// A second comeback on paper, never live: the same idea taking 8c of edge (asks 10c to 29c since the Dec 7 study). The learn
+/// A second comeback (live since Dec 8, see `comeback8_live`): the same idea taking 8c of edge (asks 10c to 29c since the Dec 7 study). The learn
 /// loop's scan of Dec 6 had it ahead of the live constants on every cut (train +$1,194 against +$700, test +$1,009
 /// against +$851, last 7 days +$897 against +$813, 14 of 20 days positive) with more entries and a lower win rate
 /// (31% against 34%). It runs beside the live rule as "comeback8" so the two are compared on the same windows; it
 /// shares the live rule's skip and stake rules below, so the only difference between them is the edge asked.
 const COMEBACK8_MIN_EDGE: f64 = 0.08;
 const COMEBACK8_MAX_PRICE: f64 = 0.29;
+/// comeback8 trades live through `comeback8_live` (Dec 8); false puts it back to paper only.
+const COMEBACK8_LIVE: bool = true;
 /// Dec 7 study of the comeback's entries over 1,686 windows (train, test and the last 7 days agree on each point).
 /// Asks of 30c to 49c lost on both halves (-$8 then -$82) and are out of both comeback rules: the same money on a
 /// third fewer trades. BTC in the top fifth of its 60-minute range against the trade lost on both halves (-$50, -$38)
@@ -613,6 +615,30 @@ async fn mirror_live(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, s
     }
     if enter(ctx, ticker, strike, close_ts, spot, p_yes, p_yes, 0.0, edge, dollars, &format!("BTC 15 min ({})", rule), rule, &format!("{} | win chance {:.0}% | stake x{:.0}", note, p_side * 100.0, mult)).await {
         *window_side = Some(side.as_str());
+    }
+}
+
+/// comeback8's live leg (Dec 8, at the owner's direction after the 02:30 UTC window, where it made +$340 on paper and
+/// nothing live). A comeback buys the trailing side at 10c to 29c, so `mirror_live`'s 60% win-chance tier can never
+/// pass it; it is gated by its own 8c of edge instead. It may also buy against a side another rule holds in the
+/// window: that is the reversal it exists for. It still never buys against its own side (`same_side_as_held` before
+/// the call), and keeps the funded check, the daily stop, the ledger and the comeback's stake (base, quarter-Kelly near
+/// the strike, times its sign multiplier). It only sets the window's side when no rule has picked one yet.
+#[allow(clippy::too_many_arguments)]
+async fn comeback8_live(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, spot: f64, edge: models::Edge, p_side: f64, note: &str, mult: f64, window_side: &mut Option<&'static str>) {
+    if !(COMEBACK8_LIVE && ctx.is_live() && ctx.funded()) || edge.cents <= 0.0 {
+        return;
+    }
+    let balance = *ctx.balance.lock().unwrap();
+    let kelly = if comeback_near(spot, strike) { ctx.comeback_kelly } else { 0.0 };
+    let dollars = comeback_stake(live_stake(ctx.mode().max_order_dollars, true, ctx.stake_fraction, balance), kelly, p_side, edge.price, balance, true) * mult;
+    let allowed = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
+    if (dollars / edge.price).floor() < 1.0 || !allowed {
+        println!("[LIVE] {} | comeback8 {} @ {:.0}c: no room for a real trade (stake ${:.2}, ledger {})", ticker, edge.side.as_str().to_uppercase(), edge.price * 100.0, dollars, if allowed { "open" } else { "closed" });
+        return;
+    }
+    if enter(ctx, ticker, strike, close_ts, spot, edge.p_yes, edge.p_yes, 0.0, edge, dollars, "BTC 15 min (comeback8)", "comeback8", note).await && window_side.is_none() {
+        *window_side = Some(edge.side.as_str());
     }
 }
 
@@ -2048,7 +2074,7 @@ async fn run_window(
                     let mult = comeback_mult(signs);
                     let note = format!("comeback8 | {}", comeback_detail(&edge, p_side, *n, signs, mult));
                     shadow_at(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "comeback8", &format!("paper {}", note), SHADOW_DOLLARS * mult).await;
-                    mirror_live(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "comeback8", &note, mult, &mut window_side).await;
+                    comeback8_live(ctx, &ticker, strike, close_ts, spot, edge, p_side, &note, mult, &mut window_side).await;
                     comeback8_side = Some(edge.side);
                 }
             }
