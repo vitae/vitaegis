@@ -652,11 +652,9 @@ const IDEAS_LIVE_TRIPLE_P: f64 = 0.85;
 /// +$60 by half and +$274 on the last 7 days, against +$0 / +$35 / +$144 flat: more in recent weeks, a harder swing.
 /// New with it: an idea's real spend a window also stops at IDEAS_WINDOW_SHARE of the balance (`live_window_room`).
 const IDEAS_LIVE_DOUBLE_P: f64 = 0.75;
-/// x1 from Dec 8 18:00 UTC, the owner: "focus on smaller guaranteed wins ... eventually if it has high win rate, we can
-/// bet more". Every live pullback had read 75% or more, so every real loss was at least doubled.
-const IDEAS_LIVE_DOUBLE_MULT: f64 = 1.0;
+const IDEAS_LIVE_DOUBLE_MULT: f64 = 2.0;
 const IDEAS_LIVE_SURE_P: f64 = 0.85;
-const IDEAS_LIVE_SURE_MULT: f64 = 1.0;
+const IDEAS_LIVE_SURE_MULT: f64 = 3.0;
 const IDEAS_WINDOW_SHARE: f64 = 0.5;
 /// Entries a window an idea may make: IDEA_WINDOW_DOLLARS of $5 paper entries, and twice that from a read of
 /// IDEAS_LIVE_TRIPLE_P. It was three times until Dec 8, 11:00 UTC. Replay of the live pullback with the caps lifted,
@@ -3642,7 +3640,7 @@ mod tests {
     fn the_rules_line_says_what_the_constants_say() {
         let line = rules_line();
         assert!(line.contains("Comebacks up to 50% of the balance a window"), "{}", line);
-        assert!(line.starts_with("Pullback and late trade for real from a 75% read, pullback's on the larger of its walk and the engine sigma; chart, the early favourite and the fitted rule are paper | Stake flat at every read, up to 50% of the balance a window | Pullback's base stake is 6.5% of the balance while 87% of its last 30 real trades won, flat under 80% | 3 entries a window, 6 from a 85% read"), "{}", line);
+        assert!(line.starts_with("Pullback and late trade for real from a 75% read, pullback's on the larger of its walk and the engine sigma; chart, the early favourite and the fitted rule are paper | Stake x2 from a 75% read, x3 from 85%, up to 50% of the balance a window | Pullback's base stake is 6.5% of the balance while 87% of its last 30 real trades won, flat under 80% | 3 entries a window, 6 from a 85% read"), "{}", line);
         assert!(line.ends_with("Buy buttons pay up to 3c over the ask | RISK: pullback also buys asks up to 90c, down to 120 s left, 3 more entries a window, same stakes"), "{}", line);
     }
 
@@ -4216,8 +4214,8 @@ mod tests {
         assert!(idea_due_at(Some(985), 14.0, 0.97, Some(1.0), 1_000, Some(0.99), 0.0), "a likely win may pass $15");
         assert!(!idea_due_at(Some(985), 29.5, 0.97, Some(1.0), 1_000, Some(0.99), 0.0), "but not $30: entries 7 and later lost on every replay sample");
         assert_eq!(confidence_mult(0.74), 1.0);
-        assert_eq!(confidence_mult(0.80), 1.0, "Dec 8, 18:00 UTC, the owner: smaller sure wins first, bet more once the win rate holds");
-        assert_eq!(confidence_mult(0.95), 1.0);
+        assert_eq!(confidence_mult(0.80), 2.0, "Dec 8, 10:10 UTC, the owner: recreate the 07:00 hour");
+        assert_eq!(confidence_mult(0.85), 3.0);
         assert!(live_window_room(20.0, 10.0, 0.80, 10.0, 1_000.0, 0.0) && !live_window_room(30.0, 10.0, 0.80, 10.0, 1_000.0, 0.0), "three x2 entries, $30 a window under an 85% read");
         assert!(live_window_room(75.0, 15.0, 0.92, 15.0, 1_000.0, 0.0) && !live_window_room(90.0, 15.0, 0.92, 15.0, 1_000.0, 0.0), "six x3 entries, $90");
         assert!(live_window_room(15.0, 15.0, 0.92, 15.0, 65.0, 0.0) && !live_window_room(30.0, 15.0, 0.92, 15.0, 65.0, 0.0), "never more than half the balance: $32.50 on $65");

@@ -828,7 +828,7 @@ and is paid by the rest, so every dollar a cap holds back comes off the profit i
 worst window, nothing else. These totals assume every order fills at the ask; the 08:42 orders show that at 10c to 29c
 on a moving book many do not. Raise the share only with the daily stop in mind: above it a single window ends the day.
 
-## Dec 8: the pullback reads its chance on the larger sigma, and live stakes go flat
+## Dec 8: the pullback reads its chance on the larger sigma
 
 18:00 UTC. The owner: "look at our losses, you see how we are losing because the strike target is so close?" and
 "avoid losses at all costs and just focus on smaller guaranteed wins ... eventually if it has high win rate, we can bet
@@ -862,12 +862,11 @@ sigmas) kept 24 / 50 / 3 windows at 75% / 78% / 100% won, -$4 / +$1 / +$4.
 30-minute average flipped sign between halves (74% vs 61% then 71% vs 76% at 0.3 to 0.6). The data predicts direction
 only as well as the distance in sigmas does, and the market prices that; what it can do is say when not to bet.
 
-**What changed.** The pullback's win chance (the 75% live bar, the EV check, the repeat and window-cap tiers) is the
-walk on the larger of its own sigma and the engine's (`cautious_sigma`); the paper record still logs every entry. The
-x2 from 75% and x3 from 85% stake tiers are x1 (`IDEAS_LIVE_DOUBLE_MULT`, `IDEAS_LIVE_SURE_MULT`): every live pullback
-had read 75% or more, so every loss was doubled or tripled. Expect about a third as many pullback trades, winning about
-75% to 80% at about 77c, near break-even per trade. Bring the tiers back once 30 or more real pullbacks on this read
-have won at a rate above their average ask.
+**What changed.** The pullback's win chance (the 75% live bar, the EV check, the repeat and window-cap tiers, and the
+x2 / x3 stake tiers) is the walk on the larger of its own sigma and the engine's (`cautious_sigma`); the paper record
+still logs every entry. The owner kept the stake tiers ("the stake price being doubled or tripled is irrelevant to
+increasing the win rate"); on the cautious read fewer entries reach 85%, so x3 is rarer. Expect about a third as many
+pullback trades, winning about 75% to 80% at about 77c, near break-even per trade.
 
 **The dip rule gets the same check.** Its one real loss (12:07 UTC Dec 8) bought NO at 75c with BTC 0.28 engine sigmas
 under the strike. It now buys only when the walk on the engine sigma gives its side 75% or more (`dip_far_enough`);
