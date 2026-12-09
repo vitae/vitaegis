@@ -13,6 +13,7 @@ import {
   signedDollars,
   WINDOW_SECS,
   withLiveQuote,
+  type ExchangeCheck,
   type KalshirustEvent,
   type PaperAccount,
   type Summary,
@@ -213,6 +214,7 @@ export default function Hud() {
               paperTrades={paperTrades}
               liveTrades={liveTrades}
               since={config.shownSince ?? null}
+              exchange={data.exchange}
               now={now}
             />
 
@@ -312,105 +314,158 @@ function Score({
   paperTrades,
   liveTrades,
   since,
+  exchange,
   now,
 }: {
   paper: PaperAccount | null;
   paperTrades: Trade[];
   liveTrades: Trade[];
   since: string | null;
+  exchange: ExchangeCheck | null;
   now: number;
 }) {
-  const all = record(paperTrades);
-  const gap = record(paperTrades.filter((t) => ruleOf(t) === 'gap'));
-  const day = record(within(paperTrades, DAY_MS, now));
   const live = record(liveTrades);
-  const curve = useMemo(() => balanceCurve(paperTrades, PAPER_BANKROLL_CENTS), [paperTrades]);
-  const value = PAPER_BANKROLL_CENTS + all.pnlCents;
-  const cash = paper?.balanceCents ?? value;
+  const paperAll = record(paperTrades);
+  const paperValue = PAPER_BANKROLL_CENTS + paperAll.pnlCents;
+  const paperCash = paper?.balanceCents ?? paperValue;
+  const liveCurve = useMemo(() => balanceCurve(liveTrades, 0), [liveTrades]);
+  const paperCurve = useMemo(() => balanceCurve(paperTrades, PAPER_BANKROLL_CENTS), [paperTrades]);
+  const liveOpen = liveTrades
+    .filter((t) => t.settledAt == null)
+    .reduce((a, t) => a + (t.costCents ?? 0) + (t.feeCents ?? 0), 0);
+  const kalshiToday = exchange?.botNetTodayCents ?? null;
 
   return (
-    <section id="score" aria-label="Score" className="mt-6 scroll-mt-20">
-      <div className="grid gap-3 lg:grid-cols-[1.4fr_1fr_1fr]">
-        <div className="glass-panel relative overflow-hidden rounded-2xl p-5 shadow-[0_0_40px_rgba(0,255,255,0.12)]">
-          <p className="text-[11px] uppercase tracking-[0.2em] text-vitae-cyan/80">
-            Paper account · {dollars(PAPER_BANKROLL_CENTS)} from {hst(PAPER_START)}
-          </p>
-          <p
-            className={`mt-2 text-4xl font-semibold sm:text-5xl ${CYAN} [text-shadow:0_0_18px_rgba(0,255,255,0.55)]`}
-          >
-            {usd(value / 100)}
-          </p>
-          <p className="mt-1 text-sm">
-            <span className={tone(all.pnlCents)}>{signedDollars(all.pnlCents)}</span>
-            <span className="text-white/60">
-              {' '}
-              ({all.pnlCents >= 0 ? '+' : '−'}
-              {((Math.abs(all.pnlCents) / PAPER_BANKROLL_CENTS) * 100).toFixed(1)}%) since start
-              {all.open > 0
-                ? ` · ${dollars(cash)} cash, ${dollars(value - cash)} riding on ${all.open} open`
-                : ''}
-            </span>
-          </p>
-          <Sparkline points={curve} start={PAPER_BANKROLL_CENTS} />
-        </div>
-
-        <BigStat
-          label="Win rate · paper"
-          value={pct(all.winRate)}
-          valueClass={
-            all.winRate == null
-              ? 'text-white/60'
-              : all.winRate >= 0.7
-                ? 'text-vitae-green'
-                : all.winRate >= 0.5
-                  ? 'text-white'
-                  : 'text-vitae-red'
-          }
-          lines={[
-            <WinLoss key="wl" r={all} />,
-            <span key="gap">
-              Gap rule{' '}
-              {gap.settled ? `${pct(gap.winRate)} · ${gap.wins}–${gap.losses}` : 'no trades yet'}
-            </span>,
-            <span key="day">
-              Last 24 h {day.settled ? `${pct(day.winRate)} · ${day.wins}–${day.losses}` : '—'}
-            </span>,
-          ]}
-        />
-
-        <BigStat
-          label="Profit · paper, after fees"
-          value={signedDollars(all.pnlCents)}
-          valueClass={tone(all.settled ? all.pnlCents : null)}
-          lines={[
-            <span key="day">
-              Last 24 h <span className={tone(day.pnlCents)}>{signedDollars(day.pnlCents)}</span>
-            </span>,
-            <span key="avg">
-              Avg win <span className="text-vitae-green">{signedDollars(all.avgWinCents)}</span> ·
-              avg loss <span className="text-vitae-red">{signedDollars(all.avgLossCents)}</span>
-            </span>,
-            <span key="open">
-              {all.open} open · {all.trades} trades
-            </span>,
-          ]}
-        />
-      </div>
-
-      <div className="glass-panel mt-3 flex flex-wrap items-center gap-x-6 gap-y-1 rounded-xl px-4 py-3 text-sm">
-        <span className="text-[11px] uppercase tracking-[0.2em] text-white/60">Real money</span>
-        <span>
-          <WinLoss r={live} />
-        </span>
-        <span className="text-white/60">
-          P&amp;L{' '}
-          <span className={tone(live.settled ? live.pnlCents : null)}>
-            {signedDollars(live.pnlCents)}
+    <section id="score" aria-label="Score" className="mt-6 scroll-mt-20 space-y-3">
+      <AccountRow
+        name="Live"
+        trades={liveTrades}
+        now={now}
+        hero={
+          <div className="glass-panel relative overflow-hidden rounded-2xl border border-vitae-green/40 p-5 shadow-[0_0_40px_rgba(0,255,0,0.12)]">
+            <p className="text-[11px] uppercase tracking-[0.2em] text-vitae-green/90">
+              Live account · real money since {hst(since)}
+            </p>
+            <p
+              className={`mt-2 text-4xl font-semibold sm:text-5xl ${live.settled ? tone(live.pnlCents) : 'text-white'} [text-shadow:0_0_18px_rgba(0,255,0,0.35)]`}
+            >
+              {signedDollars(live.pnlCents)}
+            </p>
+            <p className="mt-1 text-sm text-white/60">
+              Bot profit after fees
+              {liveOpen > 0 ? ` · ${dollars(liveOpen)} riding on ${live.open} open` : ''}
+              {kalshiToday != null ? (
+                <>
+                  {' '}
+                  · Kalshi&apos;s own count today{' '}
+                  <span className={tone(kalshiToday)}>{signedDollars(kalshiToday)}</span>
+                </>
+              ) : null}
+            </p>
+            <Sparkline points={liveCurve} start={0} color="#00ff00" />
+          </div>
+        }
+      />
+      <AccountRow
+        name="Paper"
+        trades={paperTrades}
+        now={now}
+        extra={(r) => (
+          <span key="gap">
+            Gap rule{' '}
+            {r.gap.settled
+              ? `${pct(r.gap.winRate)} · ${r.gap.wins}–${r.gap.losses}`
+              : 'no trades yet'}
           </span>
-        </span>
-        <span className="text-white/60">bot trades since {hst(since)}</span>
-      </div>
+        )}
+        hero={
+          <div className="glass-panel relative overflow-hidden rounded-2xl p-5 shadow-[0_0_40px_rgba(0,255,255,0.12)]">
+            <p className="text-[11px] uppercase tracking-[0.2em] text-vitae-cyan/80">
+              Paper account · {dollars(PAPER_BANKROLL_CENTS)} from {hst(PAPER_START)}
+            </p>
+            <p
+              className={`mt-2 text-4xl font-semibold sm:text-5xl ${CYAN} [text-shadow:0_0_18px_rgba(0,255,255,0.55)]`}
+            >
+              {usd(paperValue / 100)}
+            </p>
+            <p className="mt-1 text-sm">
+              <span className={tone(paperAll.pnlCents)}>{signedDollars(paperAll.pnlCents)}</span>
+              <span className="text-white/60">
+                {' '}
+                ({paperAll.pnlCents >= 0 ? '+' : '−'}
+                {((Math.abs(paperAll.pnlCents) / PAPER_BANKROLL_CENTS) * 100).toFixed(1)}%) since
+                start
+                {paperAll.open > 0
+                  ? ` · ${dollars(paperCash)} cash, ${dollars(paperValue - paperCash)} riding on ${paperAll.open} open`
+                  : ''}
+              </span>
+            </p>
+            <Sparkline points={paperCurve} start={PAPER_BANKROLL_CENTS} />
+          </div>
+        }
+      />
     </section>
+  );
+}
+
+function AccountRow({
+  name,
+  trades,
+  now,
+  hero,
+  extra,
+}: {
+  name: 'Live' | 'Paper';
+  trades: Trade[];
+  now: number;
+  hero: React.ReactNode;
+  extra?: (r: { gap: TradeRecord }) => React.ReactNode;
+}) {
+  const all = record(trades);
+  const day = record(within(trades, DAY_MS, now));
+  const gap = record(trades.filter((t) => ruleOf(t) === 'gap'));
+  const label = name.toLowerCase();
+  return (
+    <div className="grid gap-3 lg:grid-cols-[1.4fr_1fr_1fr]">
+      {hero}
+      <BigStat
+        label={`Win rate · ${label}`}
+        value={pct(all.winRate)}
+        valueClass={
+          all.winRate == null
+            ? 'text-white/60'
+            : all.winRate >= 0.7
+              ? 'text-vitae-green'
+              : all.winRate >= 0.5
+                ? 'text-white'
+                : 'text-vitae-red'
+        }
+        lines={[
+          <WinLoss key="wl" r={all} />,
+          ...(extra ? [extra({ gap })] : []),
+          <span key="day">
+            Last 24 h {day.settled ? `${pct(day.winRate)} · ${day.wins}–${day.losses}` : '—'}
+          </span>,
+        ]}
+      />
+      <BigStat
+        label={`Profit · ${label}, after fees`}
+        value={signedDollars(all.pnlCents)}
+        valueClass={tone(all.settled ? all.pnlCents : null)}
+        lines={[
+          <span key="day">
+            Last 24 h <span className={tone(day.pnlCents)}>{signedDollars(day.pnlCents)}</span>
+          </span>,
+          <span key="avg">
+            Avg win <span className="text-vitae-green">{signedDollars(all.avgWinCents)}</span> · avg
+            loss <span className="text-vitae-red">{signedDollars(all.avgLossCents)}</span>
+          </span>,
+          <span key="open">
+            {all.open} open · {all.trades} trades
+          </span>,
+        ]}
+      />
+    </div>
   );
 }
 
@@ -448,13 +503,21 @@ function BigStat({
   );
 }
 
-function Sparkline({ points, start }: { points: { t: number; cents: number }[]; start: number }) {
+function Sparkline({
+  points,
+  start,
+  color = '#00ffff',
+}: {
+  points: { t: number; cents: number }[];
+  start: number;
+  color?: string;
+}) {
   const W = 400;
   const H = 56;
   if (points.length < 2) {
     return (
       <p className="mt-4 text-xs text-white/40">
-        The balance line starts once the paper account has two settled trades.
+        The line starts once the account has two settled trades.
       </p>
     );
   }
@@ -470,7 +533,7 @@ function Sparkline({ points, start }: { points: { t: number; cents: number }[]; 
       preserveAspectRatio="none"
       className="mt-4 h-14 w-full"
       role="img"
-      aria-label="Paper balance after each settled trade"
+      aria-label="Running total after each settled trade"
     >
       <line
         x1={0}
@@ -480,7 +543,7 @@ function Sparkline({ points, start }: { points: { t: number; cents: number }[]; 
         stroke="rgba(255,255,255,0.15)"
         strokeDasharray="4 4"
       />
-      <path d={d} fill="none" stroke="#00ffff" strokeWidth={2} vectorEffect="non-scaling-stroke" />
+      <path d={d} fill="none" stroke={color} strokeWidth={2} vectorEffect="non-scaling-stroke" />
     </svg>
   );
 }
