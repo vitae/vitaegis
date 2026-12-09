@@ -54,6 +54,7 @@ import BitcoinTrends from './BitcoinTrends';
 import Ledger from './Ledger';
 import LiveChart from './LiveChart';
 import PatternLab from './PatternLab';
+import Predictions from './Predictions';
 import {
   cents,
   clock,
@@ -296,8 +297,17 @@ export default function Board() {
             </Section>
 
             <Section
-              id="patterns"
+              id="calls"
               index="03"
+              title="Up or down calls"
+              note="The bot's UP or DOWN call every minute from the window's start until 5 minutes are left, in every window whether it trades live, on paper or not at all, and how often each call turned out right."
+            >
+              <Predictions />
+            </Section>
+
+            <Section
+              id="patterns"
+              index="04"
               fold
               title="Pattern lab"
               note="What the trades and the market's own history say about where the edge is and is not. This is the evidence for changing the bot's rules."
@@ -307,7 +317,7 @@ export default function Board() {
 
             <Section
               id="comeback"
-              index="04"
+              index="05"
               fold
               title="Comeback idea and the daily book"
               note="The comeback idea's trades as they land, its win rate against the one the chart predicted, and each day's profit or loss for real trades and the idea itself."
@@ -317,7 +327,7 @@ export default function Board() {
 
             <Section
               id="trades"
-              index="05"
+              index="06"
               fold
               title="Trade detail"
               note="Totals, the running profit and loss, and each trade with its charts."
@@ -332,7 +342,7 @@ export default function Board() {
 
             <Section
               id="system"
-              index="06"
+              index="07"
               fold
               title="Bot and exchange"
               note="What the bot sees right now, and its numbers checked against Kalshi's own records."
@@ -359,7 +369,7 @@ export default function Board() {
 
             <Section
               id="research"
-              index="07"
+              index="08"
               fold
               title="Research"
               note="The wider scan of Bitcoin markets, the model against the market, the backtest and the notes behind the rules."
@@ -372,7 +382,7 @@ export default function Board() {
 
             <Section
               id="hermes"
-              index="08"
+              index="09"
               fold
               title="Hermes: what the bot is learning"
               note="Every change the bot makes to its own rules from the data it gathers: what the hourly tuner switched on or off and the trades behind it, each rule's score on the bot's own record, and the tune Hermes has in force."
@@ -382,7 +392,7 @@ export default function Board() {
 
             <Section
               id="trends"
-              index="09"
+              index="10"
               fold
               title="Bitcoin Trends"
               note="What the Bitcoin chart data gathered since Nov 2 says, finding by finding, and the bot rule each one decides. Updated as the live record grows."
@@ -392,7 +402,7 @@ export default function Board() {
 
             <Section
               id="gold"
-              index="10"
+              index="11"
               fold
               title="Gold on paper"
               note="Kalshi's 15-minute gold market, watched and recorded for combo trading. No gold order is placed."
@@ -414,14 +424,15 @@ export default function Board() {
 const SECTIONS = [
   { id: 'live', index: '01', title: 'Live' },
   { id: 'windows', index: '02', title: 'Windows and trades' },
-  { id: 'patterns', index: '03', title: 'Pattern lab' },
-  { id: 'comeback', index: '04', title: 'Comeback' },
-  { id: 'trades', index: '05', title: 'Trade detail' },
-  { id: 'system', index: '06', title: 'Bot and exchange' },
-  { id: 'research', index: '07', title: 'Research' },
-  { id: 'hermes', index: '08', title: 'Hermes' },
-  { id: 'trends', index: '09', title: 'Bitcoin Trends' },
-  { id: 'gold', index: '10', title: 'Gold' },
+  { id: 'calls', index: '03', title: 'Up or down calls' },
+  { id: 'patterns', index: '04', title: 'Pattern lab' },
+  { id: 'comeback', index: '05', title: 'Comeback' },
+  { id: 'trades', index: '06', title: 'Trade detail' },
+  { id: 'system', index: '07', title: 'Bot and exchange' },
+  { id: 'research', index: '08', title: 'Research' },
+  { id: 'hermes', index: '09', title: 'Hermes' },
+  { id: 'trends', index: '10', title: 'Bitcoin Trends' },
+  { id: 'gold', index: '11', title: 'Gold' },
 ];
 
 // ---------------------------------------------------------------------------
