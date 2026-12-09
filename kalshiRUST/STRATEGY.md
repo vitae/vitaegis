@@ -908,3 +908,16 @@ What changed: every rule now re-checks on each Coinbase tick or Kalshi book chan
 (`EVAL_MIN_GAP`); before, rules outside the last 90 s ran on a 500 ms timer, so a setup and the near-strike check could
 be up to half a second old. The signing key is parsed once, a read every 15 s keeps a Kalshi connection open for the
 next order (`KALSHI_WARM`), and `[LIVE ORDER]` and no-fill lines carry the order's round trip in ms.
+
+## Dec 9: a $1,000 paper account while the real one is too low
+
+04:38 UTC, the owner: "i dont have enough in my acccount to do live trades, but i still want you to do paper trades and
+record them in CYAN", then "pretend like we are using real money with $1000 in the account instead of the usual $100".
+While no real order can go out (paper mode, or a live account under `MIN_LIVE_BALANCE`), `mirror_live` and
+`comeback_rule_live` trade a simulated account instead of returning: the same gates (75% read, edge after the fee,
+never against the window's side), the same tiers, form, window caps and comeback caps, sized on `sim_balance` (start
+`SIM_BANKROLL_DOLLARS`, default 1000, plus settled P&L less open cost) with a daily stop of `SIM_DAILY_LOSS_LIMIT_DOLLARS`
+(default 300, the live $30 scaled up). Its trades are paper rows (source "shadow", client order id `sim-`, title
+`(sim: rule)`), so the live ledger, both stops, the tuner's own per-rule paper records and the reconcile never see them.
+Once the account is funded real orders take over and the simulated account stops. `SIM_BANKROLL_DOLLARS=0` turns it
+off. The HUD ledger shows these trades in cyan with the paper balance.

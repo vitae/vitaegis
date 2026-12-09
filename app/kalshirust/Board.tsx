@@ -20,6 +20,7 @@ import {
   type HostConfig,
   type Prediction,
   type RustMode,
+  type PaperAccount,
   type Summary,
   type Trade,
   type WatchRow,
@@ -87,6 +88,7 @@ type Payload = Summary & {
   config: Config;
   backtest: BacktestSummary;
   learning: Learning;
+  paper?: PaperAccount;
   generatedAt: string;
 };
 
@@ -190,7 +192,11 @@ export default function Board() {
       ? Math.max(0, Math.round((Date.parse(status.close_time) - now) / 1000))
       : null;
 
-  const ledger = useMemo(() => (data ? ledgerRows(data.windows.rows, data.trades) : []), [data]);
+  const ledger = useMemo(
+    () =>
+      data ? ledgerRows(data.windows.rows, [...data.trades, ...(data.paper?.trades ?? [])]) : [],
+    [data],
+  );
 
   return (
     <main
@@ -281,7 +287,12 @@ export default function Board() {
               title="Windows and trades"
               note="Every 15-minute window the bot watched to its close, and every trade it placed: when it bought, whether it bet UP or DOWN, and what it made or lost."
             >
-              <Ledger rows={ledger} now={now} since={config.shownSince ?? null} />
+              <Ledger
+                rows={ledger}
+                now={now}
+                since={config.shownSince ?? null}
+                paper={data.paper ?? null}
+              />
             </Section>
 
             <Section

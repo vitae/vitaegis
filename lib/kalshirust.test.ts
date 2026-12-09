@@ -7,6 +7,8 @@ import {
   hostState,
   kalshiFeeCents,
   kalshiUrl,
+  PAPER_BANKROLL_CENTS,
+  paperAccount,
   pendingCommand,
   summarize,
   summarizeBacktest,
@@ -1189,5 +1191,51 @@ describe('withLiveQuote', () => {
     const old = { created_at: '2026-12-08T17:59:59Z', spot: 3 } as KalshirustEvent;
     expect(withLiveQuote(base, old)).toBe(base);
     expect(withLiveQuote(base, null)).toBe(base);
+  });
+});
+
+describe('paperAccount', () => {
+  const NOW9 = Date.parse('2026-12-09T05:00:00Z');
+  const at9 = (secondsAgo: number) => new Date(NOW9 - secondsAgo * 1000).toISOString();
+  it('starts at $1,000, adds settled P&L and holds back what open trades cost', () => {
+    const sig = (id: string, secondsAgo: number) =>
+      ev({
+        kind: 'signal',
+        source: 'shadow',
+        created_at: at9(secondsAgo),
+        ticker: 'KXBTC15M-A',
+        side: 'yes',
+        price_cents: 80,
+        count: 10,
+        cost_cents: 800,
+        fee_cents: 12,
+        client_order_id: id,
+      });
+    const p = paperAccount(
+      [
+        sig('sim-pullback-a', 300),
+        sig('sim-pullback-b', 200),
+        sig('sim-pullback-c', 100),
+        ev({
+          kind: 'settle',
+          source: 'shadow',
+          created_at: at9(150),
+          client_order_id: 'sim-pullback-a',
+          result: 'yes',
+          pnl_cents: 188,
+        }),
+        ev({
+          kind: 'settle',
+          source: 'shadow',
+          created_at: at9(50),
+          client_order_id: 'sim-pullback-b',
+          result: 'no',
+          pnl_cents: -812,
+        }),
+      ],
+      NOW9,
+    );
+    expect(p.totals).toMatchObject({ trades: 3, settled: 2, wins: 1, losses: 1, pnlCents: -624 });
+    expect(p.balanceCents).toBe(PAPER_BANKROLL_CENTS + 188 - 812 - 812);
   });
 });

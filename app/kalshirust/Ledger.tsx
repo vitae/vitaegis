@@ -2,9 +2,18 @@
 
 // Every 15-minute window, newest first, in one scrolling table. A window the bot traded is
 // magenta, with one line per trade: when it bought, which way, what it paid and what it made.
+// Paper trades (the simulated account the bot trades while the real one is too low) are cyan.
 
 import { useMemo, useState } from 'react';
-import { dollars, sideLabel, signedDollars, WINDOW_SECS, type Trade } from '@/lib/kalshirust';
+import {
+  dollars,
+  PAPER_BANKROLL_CENTS,
+  sideLabel,
+  signedDollars,
+  WINDOW_SECS,
+  type PaperAccount,
+  type Trade,
+} from '@/lib/kalshirust';
 import { liveOutcome, liveTally, type LedgerRow } from '@/lib/kalshirust-patterns';
 import {
   cents,
@@ -24,7 +33,7 @@ import {
 /** A trade the bot placed while the RISK button was on. */
 const inRisk = (t: { mode: string | null }) => t.mode?.includes('RISK') === true;
 
-type Filter = 'all' | 'risk' | 'live' | 'liveWon' | 'liveLost';
+type Filter = 'all' | 'risk' | 'live' | 'liveWon' | 'liveLost' | 'paper';
 
 const SHOW: Record<Filter, (r: LedgerRow) => boolean> = {
   all: () => true,
@@ -32,6 +41,7 @@ const SHOW: Record<Filter, (r: LedgerRow) => boolean> = {
   live: (r) => liveOutcome(r.trades) != null,
   liveWon: (r) => liveOutcome(r.trades) === 'won',
   liveLost: (r) => liveOutcome(r.trades) === 'lost',
+  paper: (r) => r.paper.length > 0,
 };
 
 /** The chip when it is the one pressed, and its resting colour; live chips keep their colour at rest. */
@@ -41,6 +51,7 @@ const CHIP_ON: Record<Filter, string> = {
   live: 'bg-vitae-magenta text-black',
   liveWon: 'bg-vitae-green text-black',
   liveLost: 'bg-vitae-red text-black',
+  paper: 'bg-vitae-cyan text-black',
 };
 const CHIP_OFF: Record<Filter, string> = {
   all: 'text-white/60 hover:text-white',
@@ -48,6 +59,7 @@ const CHIP_OFF: Record<Filter, string> = {
   live: 'text-vitae-magenta/80 hover:text-vitae-magenta',
   liveWon: 'text-vitae-green/80 hover:text-vitae-green',
   liveLost: 'text-vitae-red/80 hover:text-vitae-red',
+  paper: 'text-vitae-cyan/80 hover:text-vitae-cyan',
 };
 const EMPTY: Record<Filter, string> = {
   all: 'No windows recorded yet.',
@@ -55,6 +67,7 @@ const EMPTY: Record<Filter, string> = {
   live: 'No live trades yet.',
   liveWon: 'No live wins yet.',
   liveLost: 'No live losses yet.',
+  paper: 'No paper trades yet.',
 };
 
 const HEADS: { label: string; right?: boolean }[] = [
@@ -89,17 +102,19 @@ function windowTotal(trades: Trade[]): number | null {
 function TotalBox({ pnlCents, paper }: { pnlCents: number; paper?: boolean }) {
   const won = pnlCents > 0;
   const even = pnlCents === 0;
-  const look = even
-    ? 'border-white/30 bg-white/5 text-white/70'
-    : won
-      ? 'border-vitae-green/60 bg-vitae-green/10 text-vitae-green'
-      : 'border-vitae-red/60 bg-vitae-red/10 text-vitae-red';
+  const look = paper
+    ? 'border-vitae-cyan/60 bg-vitae-cyan/10 text-vitae-cyan'
+    : even
+      ? 'border-white/30 bg-white/5 text-white/70'
+      : won
+        ? 'border-vitae-green/60 bg-vitae-green/10 text-vitae-green'
+        : 'border-vitae-red/60 bg-vitae-red/10 text-vitae-red';
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${look} ${paper ? 'opacity-80' : ''}`}
+      className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${look}`}
       title={
         paper
-          ? 'what this window’s paper trades would have made together, not real money'
+          ? 'what this window’s paper trades made together on the $1,000 paper account, not real money'
           : 'this window’s trades together, after fees'
       }
     >
@@ -115,10 +130,12 @@ export default function Ledger({
   rows,
   now,
   since,
+  paper,
 }: {
   rows: LedgerRow[];
   now: number;
   since: string | null;
+  paper: PaperAccount | null;
 }) {
   const [filter, setFilter] = useState<Filter>('all');
   const shown = useMemo(() => rows.filter(SHOW[filter]), [rows, filter]);
@@ -142,6 +159,7 @@ export default function Ledger({
       liveWindows: outcomes.filter((o) => o != null).length,
       liveWon: outcomes.filter((o) => o === 'won').length,
       liveLost: outcomes.filter((o) => o === 'lost').length,
+      paperWindows: rows.filter((r) => r.paper.length > 0).length,
       windows: rows.length,
       traded: rows.filter((r) => r.trades.length > 0).length,
       risk: rows.filter((r) => r.trades.some(inRisk)).length,
@@ -232,6 +250,14 @@ export default function Ledger({
           }
           toneClass={tone(stats.hand.settled ? stats.hand.pnlCents : null)}
         />
+        {paper && paper.totals.trades > 0 && (
+          <Stat
+            label={<span className="text-vitae-cyan">Paper account</span>}
+            value={dollars(paper.balanceCents)}
+            sub={`from ${dollars(PAPER_BANKROLL_CENTS)} · ${paper.totals.wins} won / ${paper.totals.losses} lost${paper.totals.settled ? ` (${Math.round((paper.totals.wins / paper.totals.settled) * 100)}%) · ${signedDollars(paper.totals.pnlCents)}` : ''}`}
+            toneClass="text-vitae-cyan"
+          />
+        )}
       </div>
 
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
@@ -239,7 +265,9 @@ export default function Ledger({
           <span className="inline-block h-3 w-3 rounded-sm bg-vitae-magenta" aria-hidden />
           Magenta rows are windows the bot traded with real money; the live filters show only those
           windows, won or lost by their total. The box under a window is its total after fees, green
-          for profit and red for loss.
+          for profit and red for loss. Cyan lines are paper trades: the live rules at their real
+          stakes on a {dollars(PAPER_BANKROLL_CENTS)} paper account, taken while the Kalshi balance
+          is too low to trade.
         </p>
         <div
           className="flex max-w-full overflow-x-auto rounded-lg border border-white/15 text-xs"
@@ -253,6 +281,7 @@ export default function Ledger({
               ['liveWon', `Live Wins (${stats.liveWon})`],
               ['liveLost', `Live Losses (${stats.liveLost})`],
               ['risk', `Risk Only (${stats.risk})`],
+              ['paper', `Paper (${stats.paperWindows})`],
             ] as [Filter, string][]
           ).map(([key, label]) => (
             <button
@@ -308,6 +337,7 @@ export default function Ledger({
               )}
               {shown.map((r) => {
                 const traded = r.trades.length > 0;
+                const paperOnly = !traded && r.paper.length > 0;
                 const lines = [
                   ...r.trades.map((t) => ({ t, paper: false })),
                   ...r.paper.map((t) => ({ t, paper: true })),
@@ -321,10 +351,22 @@ export default function Ledger({
                     <td
                       rowSpan={span}
                       className={`${cell} ${edge} align-top`}
-                      style={traded ? { boxShadow: 'inset 3px 0 0 #ff00ff' } : undefined}
+                      style={
+                        traded
+                          ? { boxShadow: 'inset 3px 0 0 #ff00ff' }
+                          : paperOnly
+                            ? { boxShadow: 'inset 3px 0 0 #00ffff' }
+                            : undefined
+                      }
                     >
                       <span
-                        className={traded ? 'font-semibold text-vitae-magenta' : 'text-white/80'}
+                        className={
+                          traded
+                            ? 'font-semibold text-vitae-magenta'
+                            : paperOnly
+                              ? 'font-semibold text-vitae-cyan'
+                              : 'text-white/80'
+                        }
                       >
                         {clock(r.openMs)} – {clock(r.closeMs)}
                       </span>
@@ -398,12 +440,12 @@ export default function Ledger({
                     i === 0
                       ? edge
                       : paper
-                        ? 'border-t border-white/10'
+                        ? 'border-t border-vitae-cyan/20'
                         : 'border-t border-vitae-magenta/20';
                   return (
                     <tr
                       key={t.id}
-                      className={paper ? 'bg-white/[0.03] text-white/70' : 'bg-vitae-magenta/10'}
+                      className={paper ? 'bg-vitae-cyan/10 text-vitae-cyan' : 'bg-vitae-magenta/10'}
                     >
                       {i === 0 && windowCells}
                       <td className={`${cell} ${line}`}>
@@ -413,8 +455,8 @@ export default function Ledger({
                           {t.side === 'yes' ? '▲' : '▼'} {sideLabel(t.side, t.ticker)}
                         </span>
                         {paper ? (
-                          <span className="ml-1.5 text-[9px] uppercase tracking-[0.15em] text-white/60">
-                            paper trade
+                          <span className="ml-1.5 rounded border border-vitae-cyan/60 px-1 py-0.5 text-[9px] font-semibold uppercase tracking-[0.15em] text-vitae-cyan">
+                            paper
                           </span>
                         ) : t.live ? (
                           <span className="ml-1.5 rounded border border-vitae-green/60 px-1 py-0.5 text-[9px] font-semibold uppercase tracking-[0.15em] text-vitae-green">
@@ -428,22 +470,24 @@ export default function Ledger({
                       </td>
                       {i === 0 && closedCell}
                       <td
-                        className={`${cell} ${line} text-right text-vitae-green/80 ${paper ? 'opacity-70' : ''}`}
+                        className={`${cell} ${line} text-right ${paper ? 'text-vitae-cyan/80' : 'text-vitae-green/80'}`}
                         title="what the bet pays if its side wins, after the fee"
                       >
                         {expectedWinCents(t) == null ? '—' : signedDollars(expectedWinCents(t))}
                       </td>
                       <td
-                        className={`${cell} ${line} text-right font-semibold ${paper ? `text-sm opacity-70 ${tone(t.pnlCents)}` : `text-base ${tone(t.pnlCents)}`}`}
+                        className={`${cell} ${line} text-right font-semibold ${paper ? 'text-sm text-vitae-cyan' : `text-base ${tone(t.pnlCents)}`}`}
                         title={
-                          paper ? 'what the paper trade would have made, not real money' : undefined
+                          paper
+                            ? 'the paper trade on the $1,000 paper account, not real money'
+                            : undefined
                         }
                       >
                         {settled ? signedDollars(t.pnlCents) : '—'}
                       </td>
                       <td className={`${cell} ${line}`}>
                         <span
-                          className={`font-semibold ${paper ? 'text-white/80' : 'text-vitae-magenta'}`}
+                          className={`font-semibold ${paper ? 'text-vitae-cyan' : 'text-vitae-magenta'}`}
                         >
                           {clockSeconds(Date.parse(t.at))}
                         </span>

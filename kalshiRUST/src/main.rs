@@ -473,6 +473,10 @@ struct Ctx {
     stake_fraction: f64,
     /// Share of the Kelly stake a live comeback entry may use; see COMEBACK_KELLY_DEFAULT.
     comeback_kelly: f64,
+    /// The simulated account's starting dollars (SIM_BANKROLL_DOLLARS; 0 turns it off); see `sim_balance`.
+    sim_bankroll: f64,
+    /// The simulated account's daily stop (SIM_DAILY_LOSS_LIMIT_DOLLARS).
+    sim_daily_loss_limit: f64,
     /// The Kalshi balance, read at startup and again at every window when live.
     balance: std::sync::Mutex<f64>,
     /// Strikes of recent windows for the hour trend.
@@ -802,39 +806,143 @@ fn rules_line_safe() -> String {
     )
 }
 
+/// Dec 9, the owner: "i dont have enough in my account to do live trades, but i still want you to do paper trades and
+/// record them in CYAN", then "pretend like we are using real money with $1000 in the account". While no real order can
+/// go out (paper mode, or a live account under MIN_LIVE_BALANCE), the live legs (`mirror_live`, `comeback_rule_live`)
+/// trade a simulated account instead: the same gates, tiers, caps and form, with stakes sized on `sim_balance` and the
+/// daily stop at SIM_DAILY_LOSS_LIMIT_DEFAULT (the live $30 scaled to the larger account). Its trades are paper (source
+/// "shadow", client order id "sim-", title "(sim: rule)"), so they never reach the live ledger, the stops or a rule's
+/// own paper record; the HUD shows them in cyan. Once the account is funded, real orders take over and it stops.
+const SIM_BANKROLL_DEFAULT: f64 = 1000.0;
+const SIM_DAILY_LOSS_LIMIT_DEFAULT: f64 = 300.0;
+
+fn is_sim(t: &paper::Trade) -> bool {
+    t.client_order_id.starts_with("sim-")
+}
+
+/// The simulated account's cash: the start plus its settled P&L, less what its open trades cost.
+fn sim_balance(trades: &[paper::Trade], start: f64) -> f64 {
+    start + trades.iter().filter(|t| is_sim(t)).map(|t| t.pnl.unwrap_or(-(t.cost + t.fee))).sum::<f64>()
+}
+
+fn sim_pnl_today(trades: &[paper::Trade], now: i64) -> f64 {
+    let day_start = now - now.rem_euclid(86_400);
+    trades.iter().filter(|t| is_sim(t) && t.placed_ts >= day_start).filter_map(|t| t.pnl).sum()
+}
+
+/// A rule's settled simulated trades, oldest first: won or lost (the simulated account's `live_results`).
+fn sim_results(trades: &[paper::Trade], rule: &str) -> Vec<bool> {
+    let title = format!("BTC 15 min (sim: {})", rule);
+    let mut settled: Vec<(i64, bool)> = trades.iter().filter(|t| is_sim(t) && t.title == title).filter_map(|t| t.pnl.map(|p| (t.placed_ts, p > 0.0))).collect();
+    settled.sort_by_key(|(ts, _)| *ts);
+    settled.into_iter().map(|(_, won)| won).collect()
+}
+
+/// Whether the live legs trade the simulated account now: real orders cannot go out and the account is on.
+fn sim_on(ctx: &Ctx) -> bool {
+    ctx.sim_bankroll > 0.0 && !(ctx.is_live() && ctx.funded())
+}
+
+/// The simulated account's balance and whether its daily stop leaves room for a trade.
+async fn sim_state(ctx: &Ctx) -> (f64, bool) {
+    let b = ctx.book.lock().await;
+    let now = chrono::Utc::now().timestamp();
+    let open = ctx.sim_daily_loss_limit <= 0.0 || sim_pnl_today(&b.trades, now) > -ctx.sim_daily_loss_limit;
+    (sim_balance(&b.trades, ctx.sim_bankroll), open)
+}
+
+/// Record a simulated-account trade of `dollars` at the edge's price. True when one was recorded.
+#[allow(clippy::too_many_arguments)]
+async fn sim_record(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, spot: f64, edge: models::Edge, dollars: f64, rule: &str, note: &str) -> bool {
+    let count = (dollars / edge.price).floor() as u32;
+    if count < 1 || !(0.01..=0.99).contains(&edge.price) {
+        return false;
+    }
+    let now = chrono::Utc::now();
+    let cost = count as f64 * edge.price;
+    println!("[SIM] {} | {} {} x{} @ {:.0}c (${:.2}) | {}", ticker, rule, edge.side.as_str().to_uppercase(), count, edge.price * 100.0, cost, note);
+    ctx.book.lock().await.record(
+        Trade {
+            mode: format!("PAPER-{}", ctx.mode().name),
+            source: "shadow".into(),
+            ticker: ticker.to_string(),
+            title: format!("BTC 15 min (sim: {})", rule),
+            side: edge.side.as_str().into(),
+            price: edge.price,
+            count,
+            cost,
+            fee: order_fee(edge.price, count),
+            model_prob: edge.p_yes,
+            gbm_prob: edge.p_yes,
+            momentum: 0.0,
+            edge_cents: edge.cents,
+            spot,
+            strike,
+            placed_ts: now.timestamp(),
+            close_ts,
+            client_order_id: format!("sim-{}-{}-{}", rule, ticker, now.timestamp_millis()),
+            order_id: None,
+            result: None,
+            pnl: None,
+            note: String::new(),
+            exit: None,
+        },
+        ctx.supa.as_ref(),
+        &format!("sim {}", note),
+    );
+    true
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn mirror_live(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, spot: f64, side: Side, price: f64, p_win: Option<f64>, rule: &'static str, note: &str, mult: f64, window_side: &mut Option<&'static str>, live_spent: &mut std::collections::HashMap<&'static str, f64>) {
-    if !(IDEAS_LIVE && ctx.is_live() && ctx.funded()) || !(0.01..=0.99).contains(&price) {
+    let sim = sim_on(ctx);
+    if !(IDEAS_LIVE && (sim || ctx.is_live() && ctx.funded())) || !(0.01..=0.99).contains(&price) {
         return;
     }
+    let tag = if sim { "[SIM]" } else { "[LIVE]" };
     if window_side.map_or(false, |w| w != side.as_str()) {
-        println!("[LIVE] {} | {} {} @ {:.0}c is against the side already held this window, skipped", ticker, rule, side.as_str().to_uppercase(), price * 100.0);
+        println!("{} {} | {} {} @ {:.0}c is against the side already held this window, skipped", tag, ticker, rule, side.as_str().to_uppercase(), price * 100.0);
         return;
     }
     let p_side = p_win.unwrap_or(price);
     let p_yes = match side { Side::Yes => p_side, Side::No => 1.0 - p_side };
     let edge = models::Edge { side, price, cents: models::ev_cents(p_yes, side, price), p_yes };
     if p_side < IDEAS_LIVE_MIN_P || edge.cents <= 0.0 {
-        println!("[LIVE] {} | {} {} @ {:.0}c skipped: win chance {:.0}%, {:+.1}c a contract after the fee", ticker, rule, side.as_str().to_uppercase(), price * 100.0, p_side * 100.0, edge.cents);
+        println!("{} {} | {} {} @ {:.0}c skipped: win chance {:.0}%, {:+.1}c a contract after the fee", tag, ticker, rule, side.as_str().to_uppercase(), price * 100.0, p_side * 100.0, edge.cents);
         return;
     }
-    let form = if rule == "pullback" { form_of(&live_results(&ctx.book.lock().await.trades, rule)) } else { Form::Base };
+    let form = if rule != "pullback" {
+        Form::Base
+    } else {
+        let b = ctx.book.lock().await;
+        form_of(&if sim { sim_results(&b.trades, rule) } else { live_results(&b.trades, rule) })
+    };
     let mult = if form == Form::Cold { mult } else { mult.max(confidence_mult(p_side)) };
-    let balance = *ctx.balance.lock().unwrap();
+    let (balance, allowed) = if sim {
+        sim_state(ctx).await
+    } else {
+        let b = ctx.book.lock().await;
+        (*ctx.balance.lock().unwrap(), b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit))
+    };
     let base = live_stake(ctx.mode().max_order_dollars, true, ctx.stake_fraction, balance);
     let dollars = if form == Form::Hot { base.max(FORM_HOT_SHARE * balance) } else { base } * mult;
-    let allowed = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
     if (dollars / price).floor() < 1.0 || !allowed {
-        println!("[LIVE] {} | {} {} @ {:.0}c: no room for a real trade (stake ${:.2}, ledger {})", ticker, rule, side.as_str().to_uppercase(), price * 100.0, dollars, if allowed { "open" } else { "closed" });
+        println!("{} {} | {} {} @ {:.0}c: no room for a trade (stake ${:.2}, ledger {})", tag, ticker, rule, side.as_str().to_uppercase(), price * 100.0, dollars, if allowed { "open" } else { "closed" });
         return;
     }
     let cost = (dollars / price).floor() * price;
     let spent = live_spent.get(rule).copied().unwrap_or(0.0);
     if !live_window_room(spent, cost, p_side, dollars, balance, if rule != "pullback" { 0.0 } else if ctx.mode().name == "RISK" { RISK_EXTRA_ENTRIES } else { PULLBACK_EXTRA_ENTRIES }) {
-        println!("[LIVE] {} | {} {} @ {:.0}c skipped: ${:.2} more would pass the window's real-money cap (${:.2} spent)", ticker, rule, side.as_str().to_uppercase(), price * 100.0, cost, spent);
+        println!("{} {} | {} {} @ {:.0}c skipped: ${:.2} more would pass the window's cap (${:.2} spent)", tag, ticker, rule, side.as_str().to_uppercase(), price * 100.0, cost, spent);
         return;
     }
-    if enter(ctx, ticker, strike, close_ts, spot, p_yes, p_yes, 0.0, edge, dollars, &format!("BTC 15 min ({})", rule), rule, &format!("{} | win chance {:.0}% | stake x{:.0} | form {}", note, p_side * 100.0, mult, form.label())).await {
+    let note = format!("{} | win chance {:.0}% | stake x{:.0} | form {}", note, p_side * 100.0, mult, form.label());
+    let entered = if sim {
+        sim_record(ctx, ticker, strike, close_ts, spot, edge, dollars, rule, &format!("{} | sim balance ${:.2}", note, balance)).await
+    } else {
+        enter(ctx, ticker, strike, close_ts, spot, p_yes, p_yes, 0.0, edge, dollars, &format!("BTC 15 min ({})", rule), rule, &note).await
+    };
+    if entered {
         *live_spent.entry(rule).or_insert(0.0) += cost;
         if window_side.is_none() {
             *window_side = Some(side.as_str());
@@ -850,10 +958,16 @@ async fn mirror_live(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, s
 /// the strike, times its sign multiplier). It only sets the window's side when no rule has picked one yet.
 #[allow(clippy::too_many_arguments)]
 async fn comeback_rule_live(ctx: &Arc<Ctx>, rule: &'static str, ticker: &str, strike: f64, close_ts: i64, spot: f64, edge: models::Edge, p_side: f64, note: &str, mult: f64, window_side: &mut Option<&'static str>, comeback_spent: &mut f64) {
-    if !(ctx.is_live() && ctx.funded()) || edge.cents <= 0.0 {
+    let sim = sim_on(ctx);
+    if !(sim || ctx.is_live() && ctx.funded()) || edge.cents <= 0.0 {
         return;
     }
-    let balance = *ctx.balance.lock().unwrap();
+    let (balance, allowed) = if sim {
+        sim_state(ctx).await
+    } else {
+        let b = ctx.book.lock().await;
+        (*ctx.balance.lock().unwrap(), b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit))
+    };
     let kelly = if comeback_near(spot, strike) { ctx.comeback_kelly } else { 0.0 };
     if *comeback_spent > 0.0 {
         return;
@@ -862,13 +976,17 @@ async fn comeback_rule_live(ctx: &Arc<Ctx>, rule: &'static str, ticker: &str, st
         return;
     }
     let dollars = (comeback_stake(live_stake(ctx.mode().max_order_dollars, true, ctx.stake_fraction, balance), kelly, p_side, edge.price, balance, true) * mult).min(COMEBACK_REAL_MAX_DOLLARS);
-    let dollars = dollars.min(comeback_window_room(*comeback_spent, balance, ctx.daily_loss_limit));
-    let allowed = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
+    let dollars = dollars.min(comeback_window_room(*comeback_spent, balance, if sim { ctx.sim_daily_loss_limit } else { ctx.daily_loss_limit }));
     if (dollars / edge.price).floor() < 1.0 || !allowed {
-        println!("[LIVE] {} | {} {} @ {:.0}c: no room for a real trade (stake ${:.2}, ledger {})", ticker, rule, edge.side.as_str().to_uppercase(), edge.price * 100.0, dollars, if allowed { "open" } else { "closed" });
+        println!("{} {} | {} {} @ {:.0}c: no room for a trade (stake ${:.2}, ledger {})", if sim { "[SIM]" } else { "[LIVE]" }, ticker, rule, edge.side.as_str().to_uppercase(), edge.price * 100.0, dollars, if allowed { "open" } else { "closed" });
         return;
     }
-    if enter(ctx, ticker, strike, close_ts, spot, edge.p_yes, edge.p_yes, 0.0, edge, dollars, &format!("BTC 15 min ({})", rule), rule, note).await {
+    let entered = if sim {
+        sim_record(ctx, ticker, strike, close_ts, spot, edge, dollars, rule, &format!("{} | sim balance ${:.2}", note, balance)).await
+    } else {
+        enter(ctx, ticker, strike, close_ts, spot, edge.p_yes, edge.p_yes, 0.0, edge, dollars, &format!("BTC 15 min ({})", rule), rule, note).await
+    };
+    if entered {
         *comeback_spent += (dollars / edge.price).floor() * edge.price;
         if window_side.is_none() {
             *window_side = Some(edge.side.as_str());
@@ -1869,6 +1987,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         total_loss_limit,
         stake_fraction,
         comeback_kelly,
+        sim_bankroll: env::var("SIM_BANKROLL_DOLLARS").ok().and_then(|v| v.parse().ok()).unwrap_or(SIM_BANKROLL_DEFAULT),
+        sim_daily_loss_limit: env::var("SIM_DAILY_LOSS_LIMIT_DOLLARS").ok().and_then(|v| v.parse().ok()).unwrap_or(SIM_DAILY_LOSS_LIMIT_DEFAULT),
         balance: std::sync::Mutex::new(balance),
         strikes: std::sync::Mutex::new(strikes),
         topup: topup::TopUp::from_env(),
@@ -3804,6 +3924,30 @@ fn sign_message(pem_path: &str, msg: &str) -> Result<String, Box<dyn std::error:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sim_trade(title: &str, coid: &str, cost: f64, pnl: Option<f64>, placed_ts: i64) -> paper::Trade {
+        serde_json::from_value(json!({
+            "mode": "PAPER-NORMAL", "source": "shadow", "ticker": "T", "title": title, "side": "yes", "price": 0.8, "count": 10,
+            "cost": cost, "fee": 0.1, "model_prob": 0.8, "spot": 1.0, "strike": 1.0, "placed_ts": placed_ts,
+            "close_ts": placed_ts + 900, "client_order_id": coid, "pnl": pnl,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn the_simulated_account_counts_only_its_own_trades() {
+        let now = 1_765_000_000;
+        let trades = vec![
+            sim_trade("BTC 15 min (sim: pullback)", "sim-pullback-T-1", 8.0, Some(1.9), now - 100),
+            sim_trade("BTC 15 min (sim: pullback)", "sim-pullback-T-2", 8.0, Some(-8.1), now - 50),
+            sim_trade("BTC 15 min (sim: pullback)", "sim-pullback-T-3", 8.0, None, now),
+            sim_trade("BTC 15 min (paper: pullback)", "shadow-pullback-T-1", 4.0, Some(-4.1), now),
+        ];
+        assert!((sim_balance(&trades, 1000.0) - (1000.0 + 1.9 - 8.1 - 8.1)).abs() < 1e-9);
+        assert!((sim_pnl_today(&trades, now) - (1.9 - 8.1)).abs() < 1e-9);
+        assert_eq!(sim_results(&trades, "pullback"), vec![true, false]);
+        assert!(live_results(&trades, "pullback").is_empty());
+    }
 
     #[test]
     fn normal_stakes_are_flat_unless_a_sure_bet_multiplier_is_set() {
