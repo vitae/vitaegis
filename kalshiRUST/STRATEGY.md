@@ -925,3 +925,23 @@ off. The HUD ledger shows these trades in cyan with the paper balance.
 05:00 UTC, the owner: "run both, LIVE and Paper Trades but use the same rules". The simulated account now trades every
 window beside the real one, not only while the account is too low: each live leg runs twice, once for real (live and
 funded) and once on the simulated account, each with its own window side and caps.
+
+## Dec 9: the gap rule, and every rule to paper
+
+06:58 UTC, the owner asked for an UP or DOWN call in every window, scored whether or not the bot bets. The HUD's "Up or
+down calls" section scores the bot's `model_prob` from its heartbeats each minute from 14 to 5 minutes left. On 388
+windows it was right 56% at 14 minutes, 69% at 10, 79% at 5, the same as Kalshi's favourite, and it agreed with the
+favourite on 99.7% of calls: the bot's model is the market's price.
+
+A chart-only model (no Kalshi price in it: distance to the strike in one-hour and fifteen-minute sigmas, 1/3/5/15
+minute moves in sigmas, the volatility ratio; logistic, no intercept) was fit on 1,793 windows Nov 2 to Dec 9 from the
+bot's heartbeats, each half scored on the other. It calls direction no better than the market (70.4% against 70.2%),
+but buying the side it rates 8c or more above the ask plus fee, once a window with 14 to 5 minutes left, filled 30 s
+late and 1c worse, returned +9.4% on 108 trades (Dec) and +7.8% on 307 (Nov). Sides at 50c or more: about 74% won,
+about +5%; under 30c: 25% won, +34%. Report and scripts in the project files (kalshirust/chart-model-dec9).
+
+07:46 UTC, the owner: "bet only on those gaps and skip everything else"; 07:56 UTC: "do what is best, yes" to paper
+trading the gap rule on favourites 50c+ and moving the live rules to paper (real balance $20, live rules net losers
+since Dec 8). `GAP_*` in `src/main.rs`, rule "gap", simulated account only; heartbeats carry `chart_prob`, which the
+HUD scores in a "Chart model" column. Live rules go to paper by `LIVE_TRADING=false` on the VPS. Bar for real money:
+150 settled gap trades above break-even.

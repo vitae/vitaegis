@@ -134,6 +134,20 @@ const CHART_MIN_PRICE: f64 = 0.50;
 const CHART_MAX_PRICE: f64 = 0.89;
 const CHART_MIN_SECS_LEFT: f64 = 480.0;
 const CHART_MIN_EDGE: f64 = 0.10;
+/// The gap rule (Dec 9, owner: "bet only on those gaps and skip everything else"), on the simulated account only. A
+/// chart-only model, no Kalshi price in it, gives P(up) from BTC's distance to the strike in sigmas (one-hour and
+/// fifteen-minute volatility), its 1, 3, 5 and 15 minute moves in sigmas, and the ratio of the two volatilities
+/// (logistic fit, no intercept, on 1,793 windows Nov 2 to Dec 9 from the bot's own heartbeats). Alone it calls UP or
+/// DOWN no better than the market (70.4% against 70.2% on unseen weeks). Buying the side it rates 8c or more above
+/// the ask plus fee, once a window with 14 to 5 minutes left, held on both unseen halves with fills 30 s late and 1c
+/// worse: +9.4% on 108 trades (Dec), +7.8% on 307 (Nov). Sides asking 50c or more: about 74% won, +5%. Paper until it
+/// has 150 settled trades above break-even.
+const GAP_COEF: [f64; 7] = [1.5098, 0.3736, 0.0194, -0.0256, -0.0300, -0.1635, -0.0466];
+const GAP_MIN_EDGE: f64 = 0.08;
+const GAP_MIN_PRICE: f64 = 0.50;
+const GAP_MAX_PRICE: f64 = 0.95;
+const GAP_MIN_SECS_LEFT: f64 = 300.0;
+const GAP_MAX_SECS_LEFT: f64 = 855.0;
 /// The comeback idea on paper: the trailing side asking 10c to 49c with 2 to 10 minutes left, when a random walk at
 /// BTC's realized volatility over the last 15 minutes gives it 10c or more above its ask. Backtested Dec 6 against
 /// the 1,591 windows the bot quoted Nov 2 to Dec 6 (Coinbase one-minute candles, $5 a trade, the taker fee):
@@ -1211,6 +1225,43 @@ fn chart_entry(yes_bid: f64, yes_ask: f64, spot: f64, strike: f64, secs_left: f6
     let (side, price) = if in_band(yes_ask) && p_up - yes_ask >= CHART_MIN_EDGE - 1e-9 {
         (Side::Yes, yes_ask)
     } else if in_band(no_ask) && (1.0 - p_up) - no_ask >= CHART_MIN_EDGE - 1e-9 {
+        (Side::No, no_ask)
+    } else {
+        return None;
+    };
+    Some(models::Edge { side, price, cents: models::ev_cents(p_up, side, price), p_yes: p_up })
+}
+
+/// The gap model's chance BTC closes at or above the strike: `sig_hour` and `sig_15m` are volatility per square-root
+/// second, `back` is BTC 1, 3, 5 and 15 minutes ago.
+fn gap_p_up(spot: f64, strike: f64, secs_left: f64, sig_hour: f64, sig_15m: f64, back: [f64; 4]) -> Option<f64> {
+    if !(spot > 0.0 && strike > 0.0 && secs_left > 0.0 && sig_hour > 0.0 && sig_15m > 0.0 && back.iter().all(|p| *p > 0.0)) {
+        return None;
+    }
+    let x = (spot / strike).ln();
+    let mv = |then: f64, secs: f64| (spot / then).ln() / (sig_hour * secs.sqrt());
+    let f = [
+        x / (sig_hour * secs_left.sqrt()),
+        x / (sig_15m * secs_left.sqrt()),
+        mv(back[0], 60.0),
+        mv(back[1], 180.0),
+        mv(back[2], 300.0),
+        mv(back[3], 900.0),
+        sig_15m / sig_hour,
+    ];
+    let logit: f64 = f.iter().zip(GAP_COEF.iter()).map(|(a, b)| a * b).sum();
+    Some(1.0 / (1.0 + (-logit).exp()))
+}
+
+/// What the gap rule buys: the side asking `GAP_MIN_PRICE` to `GAP_MAX_PRICE` that the model rates `GAP_MIN_EDGE` or
+/// more above its ask plus the taker fee.
+fn gap_entry(p_up: f64, yes_bid: f64, yes_ask: f64) -> Option<models::Edge> {
+    let in_band = |p: f64| p >= GAP_MIN_PRICE - 1e-9 && p <= GAP_MAX_PRICE + 1e-9;
+    let fee = |p: f64| 0.07 * p * (1.0 - p);
+    let no_ask = 1.0 - yes_bid;
+    let (side, price) = if in_band(yes_ask) && p_up - yes_ask - fee(yes_ask) >= GAP_MIN_EDGE - 1e-9 {
+        (Side::Yes, yes_ask)
+    } else if in_band(no_ask) && (1.0 - p_up) - no_ask - fee(no_ask) >= GAP_MIN_EDGE - 1e-9 {
         (Side::No, no_ask)
     } else {
         return None;
@@ -2473,6 +2524,7 @@ async fn run_window(
     let mut fav_attempts = 0u32;
     let mut dip_done = false;
     let mut chart_done = false;
+    let mut gap_done = false;
     let mut quote_samples: VecDeque<(i64, f64, f64)> = VecDeque::new();
     if let Some(s) = &ctx.supa {
         let tune = fs::read_to_string(env::var("HERMES_TUNE_PATH").unwrap_or_else(|_| HERMES_TUNE_PATH.into())).ok();
@@ -2612,6 +2664,13 @@ async fn run_window(
         let no_ask = yes_bid.map(|b| 1.0 - b);
         let spot = *spot_rx.borrow();
         let mode = ctx.mode();
+        let gap_p = if (GAP_MIN_SECS_LEFT..=GAP_MAX_SECS_LEFT).contains(&rem) {
+            let v = ctx.vol.lock().unwrap();
+            let back = [60, 180, 300, 900].map(|secs| v.close_ago(now, secs).unwrap_or(0.0));
+            v.sigma_per_sec(now).zip(v.sigma_per_sec_over(now, 15, 10)).and_then(|(h, q)| gap_p_up(spot, strike, rem, h, q, back))
+        } else {
+            None
+        };
 
         // New BRTI prints go to the analytics engine as they arrive.
         {
@@ -2881,6 +2940,24 @@ async fn run_window(
             }
         }
 
+        // ---- gap slot (simulated account only) ------------------------------------------
+        if !gap_done && leg_on(ctx, true) && (GAP_MIN_SECS_LEFT..=GAP_MAX_SECS_LEFT).contains(&rem) {
+            if let (Some(p_up), Some((bid, ask))) = (gap_p, yes_bid.zip(yes_ask)) {
+                if let Some(edge) = gap_entry(p_up, bid, ask) {
+                    gap_done = true;
+                    let (balance, allowed) = sim_state(ctx).await;
+                    let dollars = live_stake(mode.max_order_dollars, true, ctx.stake_fraction, balance);
+                    let p_side = match edge.side { Side::Yes => p_up, Side::No => 1.0 - p_up };
+                    let note = format!("gap rule | {:.0}s left | chart {:.0}% against an ask of {:.0}c | BTC {:+.3}% from the strike | sim balance ${:.2}", rem, p_side * 100.0, edge.price * 100.0, (spot / strike - 1.0) * 100.0, balance);
+                    if allowed {
+                        sim_record(ctx, &ticker, strike, close_ts, spot, edge, dollars, "gap", &note).await;
+                    } else {
+                        println!("[SIM] {} | gap {} @ {:.0}c: the simulated account's daily stop is hit", ticker, edge.side.as_str().to_uppercase(), edge.price * 100.0);
+                    }
+                }
+            }
+        }
+
         // ---- sharp-rise slot ----------------------------------------------------------
         if SHARP_RISE_LIVE && mode.sharp_slot && adaptive.sharp_enabled && sharp_next < SHARP_CHECKS_SECS_LEFT.len() && rem <= SHARP_CHECKS_SECS_LEFT[sharp_next] {
             let on_time = rem >= SHARP_CHECKS_SECS_LEFT[sharp_next] - SHARP_SLACK_SECS as f64;
@@ -3123,6 +3200,7 @@ async fn run_window(
                     "yes_ask_cents": yes_ask.map(|a| (a * 100.0).round() as i64),
                     "no_ask_cents": no_ask.map(|a| (a * 100.0).round() as i64),
                     "model_prob": p_yes,
+                    "chart_prob": gap_p,
                     "edge_cents": edge.map(|e| e.cents),
                     "side": edge.map(|e| e.side.as_str()),
                     "price_cents": edge.map(|e| (e.price * 100.0).round() as i64),
@@ -4311,6 +4389,29 @@ mod tests {
         assert!(dip_entry(0.71, 0.72, 0.60, 0.61).is_none());
         assert!(dip_entry(0.75, 0.76, 0.80, 0.81).is_none());
         assert!((dip_limit(0.75) - 0.76).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_gap_model_leans_with_the_distance_and_against_the_15_minute_run() {
+        let s = 0.0004 / 60f64.sqrt();
+        let flat = [100.0; 4];
+        assert!((gap_p_up(100.0, 100.0, 600.0, s, s, flat).unwrap() - 0.5).abs() < 0.02);
+        let above = gap_p_up(100.1, 100.0, 600.0, s, s, [100.1; 4]).unwrap();
+        assert!(above > 0.7, "{}", above);
+        let ran_up = gap_p_up(100.1, 100.0, 600.0, s, s, [100.1, 100.1, 100.1, 99.9]).unwrap();
+        assert!(ran_up < above);
+        assert!(gap_p_up(100.0, 100.0, 600.0, s, s, [0.0, 100.0, 100.0, 100.0]).is_none());
+    }
+
+    #[test]
+    fn the_gap_rule_buys_a_favourite_8c_under_the_model_after_the_fee() {
+        let e = gap_entry(0.72, 0.59, 0.60).unwrap();
+        assert_eq!(e.side, Side::Yes);
+        assert!((e.price - 0.60).abs() < 1e-9);
+        assert!(gap_entry(0.68, 0.59, 0.60).is_none());
+        let e = gap_entry(0.25, 0.39, 0.40).unwrap();
+        assert_eq!(e.side, Side::No);
+        assert!(gap_entry(0.30, 0.69, 0.70).is_none(), "an underdog is out of the band");
     }
 
     #[test]

@@ -154,6 +154,13 @@ impl VolState {
         Some(px.iter().sum::<f64>() / px.len() as f64)
     }
 
+    /// BTC about `secs` seconds ago: the close of the last completed minute at or before then, or None when that
+    /// minute is missing.
+    pub fn close_ago(&self, now: i64, secs: i64) -> Option<f64> {
+        let want = (now - secs).div_euclid(60) - 1;
+        self.minute_closes.iter().rev().find(|(m, _)| *m == want).map(|(_, p)| *p).filter(|p| *p > 0.0)
+    }
+
     /// Low and high of the one-minute closes of the last `minutes`, the current minute included, or None on fewer
     /// than `min_closes` of them.
     pub fn range_over(&self, now: i64, minutes: i64, min_closes: usize) -> Option<(f64, f64)> {
@@ -223,6 +230,17 @@ pub async fn fetch_minute_closes(client: &reqwest::Client) -> Result<Vec<(i64, f
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn close_ago_reads_the_minute_that_ended_by_then() {
+        let mut s = VolState::default();
+        for m in 0..20i64 {
+            s.push_tick(m * 60 + 30, 100.0 + m as f64);
+        }
+        assert_eq!(s.close_ago(19 * 60 + 10, 60), Some(117.0));
+        assert_eq!(s.close_ago(19 * 60 + 10, 900), Some(103.0));
+        assert_eq!(s.close_ago(19 * 60 + 10, 3600), None);
+    }
 
     #[test]
     fn minute_vol_reads_completed_one_minute_closes() {
