@@ -66,6 +66,8 @@ export interface KalshirustEvent {
   result: RustSide | null;
   pnl_cents: number | null;
   message: string | null;
+  /** The gap rule's chart-only chance of UP, on heartbeats from Dec 9; null outside 14..5 minutes left. */
+  chart_prob?: number | null;
 }
 
 export interface Prediction {

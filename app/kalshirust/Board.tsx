@@ -76,7 +76,7 @@ import {
   usd,
 } from './ui';
 
-type Config = HostConfig & {
+export type Config = HostConfig & {
   mode: RustMode;
   updatedAt: string | null;
   commandAt: string | null;
@@ -93,7 +93,7 @@ type Payload = Summary & {
   generatedAt: string;
 };
 
-const EMPTY_CONFIG: Config = {
+export const EMPTY_CONFIG: Config = {
   mode: 'NORMAL',
   updatedAt: null,
   desiredState: 'stopped',
@@ -444,7 +444,7 @@ const PILL_TONES = {
   amber: { ring: 'border-amber-400/60 text-white', dot: 'bg-amber-400' },
 };
 
-function Pill({
+export function Pill({
   on,
   label,
   detail,
@@ -473,7 +473,7 @@ function Pill({
   );
 }
 
-function HostPill({
+export function HostPill({
   config,
   now,
   trades,
@@ -518,7 +518,7 @@ function HostPill({
 type AdminCall = 'mode' | 'control';
 
 /** The RUN / STOP and RISK buttons, sharing one admin key and one inline prompt for it. */
-function Controls({
+export function Controls({
   config,
   onChanged,
 }: {
