@@ -160,10 +160,11 @@ const GAP_STAKE_DOLLARS: f64 = 10.0;
 /// Dec 9 (owner: "hone every rule", "maximizing wins and minimizing losses"), from the $5 paper records Dec 5-9 split
 /// at Dec 8 12:00 UTC: pullback buys with 10+ minutes left lost on both halves (-12% and -6% at 50-69c and 70-84c,
 /// then -57% and -25%; 104 buys, -$91) while 5-10 minutes made +$35 then -$14; comeback8 in the last 5 minutes made money on
-/// both halves (+120%, +13%) and 5-10 minutes swung +554% to -90%. The simulated account keeps to the slice that held.
+/// both halves (+120%, +13%) and 5-10 minutes swung +554% to -90%. Real and simulated legs keep to the slice that held
+/// (the $5 paper records stay unfiltered).
 /// Hermes and late showed no slice that held on both halves and are unchanged.
-const SIM_PULLBACK_MAX_SECS_LEFT: f64 = 600.0;
-const SIM_COMEBACK8_MAX_SECS_LEFT: f64 = 300.0;
+const PULLBACK_MAX_SECS_LEFT: f64 = 600.0;
+const COMEBACK8_MAX_SECS_LEFT: f64 = 300.0;
 /// Rules the simulated account does not trade (none at present; sure was dropped then tightened instead, Dec 9).
 const SIM_DROPPED_RULES: [&str; 0] = [];
 /// The comeback idea on paper: the trailing side asking 10c to 49c with 2 to 10 minutes left, when a random walk at
@@ -210,7 +211,8 @@ const COMEBACK8_MAX_PRICE: f64 = 0.29;
 /// comeback8 and Hermes's rule trade live through `comeback_rule_live`, exempt from IDEAS_LIVE_MIN_P (Dec 8, the owner:
 /// "75% as the standard, and maximize on all big profit opportunities"); false puts each back to paper.
 /// comeback8 back to paper Dec 8 with the first comeback (3 real trades, 1 won, -$4.98); Hermes's rule stays live.
-const COMEBACK8_LIVE: bool = false;
+/// Back on Dec 9 23:10 UTC (owner: "go live with real cash"), in the last 5 minutes only (COMEBACK8_MAX_SECS_LEFT).
+const COMEBACK8_LIVE: bool = true;
 const HERMES_LIVE: bool = true;
 /// Dec 7 study of the comeback's entries over 1,686 windows (train, test and the last 7 days agree on each point).
 /// Asks of 30c to 49c lost on both halves (-$8 then -$82) and are out of both comeback rules: the same money on a
@@ -821,7 +823,7 @@ fn rules_line_safe() -> String {
     };
     let live = |on: bool| if on { "live" } else { "paper" };
     format!(
-        "Pullback, late and sure (93c-95c, 1.2+ engine sigmas) trade for real from a {:.0}% read, pullback's on the larger of its walk and the engine sigma; chart, the early favourite and the fitted rule are paper | Stake {} | Pullback's base stake is {:.1}% of the balance while {:.0}% of its last {} real trades won, flat under {:.0}% | {:.0} entries a window, {:.0} from a {:.0}% read | Every position holds to the close | comeback8 {} | Hermes's rule {} | Comebacks up to {:.0}% of the balance a window | Buy buttons pay up to {:.0}c over the ask",
+        "Pullback (last 10 min), late and sure (93c-95c, 2.0+ engine sigmas) trade for real from a {:.0}% read, pullback's on the larger of its walk and the engine sigma; chart, the early favourite and the fitted rule are paper | Stake {} | Pullback's base stake is {:.1}% of the balance while {:.0}% of its last {} real trades won, flat under {:.0}% | {:.0} entries a window, {:.0} from a {:.0}% read | Every position holds to the close | comeback8 {} | Hermes's rule {} | Comebacks up to {:.0}% of the balance a window | Buy buttons pay up to {:.0}c over the ask",
         IDEAS_LIVE_MIN_P * 100.0,
         stake,
         FORM_HOT_SHARE * 100.0,
@@ -2834,11 +2836,9 @@ async fn run_window(
                     let mult = comeback_mult(signs);
                     let note = format!("comeback8 | {}", comeback_detail(&edge, p_side, *n, signs, mult));
                     shadow_at(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "comeback8", &format!("paper {}", note), SHADOW_DOLLARS * mult).await;
-                    if COMEBACK8_LIVE {
+                    if COMEBACK8_LIVE && rem <= COMEBACK8_MAX_SECS_LEFT {
                         comeback_rule_live(ctx, false, "comeback8", &ticker, strike, close_ts, spot, edge, p_side, &note, mult, &mut window_side, &mut comeback_spent).await;
-                        if rem <= SIM_COMEBACK8_MAX_SECS_LEFT {
-                            comeback_rule_live(ctx, true, "comeback8", &ticker, strike, close_ts, spot, edge, p_side, &note, mult, &mut sim_window_side, &mut sim_comeback_spent).await;
-                        }
+                        comeback_rule_live(ctx, true, "comeback8", &ticker, strike, close_ts, spot, edge, p_side, &note, mult, &mut sim_window_side, &mut sim_comeback_spent).await;
                     }
                     comeback8_side = Some(edge.side);
                 }
@@ -2906,8 +2906,8 @@ async fn run_window(
                 st.2 += 1;
                 let detail = format!("{:.0}s left | bought at {:.0}c | {} | BTC {:+.3}% from the strike | walk {} | EV {} | entry {} this window", rem, price * 100.0, why, (spot / strike - 1.0) * 100.0, p_side.map_or("n/a".to_string(), |p| format!("{:.0}%", p * 100.0)), ev.map_or("n/a".to_string(), |e| format!("{:+.1}c", e)), st.2);
                 shadow(ctx, &ticker, strike, close_ts, spot, side, price, p_side, rule, &format!("paper {} | {}", rule, detail)).await;
-                mirror_live(ctx, false, &ticker, strike, close_ts, spot, side, price, p_side, rule, &format!("{} | {}", rule, detail), 1.0, &mut window_side, &mut live_spent).await;
-                if !(rule == "pullback" && rem > SIM_PULLBACK_MAX_SECS_LEFT) {
+                if !(rule == "pullback" && rem > PULLBACK_MAX_SECS_LEFT) {
+                    mirror_live(ctx, false, &ticker, strike, close_ts, spot, side, price, p_side, rule, &format!("{} | {}", rule, detail), 1.0, &mut window_side, &mut live_spent).await;
                     mirror_live(ctx, true, &ticker, strike, close_ts, spot, side, price, p_side, rule, &format!("{} | {}", rule, detail), 1.0, &mut sim_window_side, &mut sim_spent).await;
                 }
             }
@@ -4153,7 +4153,7 @@ mod tests {
     fn the_rules_line_says_what_the_constants_say() {
         let line = rules_line();
         assert!(line.contains("Comebacks up to 50% of the balance a window"), "{}", line);
-        assert!(line.starts_with("Pullback, late and sure (93c-95c, 1.2+ engine sigmas) trade for real from a 75% read, pullback's on the larger of its walk and the engine sigma; chart, the early favourite and the fitted rule are paper | Stake x2 from a 75% read, x3 from 85%, up to 50% of the balance a window | Pullback's base stake is 6.5% of the balance while 87% of its last 30 real trades won, flat under 80% | 3 entries a window, 6 from a 85% read"), "{}", line);
+        assert!(line.starts_with("Pullback (last 10 min), late and sure (93c-95c, 2.0+ engine sigmas) trade for real from a 75% read, pullback's on the larger of its walk and the engine sigma; chart, the early favourite and the fitted rule are paper | Stake x2 from a 75% read, x3 from 85%, up to 50% of the balance a window | Pullback's base stake is 6.5% of the balance while 87% of its last 30 real trades won, flat under 80% | 3 entries a window, 6 from a 85% read"), "{}", line);
         assert!(line.ends_with("Buy buttons pay up to 3c over the ask | Pullback buys asks up to 90c, down to 120 s left, BTC 0.30% past the strike, 3 more entries a window | RISK: BTC 0.25% past the strike and 6 more entries a window, same stakes"), "{}", line);
     }
 

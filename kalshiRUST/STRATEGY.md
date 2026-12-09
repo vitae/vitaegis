@@ -983,3 +983,8 @@ records (Dec 5-9, split at Dec 8 12:00 UTC) went in, on the simulated account: p
 left (10+ minutes lost on both halves, 104 buys, -$91), comeback8 only in the last 5 minutes (made money on both
 halves; 5-10 minutes swung from +554% to -90%). Hermes and late had no slice that held and are unchanged; the $5 paper
 records keep running unfiltered so the cuts can be checked.
+
+Dec 9 23:10 UTC, owner: "go live with real cash, but still keep track of our $1000 paper trades separately". The real
+leg now takes the same cuts as the paper account: pullback in the last 10 minutes, comeback8 back live in the last 5
+minutes, sure at 2.0 sigmas; hermes and late live as before; the first comeback stays off. The gap rule stays on the
+paper account only (it lost money Dec 1-8 in every setting replayed). LIVE_TRADING=true is set on the VPS.
