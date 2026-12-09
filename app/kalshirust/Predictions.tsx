@@ -108,13 +108,14 @@ export default function Predictions() {
 
       <div className="glass-panel overflow-x-auto rounded-2xl p-4">
         <SubHead>How often the call was right, by time left</SubHead>
-        <table className="mt-2 w-full min-w-[520px] text-left text-sm">
+        <table className="mt-2 w-full min-w-[620px] text-left text-sm">
           <thead className="text-[10px] uppercase tracking-[0.15em] text-white/60">
             <tr>
               <th className="py-1.5 font-medium">Time left</th>
               <th className="py-1.5 text-right font-medium">Bot · 24 h</th>
               <th className="py-1.5 text-right font-medium">Bot · 7 days</th>
               <th className="py-1.5 text-right font-medium">Market favourite · 7 days</th>
+              <th className="py-1.5 text-right font-medium">Chart model · 7 days</th>
               <th className="py-1.5 text-right font-medium">Windows</th>
             </tr>
           </thead>
@@ -131,6 +132,12 @@ export default function Predictions() {
                     {pct(r.botPct, 1)}
                   </td>
                   <td className="py-1.5 text-right text-white/60">{pct(r.marketPct, 1)}</td>
+                  <td
+                    className={`py-1.5 text-right ${pctTone(r.chartPct)}`}
+                    title={r.chartWindows ? `${r.chartRight} of ${r.chartWindows}` : undefined}
+                  >
+                    {pct(r.chartPct, 1)}
+                  </td>
                   <td className="py-1.5 text-right text-white/60">{r.windows}</td>
                 </tr>
               );
@@ -200,8 +207,10 @@ export default function Predictions() {
           is UP, under is DOWN. It is recorded in every window, live, paper or no trade. Nothing
           after {CALL_LAST_MIN} minutes left is scored, so late, near-certain calls do not pad the
           number. The market favourite is the side Kalshi&apos;s mid price leans to at the same
-          moment, the bar the bot has to beat. &ldquo;Right from&rdquo; is the earliest minute from
-          which every call through {CALL_LAST_MIN} minutes was right. Updated {hst(asOf)}.
+          moment, the bar the bot has to beat. The chart model calls from BTC&apos;s chart alone,
+          with no Kalshi price in it; the gap rule bets when it rates a side 8¢ or more above the
+          price. &ldquo;Right from&rdquo; is the earliest minute from which every call through{' '}
+          {CALL_LAST_MIN} minutes was right. Updated {hst(asOf)}.
         </p>
       </div>
     </div>

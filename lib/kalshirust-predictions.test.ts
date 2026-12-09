@@ -94,6 +94,20 @@ describe('predictionWindowFromRow', () => {
     });
     expect(w.result).toBe('no');
     expect(Object.keys(w.calls)).toEqual(['5']);
-    expect(w.calls[5]).toEqual({ p: 0.2, bid: 19, ask: 21, spot: 47000.5, strike: 47100 });
+    expect(w.calls[5]).toEqual({ p: 0.2, c: null, bid: 19, ask: 21, spot: 47000.5, strike: 47100 });
+  });
+});
+
+describe('chart model column', () => {
+  it('scores the chart-only call where the bot wrote one', () => {
+    const w: PredictionWindow = {
+      ticker: 'T',
+      closeTime: '2026-12-09T06:00:00Z',
+      result: 'yes',
+      calls: { 5: { p: 0.9, c: 0.4, bid: 89, ask: 91, spot: 1, strike: 1 } },
+    };
+    const at5 = scoreByMinute([w]).find((r) => r.mins === 5)!;
+    expect(at5).toMatchObject({ chartWindows: 1, chartRight: 0, chartPct: 0, botPct: 1 });
+    expect(scoreByMinute([w]).find((r) => r.mins === 6)!.chartPct).toBeNull();
   });
 });

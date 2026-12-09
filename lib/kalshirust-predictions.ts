@@ -14,6 +14,8 @@ export const CALL_MINUTES = Array.from(
 export interface CallPoint {
   /** The bot's chance the window closes at or above its strike. */
   p: number | null;
+  /** The gap rule's chart-only chance of UP, with no Kalshi price in it (from Dec 9). */
+  c?: number | null;
   bid: number | null;
   ask: number | null;
   spot: number | null;
@@ -36,12 +38,20 @@ export interface MinuteScore {
   marketWindows: number;
   marketRight: number;
   marketPct: number | null;
+  chartWindows: number;
+  chartRight: number;
+  chartPct: number | null;
 }
 
-export const botCall = (c: CallPoint | undefined): Direction | null => {
-  if (c?.p == null || !Number.isFinite(c.p) || c.p === 0.5) return null;
-  return c.p > 0.5 ? 'up' : 'down';
+const lean = (p: number | null | undefined): Direction | null => {
+  if (p == null || !Number.isFinite(p) || p === 0.5) return null;
+  return p > 0.5 ? 'up' : 'down';
 };
+
+export const botCall = (c: CallPoint | undefined): Direction | null => lean(c?.p);
+
+/** The chart-only model's call, independent of Kalshi's price. */
+export const chartCall = (c: CallPoint | undefined): Direction | null => lean(c?.c);
 
 /** The side Kalshi's mid price favours, or none at 50c. */
 export const marketCall = (c: CallPoint | undefined): Direction | null => {
@@ -64,6 +74,8 @@ export function scoreByMinute(windows: PredictionWindow[], sinceMs = 0): MinuteS
     let botRight = 0;
     let marketWindows = 0;
     let marketRight = 0;
+    let chartWindows = 0;
+    let chartRight = 0;
     for (const w of settled) {
       const truth = outcome(w);
       const bot = botCall(w.calls[mins]);
@@ -76,6 +88,11 @@ export function scoreByMinute(windows: PredictionWindow[], sinceMs = 0): MinuteS
         marketWindows += 1;
         if (market === truth) marketRight += 1;
       }
+      const chart = chartCall(w.calls[mins]);
+      if (chart) {
+        chartWindows += 1;
+        if (chart === truth) chartRight += 1;
+      }
     }
     return {
       mins,
@@ -85,6 +102,9 @@ export function scoreByMinute(windows: PredictionWindow[], sinceMs = 0): MinuteS
       marketWindows,
       marketRight,
       marketPct: marketWindows ? marketRight / marketWindows : null,
+      chartWindows,
+      chartRight,
+      chartPct: chartWindows ? chartRight / chartWindows : null,
     };
   });
 }
@@ -121,6 +141,7 @@ export function predictionWindowFromRow(row: {
     if (!CALL_MINUTES.includes(mins)) continue;
     calls[mins] = {
       p: num(c.p),
+      c: num(c.c),
       bid: num(c.bid),
       ask: num(c.ask),
       spot: num(c.spot),
