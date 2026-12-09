@@ -147,12 +147,19 @@ const GAP_MIN_EDGE: f64 = 0.08;
 const GAP_MIN_PRICE: f64 = 0.50;
 const GAP_MAX_PRICE: f64 = 0.95;
 const GAP_MIN_SECS_LEFT: f64 = 300.0;
-const GAP_MAX_SECS_LEFT: f64 = 855.0;
-/// Owner, Dec 9 07:58 UTC: "bet 20% of the maximum value in the paper trade account" and "there is no cap on trades per
-/// window". Each gap entry stakes this share of the simulated balance at that moment, buys again on the same side every
-/// `GAP_REPEAT_SECS` while the gap holds, and is not held by the simulated account's daily stop.
-const GAP_STAKE_SHARE: f64 = 0.20;
-const GAP_REPEAT_SECS: i64 = 30;
+/// Dec 9 review of the first paper day (owner: "fix all of these"): the 20%-of-balance rebuys every 30 s took the
+/// account from $2,288 to $28, so the rule is back to what was backtested, one fixed bet a window. Entries with 12.5+
+/// minutes left won 31% and entries within $50 of the strike 41%, so both are skipped. The model's picks were rated
+/// 76% and won 58%: replayed on 1,861 windows, where it disagreed with Kalshi by 8c+ the result landed about halfway
+/// between the two in December (model 56%, market 47%, actual 52%), so the model's chance is pulled halfway to the
+/// market's mid before the 8c test.
+const GAP_MAX_SECS_LEFT: f64 = 720.0;
+const GAP_MIN_STRIKE_DOLLARS: f64 = 50.0;
+const GAP_MARKET_WEIGHT: f64 = 0.5;
+const GAP_STAKE_DOLLARS: f64 = 10.0;
+/// Rules the simulated account no longer trades (Dec 9, owner: "remove the rules that failed"): sure won 13 of 15 on
+/// paper and still lost $18.76, and 22 of 25 on its $5 paper record for -$7.91; a 93-95c entry needs about 94%.
+const SIM_DROPPED_RULES: [&str; 1] = ["sure"];
 /// The comeback idea on paper: the trailing side asking 10c to 49c with 2 to 10 minutes left, when a random walk at
 /// BTC's realized volatility over the last 15 minutes gives it 10c or more above its ask. Backtested Dec 6 against
 /// the 1,591 windows the bot quoted Nov 2 to Dec 6 (Coinbase one-minute candles, $5 a trade, the taker fee):
@@ -834,9 +841,12 @@ fn rules_line_safe() -> String {
 /// own paper record; the HUD shows them in cyan. SIM_BANKROLL_DOLLARS=0 turns it off.
 const SIM_BANKROLL_DEFAULT: f64 = 1000.0;
 const SIM_DAILY_LOSS_LIMIT_DEFAULT: f64 = 300.0;
+/// The simulated account restarts at $1,000 from here (Dec 10 00:00 UTC; owner Dec 9: reset the paper account). Older
+/// sim trades stay in the records but no longer count toward its balance, stop or form.
+const SIM_START_TS: i64 = 1_796_860_800;
 
 fn is_sim(t: &paper::Trade) -> bool {
-    t.client_order_id.starts_with("sim-")
+    t.client_order_id.starts_with("sim-") && t.placed_ts >= SIM_START_TS
 }
 
 /// The simulated account's cash: the start plus its settled P&L, less what its open trades cost.
@@ -914,7 +924,7 @@ async fn sim_record(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, sp
 
 #[allow(clippy::too_many_arguments)]
 async fn mirror_live(ctx: &Arc<Ctx>, sim: bool, ticker: &str, strike: f64, close_ts: i64, spot: f64, side: Side, price: f64, p_win: Option<f64>, rule: &'static str, note: &str, mult: f64, window_side: &mut Option<&'static str>, live_spent: &mut std::collections::HashMap<&'static str, f64>) {
-    if !(IDEAS_LIVE && leg_on(ctx, sim)) || !(0.01..=0.99).contains(&price) {
+    if !(IDEAS_LIVE && leg_on(ctx, sim)) || !(0.01..=0.99).contains(&price) || (sim && SIM_DROPPED_RULES.contains(&rule)) {
         return;
     }
     let tag = if sim { "[SIM]" } else { "[LIVE]" };
@@ -1261,6 +1271,8 @@ fn gap_p_up(spot: f64, strike: f64, secs_left: f64, sig_hour: f64, sig_15m: f64,
 /// What the gap rule buys: the side asking `GAP_MIN_PRICE` to `GAP_MAX_PRICE` that the model rates `GAP_MIN_EDGE` or
 /// more above its ask plus the taker fee.
 fn gap_entry(p_up: f64, yes_bid: f64, yes_ask: f64) -> Option<models::Edge> {
+    let mid = (yes_bid + yes_ask) / 2.0;
+    let p_up = mid + GAP_MARKET_WEIGHT * (p_up - mid);
     let in_band = |p: f64| p >= GAP_MIN_PRICE - 1e-9 && p <= GAP_MAX_PRICE + 1e-9;
     let fee = |p: f64| 0.07 * p * (1.0 - p);
     let no_ask = 1.0 - yes_bid;
@@ -2529,8 +2541,7 @@ async fn run_window(
     let mut fav_attempts = 0u32;
     let mut dip_done = false;
     let mut chart_done = false;
-    let mut gap_last = 0i64;
-    let mut gap_side: Option<Side> = None;
+    let mut gap_done = false;
     let mut quote_samples: VecDeque<(i64, f64, f64)> = VecDeque::new();
     if let Some(s) = &ctx.supa {
         let tune = fs::read_to_string(env::var("HERMES_TUNE_PATH").unwrap_or_else(|_| HERMES_TUNE_PATH.into())).ok();
@@ -2947,16 +2958,17 @@ async fn run_window(
         }
 
         // ---- gap slot (simulated account only) ------------------------------------------
-        if now - gap_last >= GAP_REPEAT_SECS && leg_on(ctx, true) && (GAP_MIN_SECS_LEFT..=GAP_MAX_SECS_LEFT).contains(&rem) {
+        if !gap_done && leg_on(ctx, true) && (GAP_MIN_SECS_LEFT..=GAP_MAX_SECS_LEFT).contains(&rem) && (spot - strike).abs() >= GAP_MIN_STRIKE_DOLLARS {
             if let (Some(p_up), Some((bid, ask))) = (gap_p, yes_bid.zip(yes_ask)) {
-                if let Some(edge) = gap_entry(p_up, bid, ask).filter(|e| gap_side.map_or(true, |s| s == e.side)) {
-                    gap_last = now;
-                    let (balance, _) = sim_state(ctx).await;
-                    let dollars = GAP_STAKE_SHARE * balance;
-                    let p_side = match edge.side { Side::Yes => p_up, Side::No => 1.0 - p_up };
-                    let note = format!("gap rule | {:.0}s left | chart {:.0}% against an ask of {:.0}c | BTC {:+.3}% from the strike | stake 20% of sim balance ${:.2}", rem, p_side * 100.0, edge.price * 100.0, (spot / strike - 1.0) * 100.0, balance);
-                    if sim_record(ctx, &ticker, strike, close_ts, spot, edge, dollars, "gap", &note).await {
-                        gap_side = Some(edge.side);
+                if let Some(edge) = gap_entry(p_up, bid, ask) {
+                    gap_done = true;
+                    let (balance, allowed) = sim_state(ctx).await;
+                    let p_side = match edge.side { Side::Yes => edge.p_yes, Side::No => 1.0 - edge.p_yes };
+                    let note = format!("gap rule | {:.0}s left | chart {:.0}%, {:.0}% after pulling halfway to the market, against an ask of {:.0}c | BTC {:+.0} from the strike | sim balance ${:.2}", rem, match edge.side { Side::Yes => p_up, Side::No => 1.0 - p_up } * 100.0, p_side * 100.0, edge.price * 100.0, spot - strike, balance);
+                    if allowed {
+                        sim_record(ctx, &ticker, strike, close_ts, spot, edge, GAP_STAKE_DOLLARS.min(balance), "gap", &note).await;
+                    } else {
+                        println!("[SIM] {} | gap {} @ {:.0}c: the simulated account's daily stop is hit", ticker, edge.side.as_str().to_uppercase(), edge.price * 100.0);
                     }
                 }
             }
@@ -4022,8 +4034,9 @@ mod tests {
 
     #[test]
     fn the_simulated_account_counts_only_its_own_trades() {
-        let now = 1_765_000_000;
+        let now = SIM_START_TS + 1_000;
         let trades = vec![
+            sim_trade("BTC 15 min (sim: gap)", "sim-gap-T-0", 500.0, Some(-500.0), SIM_START_TS - 1),
             sim_trade("BTC 15 min (sim: pullback)", "sim-pullback-T-1", 8.0, Some(1.9), now - 100),
             sim_trade("BTC 15 min (sim: pullback)", "sim-pullback-T-2", 8.0, Some(-8.1), now - 50),
             sim_trade("BTC 15 min (sim: pullback)", "sim-pullback-T-3", 8.0, None, now),
@@ -4408,12 +4421,13 @@ mod tests {
     }
 
     #[test]
-    fn the_gap_rule_buys_a_favourite_8c_under_the_model_after_the_fee() {
-        let e = gap_entry(0.72, 0.59, 0.60).unwrap();
+    fn the_gap_rule_buys_a_favourite_8c_under_the_model_pulled_halfway_to_the_market() {
+        let e = gap_entry(0.80, 0.59, 0.60).unwrap();
         assert_eq!(e.side, Side::Yes);
         assert!((e.price - 0.60).abs() < 1e-9);
-        assert!(gap_entry(0.68, 0.59, 0.60).is_none());
-        let e = gap_entry(0.25, 0.39, 0.40).unwrap();
+        assert!((e.p_yes - 0.6975).abs() < 1e-9);
+        assert!(gap_entry(0.72, 0.59, 0.60).is_none(), "8c over the ask raw is only 4c once pulled to the market");
+        let e = gap_entry(0.10, 0.39, 0.40).unwrap();
         assert_eq!(e.side, Side::No);
         assert!(gap_entry(0.30, 0.69, 0.70).is_none(), "an underdog is out of the band");
     }

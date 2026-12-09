@@ -1195,7 +1195,7 @@ describe('withLiveQuote', () => {
 });
 
 describe('paperAccount', () => {
-  const NOW9 = Date.parse('2026-12-09T05:00:00Z');
+  const NOW9 = Date.parse('2026-12-10T05:00:00Z');
   const at9 = (secondsAgo: number) => new Date(NOW9 - secondsAgo * 1000).toISOString();
   it('starts at $1,000, adds settled P&L and holds back what open trades cost', () => {
     const sig = (id: string, secondsAgo: number) =>
@@ -1213,6 +1213,15 @@ describe('paperAccount', () => {
       });
     const p = paperAccount(
       [
+        sig('sim-gap-before-reset', 5 * 3600 + 30),
+        ev({
+          kind: 'settle',
+          source: 'shadow',
+          created_at: at9(4 * 3600),
+          client_order_id: 'sim-gap-before-reset',
+          result: 'no',
+          pnl_cents: -812,
+        }),
         sig('sim-pullback-a', 300),
         sig('sim-pullback-b', 200),
         sig('sim-pullback-c', 100),
