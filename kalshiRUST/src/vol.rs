@@ -21,7 +21,14 @@ pub struct VolState {
     last_bar: Option<(i64, f64)>,
     /// (minute index, last price seen in it), oldest first.
     minute_closes: VecDeque<(i64, f64)>,
+    /// Coinbase trades from the ticker channel, (unix seconds, size signed by the taker: + bought, - sold).
+    flow: VecDeque<(i64, f64)>,
+    /// Coinbase top of book (best bid size, best ask size) in BTC.
+    top: Option<(f64, f64)>,
 }
+
+/// Coinbase trades kept for the flow features.
+const FLOW_KEEP_SECS: i64 = 300;
 
 pub type SharedVol = Arc<Mutex<VolState>>;
 
@@ -154,6 +161,35 @@ impl VolState {
         Some(px.iter().sum::<f64>() / px.len() as f64)
     }
 
+    /// One Coinbase ticker message: `maker_side` is its `side` field, the resting order's side, so "sell" is a taker
+    /// buy. Logged as features only (Dec 9); no rule reads them.
+    pub fn push_flow(&mut self, ts: i64, maker_side: &str, size: f64, top: Option<(f64, f64)>) {
+        let signed = match maker_side {
+            "sell" => size,
+            "buy" => -size,
+            _ => 0.0,
+        };
+        if size > 0.0 && signed != 0.0 {
+            self.flow.push_back((ts, signed));
+        }
+        while self.flow.front().map_or(false, |(t, _)| ts - t > FLOW_KEEP_SECS) {
+            self.flow.pop_front();
+        }
+        if let Some(t) = top.filter(|(b, a)| *b >= 0.0 && *a >= 0.0) {
+            self.top = Some(t);
+        }
+    }
+
+    /// Taker buys minus taker sells and their total, in BTC, over the last `secs` seconds.
+    pub fn flow(&self, now: i64, secs: i64) -> (f64, f64) {
+        self.flow.iter().filter(|(t, _)| now - t < secs).fold((0.0, 0.0), |(n, v), (_, x)| (n + x, v + x.abs()))
+    }
+
+    /// Coinbase top-of-book imbalance, (bid size - ask size) / (bid size + ask size).
+    pub fn top_imbalance(&self) -> Option<f64> {
+        self.top.filter(|(b, a)| b + a > 0.0).map(|(b, a)| (b - a) / (b + a))
+    }
+
     /// BTC about `secs` seconds ago: the close of the last completed minute at or before then, or None when that
     /// minute is missing.
     pub fn close_ago(&self, now: i64, secs: i64) -> Option<f64> {
@@ -230,6 +266,18 @@ pub async fn fetch_minute_closes(client: &reqwest::Client) -> Result<Vec<(i64, f
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flow_signs_trades_by_the_taker() {
+        let mut s = VolState::default();
+        s.push_flow(100, "sell", 2.0, Some((3.0, 1.0)));
+        s.push_flow(110, "buy", 0.5, None);
+        s.push_flow(500, "sell", 1.0, None);
+        assert_eq!(s.flow(500, 60), (1.0, 1.0));
+        s.push_flow(130, "sell", 0.0, None);
+        assert_eq!(s.flow(130, 60), (1.0, 1.0));
+        assert_eq!(s.top_imbalance(), Some(0.5));
+    }
 
     #[test]
     fn close_ago_reads_the_minute_that_ended_by_then() {

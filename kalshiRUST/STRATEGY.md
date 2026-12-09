@@ -988,3 +988,23 @@ Dec 9 23:10 UTC, owner: "go live with real cash, but still keep track of our $10
 leg now takes the same cuts as the paper account: pullback in the last 10 minutes, comeback8 back live in the last 5
 minutes, sure at 2.0 sigmas; hermes and late live as before; the first comeback stays off. The gap rule stays on the
 paper account only (it lost money Dec 1-8 in every setting replayed). LIVE_TRADING=true is set on the VPS.
+
+## Dec 9, late: nothing the bot sees beats Kalshi's price; logging order flow
+
+23:16 UTC, the owner: "improve the bots ability to determine if it will be up or down". Walk-forward by day (each day
+predicted by a model fit only on earlier days; 16 days, 1,240 windows, calls 14 to 5 minutes left): Kalshi's mid alone
+72.4% right, log loss 0.5240. The price recalibrated, plus chart features, plus lag and momentum (its own 30 and 60 s
+change, BTC's 30 s move, the walk against the price), and gradient boosting with time left, distance and hour all scored
+the same or worse (0.525 to 0.537). In the last 90 s the settlement engine also lost to the price. The market is
+calibrated by price and time in both November and December. Report in the project files (kalshirust/predictor-dec9).
+
+23:19 UTC, the owner chose to log new data. Each heartbeat now carries `features`: Coinbase taker flow over 30, 60 and
+300 s (from the ticker channel's maker side and size), Coinbase top-of-book imbalance, and Kalshi contracts within 5c
+of each side's best bid. No rule reads them; they are tested against the price after a few days.
+
+23:25 UTC, the owner: "we need to add more data like VOLUME and buying and selling pressure". Kalshi settles these
+markets on CF Benchmarks' BRTI, the 60 one-second prints of the last minute averaged; BRTI is built from several US
+exchanges' order books (Coinbase, Kraken, Bitstamp, Gemini, LMAX, Bullish, Crypto.com). `src/ext.rs` adds Kraken and
+Bitstamp taker flow and last price, and the Hyperliquid BTC perpetual's taker flow, funding, open interest (and its
+5-minute change) and mark against oracle, to each heartbeat's `features`. Each feed reconnects on its own; none is
+read by a rule.

@@ -14,7 +14,7 @@ use tokio_tungstenite::{connect_async, tungstenite::protocol::Message};
 use analytics::{ExecutionSignal, KalshiBookTop, KxBtc15mEngine};
 use models::{best_edge, clamp_binding, clamp_prob, prob_above, taker_fee, tradable_price, v2_fill_cost, v2_order_terms, Side};
 use paper::{Trade, TradeBook};
-use kalshi_btc_bot::{gold, learn, reconcile, topup, ufc};
+use kalshi_btc_bot::{ext, gold, learn, reconcile, topup, ufc};
 use scanner::ScanConfig;
 use std::collections::VecDeque;
 use supa::Supa;
@@ -2095,6 +2095,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let rules = SHARP_RULES.iter().map(|(rise, lo, hi)| format!("{:.0}c+ into {:.0}-{:.0}c", rise * 100.0, lo * 100.0, hi * 100.0)).collect::<Vec<_>>().join(", ");
     println!("[+] Sharp-rise rules: {} over the prior {} s, checked with {:?} s left, only with BTC's move over the prior {} min and only while that move is under {:.1}% of the strike", rules, SHARP_LOOKBACK_SECS, SHARP_CHECKS_SECS_LEFT, TREND_SECS / 60, TREND_MAX_MOVE * 100.0);
 
+    ext::spawn();
+
     // Coinbase spot: feeds both the watch channel and the tick-vol estimator.
     let (spot_tx, spot_rx) = tokio::sync::watch::channel(0.0_f64);
     {
@@ -2111,7 +2113,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 let f = |k: &str| v[k].as_str().and_then(|s| s.parse::<f64>().ok());
                                 if let Some(p) = f("price") {
                                     let _ = spot_tx.send(p);
-                                    vol.lock().unwrap().push_tick(chrono::Utc::now().timestamp(), p);
+                                    {
+                                        let mut vs = vol.lock().unwrap();
+                                        let now = chrono::Utc::now().timestamp();
+                                        vs.push_tick(now, p);
+                                        vs.push_flow(now, v["side"].as_str().unwrap_or(""), f("last_size").unwrap_or(0.0), f("best_bid_size").zip(f("best_ask_size")));
+                                    }
                                     // Mid of the top of book is the index-like price; the
                                     // exchange timestamp keeps the basis aligned to BRTI's clock.
                                     let mid = match (f("best_bid"), f("best_ask")) {
@@ -2466,6 +2473,17 @@ impl Book {
         levels.iter().rev().find(|(_, q)| **q >= BOOK_MIN_QTY).map(|(k, _)| *k)
     }
 
+    /// Contracts resting within `cents` of the best bid on the YES side and on the NO side; None while not live.
+    fn depth(&self, cents: i64) -> Option<(f64, f64)> {
+        if !self.live {
+            return None;
+        }
+        let near = |levels: &std::collections::BTreeMap<i64, f64>| {
+            Self::best(levels).map_or(0.0, |top| levels.range(top - cents * 100..=top).map(|(_, q)| *q).sum())
+        };
+        Some((near(&self.yes), near(&self.no)))
+    }
+
     /// The YES bid and ask in dollars, in whole cents rounded against the trader (bid down, ask up). The ask is what
     /// the best NO bid leaves. None while the book is not live or a side is empty at a tradable price.
     fn quote(&self) -> Option<(f64, f64)> {
@@ -2476,6 +2494,25 @@ impl Book {
         let ask = ((10_000 - Self::best(&self.no)?) as f64 / 100.0 - 1e-9).ceil() / 100.0;
         (bid > 0.0 && ask < 1.0 && bid < ask).then_some((bid, ask))
     }
+}
+
+/// Dec 9, owner "a" to logging new data: order-flow features on each heartbeat, for a later test of whether they
+/// predict the close better than Kalshi's price. No rule reads them.
+const FEATURE_DEPTH_CENTS: i64 = 5;
+
+fn market_features(v: &vol::VolState, depth: Option<(f64, f64)>, now: i64) -> serde_json::Value {
+    let (net30, vol30) = v.flow(now, 30);
+    let (net60, vol60) = v.flow(now, 60);
+    let (net300, vol300) = v.flow(now, 300);
+    let mut out = json!({
+        "cb_net30": net30, "cb_vol30": vol30, "cb_net60": net60, "cb_vol60": vol60, "cb_net300": net300, "cb_vol300": vol300,
+        "cb_top_imb": v.top_imbalance(),
+        "k_yes_depth5": depth.map(|d| d.0), "k_no_depth5": depth.map(|d| d.1),
+    });
+    if let Some(m) = out.as_object_mut() {
+        ext::add_features(m);
+    }
+    out
 }
 
 fn price_field(msg: &serde_json::Value, dollars: &str, cents: &str) -> Option<f64> {
@@ -3230,6 +3267,7 @@ async fn run_window(
                     "no_ask_cents": no_ask.map(|a| (a * 100.0).round() as i64),
                     "model_prob": p_yes,
                     "chart_prob": gap_p,
+                    "features": market_features(&ctx.vol.lock().unwrap(), book.depth(FEATURE_DEPTH_CENTS), now),
                     "edge_cents": edge.map(|e| e.cents),
                     "side": edge.map(|e| e.side.as_str()),
                     "price_cents": edge.map(|e| (e.price * 100.0).round() as i64),
@@ -4751,6 +4789,7 @@ mod tests {
         assert_eq!(b.quote(), Some((0.54, 0.57)), "the 44c NO bid is gone: 43.5c leaves 56.5c, rounded up to 57c");
         assert!(b.apply(&json!({"type": "orderbook_delta", "seq": 3, "msg": {"price_dollars": "0.5500", "delta_fp": "30.00", "side": "yes"}})));
         assert_eq!(b.quote(), Some((0.55, 0.57)));
+        assert_eq!(b.depth(5), Some((190.5, 10.0)), "YES 50.5c to 55c: 30 + 0.5 + 120 + 40; NO 38.5c to 43.5c: 10");
         assert!(b.apply(&json!({"type": "orderbook_delta", "seq": 5, "msg": {"price_dollars": "0.5500", "delta_fp": "1.00", "side": "yes"}})));
         assert_eq!(b.quote(), None, "a skipped message: the book cannot be trusted, the ticker quote takes over");
     }
