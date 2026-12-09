@@ -950,3 +950,36 @@ HUD scores in a "Chart model" column. Live rules go to paper by `LIVE_TRADING=fa
 the chart says it will win. Each gap entry stakes 20% of the simulated balance at that moment (cash after open trades),
 buys again on the same side every 30 s while the gap holds, and is not held by the simulated daily stop. Other paper
 rules keep their sizes and caps.
+
+## Dec 9: the first paper day, and the gap rule cut back
+
+The $1,000 paper account ended the day at $28.24 (peak $2,288 at 12:30 UTC). The gap rule lost $958.93 on 59 buys in
+21 windows (12 windows won); sure 13 of 15 for -$18.76, hermes 1 of 4 -$3.37, pullback 6 of 7 +$8.46, late 1 of 1.
+Buys every 30 s at 20% of what was left put about 60% of the account on single windows (12:45-13:00 UTC -$1,371).
+Even at equal stakes the gap buys returned -17%.
+
+Replaying the gap model on 1,861 windows (Nov 2-Dec 9 heartbeats; the replay matches the live chart_prob, r = 0.997):
+one bet a window returned +14% in November and -6% Dec 1-8; skipping the first 3 minutes and BTC within $50 of the
+strike did not rescue December. Where the model and Kalshi's mid differed by 8-12c, the result landed about halfway
+in December (model 56%, market 47%, actual 52%) and nearer the model in November. On Dec 9 the live picks were rated
+76% and won 58%.
+
+Owner: "fix all of these", then "remove the rules that failed", "do whatever is best". Paper account only:
+- Simulated account restarts at $1,000 from Dec 10 00:00 UTC (`SIM_START_TS`, HUD `PAPER_START`).
+- Gap: one $10 bet a window, 5 to 12 minutes left, BTC $50+ from the strike, model pulled halfway to the market's mid
+  before the 8c test (`GAP_MARKET_WEIGHT`). Expect a bet or two a week; in the replay this setting made 5 bets in 5 weeks, all won, too few to prove anything.
+- Sure off the simulated account (`SIM_DROPPED_RULES`): a 93-95c buy needs about 94% and its records are 13/15 and
+  22/25, both losing.
+- Kept: hermes (+$232.87 on 63 paper buys since Dec 7, the best record), comeback8 (+$378.17 on 104), pullback (70% won
+  but -6.4% on 227 paper buys, +0.8% on 64 live: not strong enough to raise), late (14 of 14 live, +$6.74).
+
+Follow-up the same evening (owner: "start it back from 1000 right now. fix sure so it wins 95%"): the reset moved to
+Dec 9 23:15 UTC, and sure is back on the paper account at 2.0 engine sigmas past the strike (was 1.2). Heartbeat
+replay, first 93-95c leader quote a window: 1.2 sigmas 93.8% / 94.5% won; 2.0 sigmas 96.1% of 76 (+1.4%) to Nov 27,
+42 of 42 (+5.4%) after. Fewer sure bets, about 3 a day.
+
+Then "hone every rule" ("maximizing wins and minimizing losses"). Only cuts that held on both halves of the $5 paper
+records (Dec 5-9, split at Dec 8 12:00 UTC) went in, on the simulated account: pullback only with 10 minutes or less
+left (10+ minutes lost on both halves, 104 buys, -$91), comeback8 only in the last 5 minutes (made money on both
+halves; 5-10 minutes swung from +554% to -90%). Hermes and late had no slice that held and are unchanged; the $5 paper
+records keep running unfiltered so the cuts can be checked.

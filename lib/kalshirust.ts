@@ -479,9 +479,21 @@ export interface PaperAccount {
   balanceCents: number;
 }
 
+/** The simulated account restarted at $1,000 here (SIM_START_TS on the VPS); older paper trades no longer count. */
+export const PAPER_START = '2026-12-09T23:15:00Z';
+
 /** The simulated account from its trades, newest first as `summarize` returns them. */
 export function paperAccount(events: KalshirustEvent[], now = Date.now()): PaperAccount {
-  const { trades, totals } = summarize(onRecord(events), now);
+  const start = Date.parse(PAPER_START);
+  const ids = new Set(
+    events
+      .filter((e) => e.kind === 'signal' && Date.parse(e.created_at) >= start)
+      .map((e) => e.client_order_id),
+  );
+  const current = events.filter(
+    (e) => (e.kind !== 'signal' && e.kind !== 'settle') || ids.has(e.client_order_id),
+  );
+  const { trades, totals } = summarize(onRecord(current), now);
   const balanceCents = trades.reduce(
     (a, t) => a + (t.pnlCents ?? -((t.costCents ?? 0) + (t.feeCents ?? 0))),
     PAPER_BANKROLL_CENTS,
