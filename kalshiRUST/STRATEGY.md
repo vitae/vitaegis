@@ -945,3 +945,8 @@ trading the gap rule on favourites 50c+ and moving the live rules to paper (real
 since Dec 8). `GAP_*` in `src/main.rs`, rule "gap", simulated account only; heartbeats carry `chart_prob`, which the
 HUD scores in a "Chart model" column. Live rules go to paper by `LIVE_TRADING=false` on the VPS. Bar for real money:
 150 settled gap trades above break-even.
+
+07:58 UTC, the owner: "bet 20% of the maximum value in the paper trade account" and "no cap on trades per window" when
+the chart says it will win. Each gap entry stakes 20% of the simulated balance at that moment (cash after open trades),
+buys again on the same side every 30 s while the gap holds, and is not held by the simulated daily stop. Other paper
+rules keep their sizes and caps.

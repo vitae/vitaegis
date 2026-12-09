@@ -148,6 +148,11 @@ const GAP_MIN_PRICE: f64 = 0.50;
 const GAP_MAX_PRICE: f64 = 0.95;
 const GAP_MIN_SECS_LEFT: f64 = 300.0;
 const GAP_MAX_SECS_LEFT: f64 = 855.0;
+/// Owner, Dec 9 07:58 UTC: "bet 20% of the maximum value in the paper trade account" and "there is no cap on trades per
+/// window". Each gap entry stakes this share of the simulated balance at that moment, buys again on the same side every
+/// `GAP_REPEAT_SECS` while the gap holds, and is not held by the simulated account's daily stop.
+const GAP_STAKE_SHARE: f64 = 0.20;
+const GAP_REPEAT_SECS: i64 = 30;
 /// The comeback idea on paper: the trailing side asking 10c to 49c with 2 to 10 minutes left, when a random walk at
 /// BTC's realized volatility over the last 15 minutes gives it 10c or more above its ask. Backtested Dec 6 against
 /// the 1,591 windows the bot quoted Nov 2 to Dec 6 (Coinbase one-minute candles, $5 a trade, the taker fee):
@@ -2524,7 +2529,8 @@ async fn run_window(
     let mut fav_attempts = 0u32;
     let mut dip_done = false;
     let mut chart_done = false;
-    let mut gap_done = false;
+    let mut gap_last = 0i64;
+    let mut gap_side: Option<Side> = None;
     let mut quote_samples: VecDeque<(i64, f64, f64)> = VecDeque::new();
     if let Some(s) = &ctx.supa {
         let tune = fs::read_to_string(env::var("HERMES_TUNE_PATH").unwrap_or_else(|_| HERMES_TUNE_PATH.into())).ok();
@@ -2941,18 +2947,16 @@ async fn run_window(
         }
 
         // ---- gap slot (simulated account only) ------------------------------------------
-        if !gap_done && leg_on(ctx, true) && (GAP_MIN_SECS_LEFT..=GAP_MAX_SECS_LEFT).contains(&rem) {
+        if now - gap_last >= GAP_REPEAT_SECS && leg_on(ctx, true) && (GAP_MIN_SECS_LEFT..=GAP_MAX_SECS_LEFT).contains(&rem) {
             if let (Some(p_up), Some((bid, ask))) = (gap_p, yes_bid.zip(yes_ask)) {
-                if let Some(edge) = gap_entry(p_up, bid, ask) {
-                    gap_done = true;
-                    let (balance, allowed) = sim_state(ctx).await;
-                    let dollars = live_stake(mode.max_order_dollars, true, ctx.stake_fraction, balance);
+                if let Some(edge) = gap_entry(p_up, bid, ask).filter(|e| gap_side.map_or(true, |s| s == e.side)) {
+                    gap_last = now;
+                    let (balance, _) = sim_state(ctx).await;
+                    let dollars = GAP_STAKE_SHARE * balance;
                     let p_side = match edge.side { Side::Yes => p_up, Side::No => 1.0 - p_up };
-                    let note = format!("gap rule | {:.0}s left | chart {:.0}% against an ask of {:.0}c | BTC {:+.3}% from the strike | sim balance ${:.2}", rem, p_side * 100.0, edge.price * 100.0, (spot / strike - 1.0) * 100.0, balance);
-                    if allowed {
-                        sim_record(ctx, &ticker, strike, close_ts, spot, edge, dollars, "gap", &note).await;
-                    } else {
-                        println!("[SIM] {} | gap {} @ {:.0}c: the simulated account's daily stop is hit", ticker, edge.side.as_str().to_uppercase(), edge.price * 100.0);
+                    let note = format!("gap rule | {:.0}s left | chart {:.0}% against an ask of {:.0}c | BTC {:+.3}% from the strike | stake 20% of sim balance ${:.2}", rem, p_side * 100.0, edge.price * 100.0, (spot / strike - 1.0) * 100.0, balance);
+                    if sim_record(ctx, &ticker, strike, close_ts, spot, edge, dollars, "gap", &note).await {
+                        gap_side = Some(edge.side);
                     }
                 }
             }
