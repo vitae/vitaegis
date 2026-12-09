@@ -1,0 +1,952 @@
+'use client';
+
+// /kalshirust: the bot's HUD. Leads with the paper balance, win rate and profit, then the window
+// now as the gap rule sees it, the chart model against the market, and every trade. Polls
+// /api/kalshirust every second and takes the bot's real-time heartbeat push in between.
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  dollars,
+  LIVE_TOPIC,
+  PAPER_BANKROLL_CENTS,
+  signedDollars,
+  WINDOW_SECS,
+  withLiveQuote,
+  type KalshirustEvent,
+  type PaperAccount,
+  type Summary,
+  type Trade,
+} from '@/lib/kalshirust';
+import {
+  CALL_MINUTES,
+  chartCall,
+  marketCall,
+  outcome,
+  type PredictionWindow,
+} from '@/lib/kalshirust-predictions';
+import {
+  balanceCurve,
+  GAP,
+  gapRead,
+  headToHead,
+  record,
+  ruleBoard,
+  ruleOf,
+  within,
+  type GapRead,
+  type HeadToHead,
+  type TradeRecord,
+} from '@/lib/kalshirust-scoreboard';
+import { ledgerRows } from '@/lib/kalshirust-patterns';
+import { supabaseBrowser } from '@/lib/supabase-browser';
+import kalshiStyles from '../kalshi/kalshi.module.css';
+import { Controls, EMPTY_CONFIG, HostPill, Pill, type Config } from './Board';
+import LiveChart from './LiveChart';
+import { clock, hst, mmss, pct, Section, SubHead, Td, Th, TickerLink, tone, usd } from './ui';
+
+type Payload = Summary & { config: Config; paper?: PaperAccount; generatedAt: string };
+
+const POLL_MS = 1_000;
+const CALLS_MS = 30_000;
+const DAY_MS = 86_400_000;
+const TRADE_ROWS = 30;
+const CYAN = 'text-vitae-cyan';
+
+const NAV = [
+  { id: 'score', title: 'Score' },
+  { id: 'now', title: 'Now' },
+  { id: 'model', title: 'Chart vs market' },
+  { id: 'trades', title: 'Trades' },
+  { id: 'rules', title: 'Rules' },
+];
+
+const upDown = (side: 'yes' | 'no' | null) =>
+  side === 'yes' ? 'UP' : side === 'no' ? 'DOWN' : '—';
+
+export default function Hud() {
+  const [data, setData] = useState<Payload | null>(null);
+  const [error, setError] = useState('');
+  const [now, setNow] = useState(() => Date.now());
+  const pushed = useRef<KalshirustEvent | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch('/api/kalshirust', { cache: 'no-store' });
+      const body = (await res.json()) as Payload & { error?: string };
+      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+      setData(withLiveQuote(body, pushed.current));
+      setError('');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not load the bot log.');
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+    const poll = window.setInterval(() => void load(), POLL_MS);
+    const tick = window.setInterval(() => setNow(Date.now()), 1000);
+    const onVisible = () => document.visibilityState === 'visible' && void load();
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(poll);
+      window.clearInterval(tick);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [load]);
+
+  useEffect(() => {
+    const sb = supabaseBrowser();
+    if (!sb) return;
+    const channel = sb
+      .channel(LIVE_TOPIC)
+      .on('broadcast', { event: 'status' }, ({ payload }) => {
+        const quote = payload as KalshirustEvent;
+        pushed.current = quote;
+        setData((d) => (d ? withLiveQuote(d, quote) : d));
+      })
+      .subscribe();
+    return () => {
+      void sb.removeChannel(channel);
+    };
+  }, []);
+
+  const onChanged = useCallback(
+    async (patch: Partial<Config>) => {
+      setData((d) => (d ? { ...d, config: { ...d.config, ...patch } } : d));
+      await load();
+    },
+    [load],
+  );
+
+  const config = data?.config ?? EMPTY_CONFIG;
+  const status = data?.online ? data.status : null;
+  const paperTrades = useMemo(() => data?.paper?.trades ?? [], [data]);
+  const liveTrades = useMemo(
+    () => (data?.trades ?? []).filter((t) => t.live && t.source !== 'manual'),
+    [data],
+  );
+  const ledger = useMemo(
+    () => (data ? ledgerRows(data.windows.rows, [...liveTrades, ...paperTrades]) : []),
+    [data, liveTrades, paperTrades],
+  );
+  const calls = usePredictionWindows();
+
+  return (
+    <main
+      className={`lens min-h-screen w-full bg-black text-left text-white ${kalshiStyles.numeric}`}
+    >
+      <div className="mx-auto max-w-7xl px-4 pb-28 pt-6 sm:px-6">
+        <header className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-[0.25em] text-vitae-green">
+              Vitaegis · Kalshi · Bitcoin 15 min
+            </p>
+            <h1 className="mt-1 text-3xl font-semibold leading-tight tracking-[0.08em] sm:text-4xl">
+              KALSHIRUST
+            </h1>
+            <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+              <Pill
+                on={!!status}
+                pulse={!!status}
+                label={status ? 'Bot online' : 'Bot offline'}
+                detail={
+                  data?.status
+                    ? `${Math.max(0, Math.round((now - Date.parse(data.status.created_at)) / 1000))}s`
+                    : undefined
+                }
+              />
+              <Pill
+                on={!!status}
+                tone={status?.live ? 'red' : 'amber'}
+                label={status?.live ? 'Real money on' : 'Paper only'}
+                detail={status?.live ? undefined : 'no real orders'}
+              />
+              <Pill on label="Gap rule" detail={`chart ≥ ask + fee + ${GAP.minEdge * 100}¢`} />
+              <HostPill config={data ? data.config : null} now={now} trades={liveTrades} />
+            </div>
+          </div>
+          <Controls config={config} onChanged={onChanged} />
+        </header>
+
+        <nav
+          aria-label="Sections"
+          className="sticky top-0 z-20 -mx-4 mt-5 flex gap-1 overflow-x-auto border-y border-white/10 bg-black/85 px-4 py-2 text-[11px] uppercase tracking-[0.2em] backdrop-blur sm:-mx-6 sm:px-6"
+        >
+          {NAV.map((s, i) => (
+            <a
+              key={s.id}
+              href={`#${s.id}`}
+              className="whitespace-nowrap rounded-md px-3 py-1.5 text-white/60 hover:bg-white/5 hover:text-vitae-green"
+            >
+              <span className="mr-1.5 text-vitae-green">{String(i + 1).padStart(2, '0')}</span>
+              {s.title}
+            </a>
+          ))}
+          <a
+            href="/kalshirust/classic"
+            className="ml-auto whitespace-nowrap rounded-md px-3 py-1.5 text-white/40 hover:text-white"
+          >
+            Classic HUD ↗
+          </a>
+        </nav>
+
+        {data?.liveStop && (
+          <p
+            role="status"
+            className="mt-6 rounded-xl border border-vitae-red/40 bg-vitae-red/10 px-4 py-3 text-sm text-white/85"
+          >
+            {data.liveStop}
+          </p>
+        )}
+        {error && <p className="mt-6 text-sm text-vitae-red">{error}</p>}
+        {!data && !error && <p className="mt-8 text-sm text-white/60">Loading…</p>}
+
+        {data && (
+          <>
+            <Score
+              paper={data.paper ?? null}
+              paperTrades={paperTrades}
+              liveTrades={liveTrades}
+              since={config.shownSince ?? null}
+              now={now}
+            />
+
+            <Section
+              id="now"
+              index="02"
+              title="The window now"
+              note="What the gap rule sees this second: the chart model's chance against Kalshi's price, and whether that clears the bar to bet."
+            >
+              <NowPanel status={status} trades={[...paperTrades, ...liveTrades]} now={now} />
+              <div className="mt-4">
+                <LiveChart status={status} ledger={ledger} trades={liveTrades} now={now} />
+              </div>
+            </Section>
+
+            <Section
+              id="model"
+              index="03"
+              title="Chart model vs market"
+              note="Every minute from 14 to 5 minutes left in every window, the chart model's UP or DOWN call and the market favourite's, scored on how the window settled. The gap rule only pays if the chart model is right where the two disagree."
+            >
+              <ModelVsMarket windows={calls.windows} asOf={calls.asOf} problem={calls.problem} />
+            </Section>
+
+            <Section
+              id="trades"
+              index="04"
+              title="Trades"
+              note="Every bot trade, newest first. Paper trades are cyan; real-money trades are white. Your own hand bets on Kalshi are left out."
+            >
+              <TradeList trades={[...paperTrades, ...liveTrades]} now={now} />
+            </Section>
+
+            <Section
+              id="rules"
+              index="05"
+              title="Rules scoreboard"
+              note="Each rule's record on each account, most profitable first."
+            >
+              <RuleTable trades={[...paperTrades, ...liveTrades]} />
+            </Section>
+          </>
+        )}
+
+        <p className="mt-14 border-t border-white/10 pt-4 text-xs text-white/35">
+          Bot heartbeat pushed live, page refreshed every second. Bitcoin from Coinbase. Times are
+          Honolulu. Older panels (pattern lab, Hermes, research) are on the{' '}
+          <a href="/kalshirust/classic" className="underline decoration-white/25 hover:text-white">
+            classic HUD
+          </a>
+          .
+        </p>
+      </div>
+    </main>
+  );
+}
+
+function usePredictionWindows() {
+  const [windows, setWindows] = useState<PredictionWindow[] | null>(null);
+  const [asOf, setAsOf] = useState<string | null>(null);
+  const [problem, setProblem] = useState('');
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const res = await fetch('/api/kalshirust/predictions');
+        const body = (await res.json()) as {
+          windows: PredictionWindow[];
+          asOf: string;
+          error?: string;
+        };
+        if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+        if (cancelled) return;
+        setWindows(body.windows);
+        setAsOf(body.asOf);
+        setProblem('');
+      } catch (e) {
+        if (!cancelled) setProblem(e instanceof Error ? e.message : 'Could not load the calls.');
+      }
+    };
+    void load();
+    const timer = window.setInterval(() => void load(), CALLS_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+  return { windows, asOf, problem };
+}
+
+// ---------------------------------------------------------------------------
+// 01 Score
+// ---------------------------------------------------------------------------
+
+function Score({
+  paper,
+  paperTrades,
+  liveTrades,
+  since,
+  now,
+}: {
+  paper: PaperAccount | null;
+  paperTrades: Trade[];
+  liveTrades: Trade[];
+  since: string | null;
+  now: number;
+}) {
+  const all = record(paperTrades);
+  const gap = record(paperTrades.filter((t) => ruleOf(t) === 'gap'));
+  const day = record(within(paperTrades, DAY_MS, now));
+  const live = record(liveTrades);
+  const curve = useMemo(() => balanceCurve(paperTrades, PAPER_BANKROLL_CENTS), [paperTrades]);
+  const value = PAPER_BANKROLL_CENTS + all.pnlCents;
+  const cash = paper?.balanceCents ?? value;
+
+  return (
+    <section id="score" aria-label="Score" className="mt-6 scroll-mt-20">
+      <div className="grid gap-3 lg:grid-cols-[1.4fr_1fr_1fr]">
+        <div className="glass-panel relative overflow-hidden rounded-2xl p-5 shadow-[0_0_40px_rgba(0,255,255,0.12)]">
+          <p className="text-[11px] uppercase tracking-[0.2em] text-vitae-cyan/80">
+            Paper account · started at {dollars(PAPER_BANKROLL_CENTS)}
+          </p>
+          <p
+            className={`mt-2 text-4xl font-semibold sm:text-5xl ${CYAN} [text-shadow:0_0_18px_rgba(0,255,255,0.55)]`}
+          >
+            {usd(value / 100)}
+          </p>
+          <p className="mt-1 text-sm">
+            <span className={tone(all.pnlCents)}>{signedDollars(all.pnlCents)}</span>
+            <span className="text-white/60">
+              {' '}
+              ({all.pnlCents >= 0 ? '+' : '−'}
+              {((Math.abs(all.pnlCents) / PAPER_BANKROLL_CENTS) * 100).toFixed(1)}%) since start
+              {all.open > 0
+                ? ` · ${dollars(cash)} cash, ${dollars(value - cash)} riding on ${all.open} open`
+                : ''}
+            </span>
+          </p>
+          <Sparkline points={curve} start={PAPER_BANKROLL_CENTS} />
+        </div>
+
+        <BigStat
+          label="Win rate · paper"
+          value={pct(all.winRate)}
+          valueClass={
+            all.winRate == null
+              ? 'text-white/60'
+              : all.winRate >= 0.7
+                ? 'text-vitae-green'
+                : all.winRate >= 0.5
+                  ? 'text-white'
+                  : 'text-vitae-red'
+          }
+          lines={[
+            <WinLoss key="wl" r={all} />,
+            <span key="gap">
+              Gap rule{' '}
+              {gap.settled ? `${pct(gap.winRate)} · ${gap.wins}–${gap.losses}` : 'no trades yet'}
+            </span>,
+            <span key="day">
+              Last 24 h {day.settled ? `${pct(day.winRate)} · ${day.wins}–${day.losses}` : '—'}
+            </span>,
+          ]}
+        />
+
+        <BigStat
+          label="Profit · paper, after fees"
+          value={signedDollars(all.pnlCents)}
+          valueClass={tone(all.settled ? all.pnlCents : null)}
+          lines={[
+            <span key="day">
+              Last 24 h <span className={tone(day.pnlCents)}>{signedDollars(day.pnlCents)}</span>
+            </span>,
+            <span key="avg">
+              Avg win <span className="text-vitae-green">{signedDollars(all.avgWinCents)}</span> ·
+              avg loss <span className="text-vitae-red">{signedDollars(all.avgLossCents)}</span>
+            </span>,
+            <span key="open">
+              {all.open} open · {all.trades} trades
+            </span>,
+          ]}
+        />
+      </div>
+
+      <div className="glass-panel mt-3 flex flex-wrap items-center gap-x-6 gap-y-1 rounded-xl px-4 py-3 text-sm">
+        <span className="text-[11px] uppercase tracking-[0.2em] text-white/60">Real money</span>
+        <span>
+          <WinLoss r={live} />
+        </span>
+        <span className="text-white/60">
+          P&amp;L{' '}
+          <span className={tone(live.settled ? live.pnlCents : null)}>
+            {signedDollars(live.pnlCents)}
+          </span>
+        </span>
+        <span className="text-white/60">bot trades since {hst(since)}</span>
+      </div>
+    </section>
+  );
+}
+
+function WinLoss({ r }: { r: TradeRecord }) {
+  return (
+    <span>
+      <span className="text-vitae-green">{r.wins} won</span>
+      <span className="text-white/40"> · </span>
+      <span className="text-vitae-red">{r.losses} lost</span>
+    </span>
+  );
+}
+
+function BigStat({
+  label,
+  value,
+  valueClass,
+  lines,
+}: {
+  label: string;
+  value: string;
+  valueClass: string;
+  lines: React.ReactNode[];
+}) {
+  return (
+    <div className="glass-panel rounded-2xl p-5">
+      <p className="text-[11px] uppercase tracking-[0.2em] text-white/60">{label}</p>
+      <p className={`mt-2 text-4xl font-semibold sm:text-5xl ${valueClass}`}>{value}</p>
+      <div className="mt-2 space-y-0.5 text-sm text-white/70">
+        {lines.map((l, i) => (
+          <p key={i}>{l}</p>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Sparkline({ points, start }: { points: { t: number; cents: number }[]; start: number }) {
+  const W = 400;
+  const H = 56;
+  if (points.length < 2) {
+    return (
+      <p className="mt-4 text-xs text-white/40">
+        The balance line starts once the paper account has two settled trades.
+      </p>
+    );
+  }
+  const values = [start, ...points.map((p) => p.cents)];
+  const lo = Math.min(...values);
+  const hi = Math.max(...values);
+  const y = (c: number) => H - 4 - ((c - lo) / Math.max(1, hi - lo)) * (H - 8);
+  const x = (i: number) => (i / (values.length - 1)) * W;
+  const d = values.map((c, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(c).toFixed(1)}`).join('');
+  return (
+    <svg
+      viewBox={`0 0 ${W} ${H}`}
+      preserveAspectRatio="none"
+      className="mt-4 h-14 w-full"
+      role="img"
+      aria-label="Paper balance after each settled trade"
+    >
+      <line
+        x1={0}
+        x2={W}
+        y1={y(start)}
+        y2={y(start)}
+        stroke="rgba(255,255,255,0.15)"
+        strokeDasharray="4 4"
+      />
+      <path d={d} fill="none" stroke="#00ffff" strokeWidth={2} vectorEffect="non-scaling-stroke" />
+    </svg>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 02 The window now
+// ---------------------------------------------------------------------------
+
+function NowPanel({
+  status,
+  trades,
+  now,
+}: {
+  status: Summary['status'];
+  trades: Trade[];
+  now: number;
+}) {
+  if (!status) {
+    return (
+      <div className="glass-panel rounded-2xl p-5 text-sm text-white/60">
+        No heartbeat from the bot in the last 90 seconds.
+      </div>
+    );
+  }
+  const closeMs = status.close_time ? Date.parse(status.close_time) : null;
+  const left = closeMs != null ? Math.max(0, Math.round((closeMs - now) / 1000)) : null;
+  const into = left != null ? Math.min(WINDOW_SECS, WINDOW_SECS - left) : null;
+  const gap = gapRead(status);
+  const diff = status.spot != null && status.strike != null ? status.spot - status.strike : null;
+  const upMid =
+    status.yes_bid_cents != null && status.yes_ask_cents != null
+      ? (status.yes_bid_cents + status.yes_ask_cents) / 2
+      : null;
+  const here = trades.filter((t) => t.ticker === status.ticker);
+
+  return (
+    <div className="grid gap-3 lg:grid-cols-[1fr_1.3fr]">
+      <div className="glass-panel rounded-2xl p-5">
+        <div className="flex items-baseline justify-between gap-3">
+          <p className="text-[11px] uppercase tracking-[0.2em] text-white/60">
+            {status.ticker ? <TickerLink ticker={status.ticker} /> : 'Window'}
+          </p>
+          <p className="text-3xl font-semibold tabular-nums">{left != null ? mmss(left) : '—'}</p>
+        </div>
+        <WindowBar into={into} />
+        <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
+          <Fact label="BTC">{usd(status.spot)}</Fact>
+          <Fact label="Strike">
+            {usd(status.strike)}{' '}
+            {diff != null && (
+              <span className={diff >= 0 ? 'text-vitae-green' : 'text-vitae-red'}>
+                {diff >= 0 ? '▲' : '▼'} {usd(Math.abs(diff))}
+              </span>
+            )}
+          </Fact>
+          <Fact label="Market says UP">
+            {upMid != null ? `${upMid.toFixed(0)}%` : '—'}
+            <span className="text-white/50">
+              {' '}
+              · UP {status.yes_ask_cents ?? '—'}¢ / DOWN {status.no_ask_cents ?? '—'}¢
+            </span>
+          </Fact>
+          <Fact label="Chart model says UP">
+            <span className={CYAN}>{status.chart_prob != null ? pct(status.chart_prob) : '—'}</span>
+          </Fact>
+        </dl>
+        {here.length > 0 && (
+          <p className="mt-4 text-xs text-white/60">
+            In this window:{' '}
+            {here.map((t) => (
+              <span key={t.id} className={t.live ? 'text-white' : CYAN}>
+                {upDown(t.side)} {t.count}× at {t.priceCents}¢ ({ruleOf(t)}){' '}
+              </span>
+            ))}
+          </p>
+        )}
+      </div>
+      <GapVerdict gap={gap} secondsLeft={left} />
+    </div>
+  );
+}
+
+const Fact = ({ label, children }: { label: string; children: React.ReactNode }) => (
+  <div>
+    <dt className="text-[10px] uppercase tracking-[0.18em] text-white/50">{label}</dt>
+    <dd className="mt-0.5 font-semibold">{children}</dd>
+  </div>
+);
+
+/** The 15 minutes as a bar, with the gap rule's 14-to-5-minutes-left betting zone marked. */
+function WindowBar({ into }: { into: number | null }) {
+  const zoneFrom = ((WINDOW_SECS - GAP.maxSecsLeft) / WINDOW_SECS) * 100;
+  const zoneTo = ((WINDOW_SECS - GAP.minSecsLeft) / WINDOW_SECS) * 100;
+  return (
+    <div className="mt-3">
+      <div className="relative h-2 overflow-hidden rounded-full bg-white/10">
+        <div
+          className="absolute inset-y-0 bg-vitae-cyan/20"
+          style={{ left: `${zoneFrom}%`, width: `${zoneTo - zoneFrom}%` }}
+        />
+        {into != null && (
+          <div
+            className="absolute inset-y-0 left-0 bg-vitae-green/70"
+            style={{ width: `${(into / WINDOW_SECS) * 100}%` }}
+          />
+        )}
+      </div>
+      <div className="mt-1 flex justify-between text-[10px] uppercase tracking-[0.15em] text-white/40">
+        <span>open</span>
+        <span className="text-vitae-cyan/70">bets 14 → 5 min left</span>
+        <span>close</span>
+      </div>
+    </div>
+  );
+}
+
+function GapVerdict({ gap, secondsLeft }: { gap: GapRead | null; secondsLeft: number | null }) {
+  const bar = GAP.minEdge * 100;
+  let headline: string;
+  let detail: string;
+  let box = 'border-white/10';
+  let headClass = 'text-white/70';
+  if (!gap) {
+    headline = 'Waiting for the chart model';
+    detail =
+      secondsLeft != null && (secondsLeft > GAP.maxSecsLeft || secondsLeft < GAP.minSecsLeft)
+        ? 'The chart model reads from 14 to 5 minutes left; outside that the gap rule sits out.'
+        : 'No chart reading on the latest heartbeat yet.';
+  } else if (gap.buys) {
+    headline = `BUY ${upDown(gap.side)} at ${gap.askCents}¢`;
+    detail = `Chart model gives ${upDown(gap.side)} ${pct(gap.side === 'yes' ? gap.pUp : 1 - gap.pUp)}, ${gap.edgeCents.toFixed(1)}¢ over the price after the fee (bar ${bar}¢). Paper stake: ${GAP.stakeShare * 100}% of the balance, again every 30 s while the gap holds.`;
+    box = 'border-vitae-cyan/60 shadow-[0_0_30px_rgba(0,255,255,0.25)]';
+    headClass = `${CYAN} [text-shadow:0_0_14px_rgba(0,255,255,0.6)]`;
+  } else {
+    headline = 'Skip';
+    const why = !gap.inTime
+      ? 'outside 14 to 5 minutes left'
+      : !gap.inBand
+        ? `${upDown(gap.side)} at ${gap.askCents}¢ is not a 50–95¢ favourite`
+        : `best gap is ${gap.edgeCents >= 0 ? '+' : '−'}${Math.abs(gap.edgeCents).toFixed(1)}¢ on ${upDown(gap.side)}, under the ${bar}¢ bar`;
+    detail = `No bet: ${why}.`;
+  }
+  const meter = gap ? Math.max(0, Math.min(1, (gap.edgeCents + bar) / (bar * 3))) : 0;
+  return (
+    <div className={`glass-panel flex flex-col justify-between rounded-2xl border p-5 ${box}`}>
+      <div>
+        <p className="text-[11px] uppercase tracking-[0.2em] text-white/60">Gap rule right now</p>
+        <p className={`mt-2 text-3xl font-semibold sm:text-4xl ${headClass}`}>{headline}</p>
+        <p className="mt-2 max-w-xl text-sm leading-relaxed text-white/70">{detail}</p>
+      </div>
+      <div className="mt-5">
+        <div className="relative h-3 rounded-full bg-white/10">
+          <div
+            className={`absolute inset-y-0 left-0 rounded-full ${gap?.buys ? 'bg-vitae-cyan' : 'bg-white/40'}`}
+            style={{ width: `${meter * 100}%` }}
+          />
+          <div className="absolute inset-y-[-4px] w-0.5 bg-vitae-cyan" style={{ left: '66.67%' }} />
+        </div>
+        <div className="mt-1 flex justify-between text-[10px] uppercase tracking-[0.15em] text-white/40">
+          <span>−{bar}¢</span>
+          <span>0</span>
+          <span className="text-vitae-cyan/80">bet at +{bar}¢</span>
+          <span>+{bar * 2}¢</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 03 Chart model vs market
+// ---------------------------------------------------------------------------
+
+function ModelVsMarket({
+  windows,
+  asOf,
+  problem,
+}: {
+  windows: PredictionWindow[] | null;
+  asOf: string | null;
+  problem: string;
+}) {
+  const since = asOf ? Date.parse(asOf) - DAY_MS : 0;
+  const week = useMemo(() => (windows ? headToHead(windows) : null), [windows]);
+  const day = useMemo(() => (windows ? headToHead(windows, since) : null), [windows, since]);
+  if (problem) return <p className="text-sm text-vitae-red">{problem}</p>;
+  if (!windows || !week || !day) return <p className="text-sm text-white/60">Loading the calls…</p>;
+  const recent = windows.slice(0, 12);
+  return (
+    <div className="space-y-3">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Duel title="Last 24 hours" h={day} />
+        <Duel title="Last 7 days" h={week} />
+      </div>
+      <div className="glass-panel overflow-x-auto rounded-2xl p-4">
+        <SubHead>Last 12 windows · chart model (top) and market (bottom) each minute</SubHead>
+        <table className="mt-2 w-full min-w-[640px] border-separate border-spacing-1 text-center text-xs">
+          <thead className="text-[10px] uppercase tracking-[0.12em] text-white/50">
+            <tr>
+              <th className="text-left font-medium">Closes</th>
+              {CALL_MINUTES.map((m) => (
+                <th key={m} className="font-medium">
+                  {m}m
+                </th>
+              ))}
+              <th className="font-medium">Result</th>
+            </tr>
+          </thead>
+          <tbody>
+            {recent.map((w) => {
+              const truth = outcome(w);
+              const cell = (call: 'up' | 'down' | null) =>
+                !call
+                  ? 'bg-white/[0.03] text-white/25'
+                  : !truth
+                    ? 'bg-white/[0.06] text-white'
+                    : call === truth
+                      ? 'bg-vitae-green/20 text-vitae-green'
+                      : 'bg-vitae-red/20 text-vitae-red';
+              const arrow = (call: 'up' | 'down' | null) =>
+                call === 'up' ? '▲' : call === 'down' ? '▼' : '·';
+              return (
+                <tr key={w.ticker}>
+                  <td className="whitespace-nowrap text-left text-white/70">
+                    {w.closeTime ? clock(Date.parse(w.closeTime)) : '—'}
+                  </td>
+                  {CALL_MINUTES.map((m) => {
+                    const c = chartCall(w.calls[m]);
+                    const k = marketCall(w.calls[m]);
+                    return (
+                      <td key={m} className="p-0">
+                        <div className={`rounded-t-md py-0.5 ${cell(c)}`}>{arrow(c)}</div>
+                        <div className={`mt-px rounded-b-md py-0.5 opacity-70 ${cell(k)}`}>
+                          {arrow(k)}
+                        </div>
+                      </td>
+                    );
+                  })}
+                  <td className="whitespace-nowrap font-semibold">
+                    {truth ? (truth === 'up' ? '▲ UP' : '▼ DOWN') : 'open'}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        <p className="mt-2 text-[11px] text-white/50">
+          Calls are read at each whole minute from 14 to 5 minutes left. Updated {hst(asOf)}.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function Duel({ title, h }: { title: string; h: HeadToHead }) {
+  const lead = h.chartPct != null && h.marketPct != null ? (h.chartPct - h.marketPct) * 100 : null;
+  return (
+    <div className="glass-panel rounded-2xl p-5">
+      <div className="flex items-baseline justify-between">
+        <p className="text-[11px] uppercase tracking-[0.2em] text-white/60">{title}</p>
+        <p className="text-xs text-white/50">
+          {h.calls ? `${h.calls} calls · ${h.windows} windows` : 'no chart calls yet'}
+        </p>
+      </div>
+      <div className="mt-3 space-y-2">
+        <Bar label="Chart model" value={h.chartPct} className="bg-vitae-cyan" text={CYAN} />
+        <Bar label="Market" value={h.marketPct} className="bg-white/50" text="text-white" />
+      </div>
+      <p className="mt-3 text-sm text-white/70">
+        {lead == null ? (
+          'The bot started writing chart-model calls on Dec 9; this fills in as windows settle.'
+        ) : (
+          <>
+            Chart model{' '}
+            <span className={tone(Math.round(lead * 10))}>
+              {lead >= 0 ? '+' : '−'}
+              {Math.abs(lead).toFixed(1)} pts
+            </span>{' '}
+            vs market. Where they disagreed ({h.disagreed}), the chart model was right{' '}
+            {h.disagreed ? pct(h.chartWonDisagreements / h.disagreed) : '—'}.
+          </>
+        )}
+      </p>
+    </div>
+  );
+}
+
+function Bar({
+  label,
+  value,
+  className,
+  text,
+}: {
+  label: string;
+  value: number | null;
+  className: string;
+  text: string;
+}) {
+  return (
+    <div className="grid grid-cols-[7rem_1fr_3.5rem] items-center gap-3 text-sm">
+      <span className="text-white/70">{label}</span>
+      <div className="h-2.5 rounded-full bg-white/10">
+        <div
+          className={`h-full rounded-full ${className}`}
+          style={{ width: `${(value ?? 0) * 100}%` }}
+        />
+      </div>
+      <span className={`text-right font-semibold ${text}`}>{pct(value, 1)}</span>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 04 Trades and 05 Rules
+// ---------------------------------------------------------------------------
+
+type Filter = 'all' | 'paper' | 'live' | 'gap';
+const FILTERS: Record<Filter, string> = {
+  all: 'All',
+  gap: 'Gap rule',
+  paper: 'Paper',
+  live: 'Real money',
+};
+
+function TradeList({ trades, now }: { trades: Trade[]; now: number }) {
+  const [filter, setFilter] = useState<Filter>('all');
+  const rows = trades
+    .filter((t) =>
+      filter === 'paper'
+        ? !t.live
+        : filter === 'live'
+          ? t.live
+          : filter === 'gap'
+            ? ruleOf(t) === 'gap'
+            : true,
+    )
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+    .slice(0, TRADE_ROWS);
+  return (
+    <div className="glass-panel overflow-hidden rounded-2xl">
+      <div className="flex flex-wrap gap-1 border-b border-white/10 p-3 text-[11px] uppercase tracking-[0.18em]">
+        {(['all', 'gap', 'paper', 'live'] as Filter[]).map((f) => (
+          <button
+            key={f}
+            type="button"
+            onClick={() => setFilter(f)}
+            aria-pressed={filter === f}
+            className={`rounded-md px-3 py-1.5 ${filter === f ? 'bg-white/10 text-vitae-green' : 'text-white/60 hover:text-white'}`}
+          >
+            {FILTERS[f]}
+          </button>
+        ))}
+      </div>
+      {rows.length === 0 ? (
+        <p className="p-5 text-sm text-white/60">
+          No trades here yet. The gap rule bets only when the chart model clears the bar, so quiet
+          stretches are expected.
+        </p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[760px] text-sm">
+            <thead className="text-left text-[10px] uppercase tracking-[0.15em] text-white/50">
+              <tr>
+                <Th>Bought</Th>
+                <Th>Window</Th>
+                <Th>Rule</Th>
+                <Th>Bet</Th>
+                <Th right>Price</Th>
+                <Th right>Stake</Th>
+                <Th right>Result</Th>
+                <Th right>P&amp;L</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((t) => {
+                const won = t.pnlCents != null ? t.pnlCents > 0 : null;
+                const left = t.closeTime
+                  ? Math.round((Date.parse(t.closeTime) - now) / 1000)
+                  : null;
+                return (
+                  <tr key={t.id} className="border-t border-white/5">
+                    <Td className="text-white/70">{hst(t.at, true)}</Td>
+                    <Td>
+                      <TickerLink ticker={t.ticker} />
+                    </Td>
+                    <Td className={t.live ? 'text-white' : CYAN}>
+                      {ruleOf(t)}
+                      <span className="ml-2 text-[10px] uppercase tracking-[0.15em] opacity-60">
+                        {t.live ? 'real' : 'paper'}
+                      </span>
+                    </Td>
+                    <Td className="font-semibold">
+                      {t.side === 'yes' ? '▲ ' : '▼ '}
+                      {upDown(t.side)}
+                    </Td>
+                    <Td right>{t.priceCents != null ? `${t.priceCents}¢` : '—'}</Td>
+                    <Td right className={t.live ? '' : CYAN}>
+                      {dollars((t.costCents ?? 0) + (t.feeCents ?? 0))}
+                    </Td>
+                    <Td right>
+                      {won == null ? (
+                        <span className="text-white/60">
+                          open{left != null && left > 0 ? ` · ${mmss(left)}` : ''}
+                        </span>
+                      ) : (
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-xs font-semibold ${won ? 'bg-vitae-green/15 text-vitae-green' : 'bg-vitae-red/15 text-vitae-red'}`}
+                        >
+                          {won ? 'WON' : 'LOST'}
+                        </span>
+                      )}
+                    </Td>
+                    <Td right className={`font-semibold ${tone(t.pnlCents)}`}>
+                      {t.pnlCents == null ? '—' : signedDollars(t.pnlCents)}
+                    </Td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RuleTable({ trades }: { trades: Trade[] }) {
+  const rows = useMemo(() => ruleBoard(trades), [trades]);
+  if (rows.length === 0)
+    return (
+      <p className="text-sm text-white/60">No rule has traded since the HUD was last reset.</p>
+    );
+  return (
+    <div className="glass-panel overflow-x-auto rounded-2xl">
+      <table className="w-full min-w-[640px] text-sm">
+        <thead className="text-left text-[10px] uppercase tracking-[0.15em] text-white/50">
+          <tr>
+            <Th>Rule</Th>
+            <Th>Account</Th>
+            <Th right>Trades</Th>
+            <Th right>Won · lost</Th>
+            <Th right>Win rate</Th>
+            <Th right>P&amp;L</Th>
+            <Th right>Avg win · loss</Th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={`${r.paper}-${r.rule}`} className="border-t border-white/5">
+              <Td className={`font-semibold ${r.paper ? CYAN : 'text-white'}`}>{r.rule}</Td>
+              <Td className="text-white/60">{r.paper ? 'paper' : 'real'}</Td>
+              <Td right>
+                {r.trades}
+                {r.open ? <span className="text-white/50"> ({r.open} open)</span> : null}
+              </Td>
+              <Td right>
+                <span className="text-vitae-green">{r.wins}</span>
+                <span className="text-white/40"> · </span>
+                <span className="text-vitae-red">{r.losses}</span>
+              </Td>
+              <Td right>{pct(r.winRate)}</Td>
+              <Td right className={`font-semibold ${tone(r.settled ? r.pnlCents : null)}`}>
+                {signedDollars(r.pnlCents)}
+              </Td>
+              <Td right className="text-white/60">
+                {signedDollars(r.avgWinCents)} · {signedDollars(r.avgLossCents)}
+              </Td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}

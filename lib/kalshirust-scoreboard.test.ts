@@ -1,0 +1,104 @@
+import { describe, expect, it } from 'vitest';
+import type { Trade } from './kalshirust';
+import type { PredictionWindow } from './kalshirust-predictions';
+import {
+  balanceCurve,
+  gapRead,
+  headToHead,
+  record,
+  ruleBoard,
+  ruleOf,
+} from './kalshirust-scoreboard';
+
+const trade = (over: Partial<Trade>): Trade =>
+  ({
+    id: Math.random().toString(36),
+    slot: 'other',
+    at: '2026-12-09T08:00:00Z',
+    live: false,
+    note: 'gap rule | 600s left',
+    costCents: 100,
+    feeCents: 2,
+    pnlCents: null,
+    settledAt: null,
+    ...over,
+  }) as Trade;
+
+describe('ruleOf', () => {
+  it('reads the rule from the note', () => {
+    expect(ruleOf(trade({ note: 'gap rule | 600s left' }))).toBe('gap');
+    expect(ruleOf(trade({ note: 'paper hermes | tune x' }))).toBe('hermes');
+    expect(ruleOf(trade({ note: 'late | 95s left' }))).toBe('late');
+    expect(ruleOf(trade({ note: null, slot: 'fav' }))).toBe('fav');
+  });
+});
+
+describe('record and ruleBoard', () => {
+  const ts = [
+    trade({ pnlCents: 50, settledAt: '2026-12-09T08:15:00Z' }),
+    trade({ pnlCents: -100, settledAt: '2026-12-09T08:30:00Z' }),
+    trade({ pnlCents: 30, settledAt: '2026-12-09T08:45:00Z' }),
+    trade({}),
+    trade({ live: true, note: 'late | x', pnlCents: 5, settledAt: '2026-12-09T08:45:00Z' }),
+  ];
+  it('counts wins, losses, open trades and profit', () => {
+    const r = record(ts.slice(0, 4));
+    expect(r).toMatchObject({ trades: 4, open: 1, wins: 2, losses: 1, pnlCents: -20 });
+    expect(r.winRate).toBeCloseTo(2 / 3);
+    expect(r.avgWinCents).toBe(40);
+  });
+  it('splits rules by account, best profit first', () => {
+    const board = ruleBoard(ts);
+    expect(board.map((b) => [b.rule, b.paper])).toEqual([
+      ['late', false],
+      ['gap', true],
+    ]);
+  });
+  it('draws the balance from the start', () => {
+    expect(balanceCurve(ts.slice(0, 3), 100000).map((p) => p.cents)).toEqual([
+      100050, 99950, 99980,
+    ]);
+  });
+});
+
+describe('gapRead', () => {
+  const s = { yes_bid_cents: 59, yes_ask_cents: 60, seconds_to_close: 600 };
+  it('buys a favourite the chart rates 8c over the ask plus fee', () => {
+    const g = gapRead({ ...s, chart_prob: 0.72 });
+    expect(g).toMatchObject({ side: 'yes', askCents: 60, buys: true });
+    expect(g?.edgeCents).toBeCloseTo((0.72 - 0.6 - 0.07 * 0.6 * 0.4) * 100);
+  });
+  it('skips under the bar, outside the time, or with no chart reading', () => {
+    expect(gapRead({ ...s, chart_prob: 0.66 })?.buys).toBe(false);
+    expect(gapRead({ ...s, chart_prob: 0.8, seconds_to_close: 200 })?.buys).toBe(false);
+    expect(gapRead({ ...s, chart_prob: null })).toBeNull();
+  });
+  it('reads the DOWN side from the yes bid', () => {
+    const g = gapRead({
+      yes_bid_cents: 30,
+      yes_ask_cents: 31,
+      seconds_to_close: 600,
+      chart_prob: 0.15,
+    });
+    expect(g).toMatchObject({ side: 'no', askCents: 70, buys: true });
+  });
+});
+
+describe('headToHead', () => {
+  const w = (result: 'yes' | 'no', c: number, mid: number): PredictionWindow => ({
+    ticker: `${result}${c}${mid}`,
+    closeTime: '2026-12-09T08:00:00Z',
+    result,
+    calls: { 10: { p: 0.5, c, bid: mid - 1, ask: mid + 1, spot: null, strike: null } },
+  });
+  it('scores the chart model and the market on the same calls', () => {
+    const h = headToHead([w('yes', 0.7, 40), w('no', 0.3, 60), w('yes', 0.6, 60)]);
+    expect(h).toMatchObject({
+      calls: 3,
+      chartRight: 3,
+      marketRight: 1,
+      disagreed: 2,
+      chartWonDisagreements: 2,
+    });
+  });
+});
