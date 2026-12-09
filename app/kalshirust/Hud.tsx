@@ -9,6 +9,7 @@ import {
   dollars,
   LIVE_TOPIC,
   PAPER_BANKROLL_CENTS,
+  PAPER_START,
   signedDollars,
   WINDOW_SECS,
   withLiveQuote,
@@ -161,7 +162,11 @@ export default function Hud() {
                 label={status?.live ? 'Real money on' : 'Paper only'}
                 detail={status?.live ? undefined : 'no real orders'}
               />
-              <Pill on label="Gap rule" detail={`chart ≥ ask + fee + ${GAP.minEdge * 100}¢`} />
+              <Pill
+                on
+                label="Gap rule"
+                detail={`$${GAP.stakeDollars} when the chart beats the price by ${GAP.minEdge * 100}¢`}
+              />
               <HostPill config={data ? data.config : null} now={now} trades={liveTrades} />
             </div>
           </div>
@@ -328,7 +333,7 @@ function Score({
       <div className="grid gap-3 lg:grid-cols-[1.4fr_1fr_1fr]">
         <div className="glass-panel relative overflow-hidden rounded-2xl p-5 shadow-[0_0_40px_rgba(0,255,255,0.12)]">
           <p className="text-[11px] uppercase tracking-[0.2em] text-vitae-cyan/80">
-            Paper account · started at {dollars(PAPER_BANKROLL_CENTS)}
+            Paper account · {dollars(PAPER_BANKROLL_CENTS)} from {hst(PAPER_START)}
           </p>
           <p
             className={`mt-2 text-4xl font-semibold sm:text-5xl ${CYAN} [text-shadow:0_0_18px_rgba(0,255,255,0.55)]`}
@@ -553,7 +558,11 @@ function NowPanel({
           </p>
         )}
       </div>
-      <GapVerdict gap={gap} secondsLeft={left} />
+      <GapVerdict
+        gap={gap}
+        secondsLeft={left}
+        betThisWindow={here.some((t) => !t.live && ruleOf(t) === 'gap')}
+      />
     </div>
   );
 }
@@ -565,7 +574,7 @@ const Fact = ({ label, children }: { label: string; children: React.ReactNode })
   </div>
 );
 
-/** The 15 minutes as a bar, with the gap rule's 14-to-5-minutes-left betting zone marked. */
+/** The 15 minutes as a bar, with the gap rule's 12-to-5-minutes-left betting zone marked. */
 function WindowBar({ into }: { into: number | null }) {
   const zoneFrom = ((WINDOW_SECS - GAP.maxSecsLeft) / WINDOW_SECS) * 100;
   const zoneTo = ((WINDOW_SECS - GAP.minSecsLeft) / WINDOW_SECS) * 100;
@@ -585,14 +594,22 @@ function WindowBar({ into }: { into: number | null }) {
       </div>
       <div className="mt-1 flex justify-between text-[10px] uppercase tracking-[0.15em] text-white/40">
         <span>open</span>
-        <span className="text-vitae-cyan/70">bets 14 → 5 min left</span>
+        <span className="text-vitae-cyan/70">bets 12 → 5 min left</span>
         <span>close</span>
       </div>
     </div>
   );
 }
 
-function GapVerdict({ gap, secondsLeft }: { gap: GapRead | null; secondsLeft: number | null }) {
+function GapVerdict({
+  gap,
+  secondsLeft,
+  betThisWindow,
+}: {
+  gap: GapRead | null;
+  secondsLeft: number | null;
+  betThisWindow: boolean;
+}) {
   const bar = GAP.minEdge * 100;
   let headline: string;
   let detail: string;
@@ -602,20 +619,26 @@ function GapVerdict({ gap, secondsLeft }: { gap: GapRead | null; secondsLeft: nu
     headline = 'Waiting for the chart model';
     detail =
       secondsLeft != null && (secondsLeft > GAP.maxSecsLeft || secondsLeft < GAP.minSecsLeft)
-        ? 'The chart model reads from 14 to 5 minutes left; outside that the gap rule sits out.'
+        ? 'The chart model reads from 12 to 5 minutes left; outside that the gap rule sits out.'
         : 'No chart reading on the latest heartbeat yet.';
+  } else if (betThisWindow) {
+    headline = 'Bet placed';
+    detail = `The gap rule has made its one $${GAP.stakeDollars} bet for this window and waits for the next one.`;
+    headClass = CYAN;
   } else if (gap.buys) {
     headline = `BUY ${upDown(gap.side)} at ${gap.askCents}¢`;
-    detail = `Chart model gives ${upDown(gap.side)} ${pct(gap.side === 'yes' ? gap.pUp : 1 - gap.pUp)}, ${gap.edgeCents.toFixed(1)}¢ over the price after the fee (bar ${bar}¢). Paper stake: ${GAP.stakeShare * 100}% of the balance, again every 30 s while the gap holds.`;
+    detail = `Chart model gives ${upDown(gap.side)} ${pct(gap.side === 'yes' ? gap.chartUp : 1 - gap.chartUp)}; pulled halfway to the market that is ${pct(gap.side === 'yes' ? gap.pUp : 1 - gap.pUp)}, ${gap.edgeCents.toFixed(1)}¢ over the price after the fee (bar ${bar}¢). One $${GAP.stakeDollars} paper bet this window.`;
     box = 'border-vitae-cyan/60 shadow-[0_0_30px_rgba(0,255,255,0.25)]';
     headClass = `${CYAN} [text-shadow:0_0_14px_rgba(0,255,255,0.6)]`;
   } else {
     headline = 'Skip';
     const why = !gap.inTime
-      ? 'outside 14 to 5 minutes left'
-      : !gap.inBand
-        ? `${upDown(gap.side)} at ${gap.askCents}¢ is not a 50–95¢ favourite`
-        : `best gap is ${gap.edgeCents >= 0 ? '+' : '−'}${Math.abs(gap.edgeCents).toFixed(1)}¢ on ${upDown(gap.side)}, under the ${bar}¢ bar`;
+      ? 'outside 12 to 5 minutes left'
+      : !gap.farEnough
+        ? `BTC is within $${GAP.minStrikeDollars} of the strike`
+        : !gap.inBand
+          ? `${upDown(gap.side)} at ${gap.askCents}¢ is not a 50–95¢ favourite`
+          : `best gap is ${gap.edgeCents >= 0 ? '+' : '−'}${Math.abs(gap.edgeCents).toFixed(1)}¢ on ${upDown(gap.side)}, under the ${bar}¢ bar`;
     detail = `No bet: ${why}.`;
   }
   const meter = gap ? Math.max(0, Math.min(1, (gap.edgeCents + bar) / (bar * 3))) : 0;

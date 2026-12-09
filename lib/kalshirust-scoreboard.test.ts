@@ -62,23 +62,31 @@ describe('record and ruleBoard', () => {
 });
 
 describe('gapRead', () => {
-  const s = { yes_bid_cents: 59, yes_ask_cents: 60, seconds_to_close: 600 };
-  it('buys a favourite the chart rates 8c over the ask plus fee', () => {
-    const g = gapRead({ ...s, chart_prob: 0.72 });
+  const s = {
+    yes_bid_cents: 59,
+    yes_ask_cents: 60,
+    seconds_to_close: 600,
+    spot: 48100,
+    strike: 48000,
+  };
+  it('buys a favourite the chart, pulled halfway to the market, rates 8c over the ask plus fee', () => {
+    const g = gapRead({ ...s, chart_prob: 0.9 });
+    const p = 0.595 + 0.5 * (0.9 - 0.595);
     expect(g).toMatchObject({ side: 'yes', askCents: 60, buys: true });
-    expect(g?.edgeCents).toBeCloseTo((0.72 - 0.6 - 0.07 * 0.6 * 0.4) * 100);
+    expect(g?.edgeCents).toBeCloseTo((p - 0.6 - 0.07 * 0.6 * 0.4) * 100);
   });
-  it('skips under the bar, outside the time, or with no chart reading', () => {
-    expect(gapRead({ ...s, chart_prob: 0.66 })?.buys).toBe(false);
-    expect(gapRead({ ...s, chart_prob: 0.8, seconds_to_close: 200 })?.buys).toBe(false);
+  it('skips under the bar, outside the time, near the strike, or with no chart reading', () => {
+    expect(gapRead({ ...s, chart_prob: 0.75 })?.buys).toBe(false);
+    expect(gapRead({ ...s, chart_prob: 0.95, seconds_to_close: 780 })?.buys).toBe(false);
+    expect(gapRead({ ...s, chart_prob: 0.95, strike: 48080 })?.buys).toBe(false);
     expect(gapRead({ ...s, chart_prob: null })).toBeNull();
   });
   it('reads the DOWN side from the yes bid', () => {
     const g = gapRead({
+      ...s,
       yes_bid_cents: 30,
       yes_ask_cents: 31,
-      seconds_to_close: 600,
-      chart_prob: 0.15,
+      chart_prob: 0.05,
     });
     expect(g).toMatchObject({ side: 'no', askCents: 70, buys: true });
   });

@@ -15,8 +15,10 @@ export const GAP = {
   minPrice: 0.5,
   maxPrice: 0.95,
   minSecsLeft: 300,
-  maxSecsLeft: 855,
-  stakeShare: 0.2,
+  maxSecsLeft: 720,
+  minStrikeDollars: 50,
+  marketWeight: 0.5,
+  stakeDollars: 10,
 } as const;
 
 const takerFee = (p: number) => 0.07 * p * (1 - p);
@@ -100,15 +102,19 @@ export function balanceCurve(
 }
 
 export interface GapRead {
-  /** The chart model's chance of UP. */
+  /** The chart model's own chance of UP. */
+  chartUp: number;
+  /** That chance pulled halfway to the market's mid, which is what the rule tests. */
   pUp: number;
   /** The side the chart model likes better against its ask, and that ask. */
   side: 'yes' | 'no';
   askCents: number;
   /** The chart model's chance of that side, less the ask and the taker fee, in cents. */
   edgeCents: number;
-  /** Inside 14 to 5 minutes left. */
+  /** Inside 12 to 5 minutes left. */
   inTime: boolean;
+  /** BTC at least $50 from the strike. */
+  farEnough: boolean;
   /** The ask is a favourite (50c to 95c). */
   inBand: boolean;
   /** Every condition met: the gap rule buys this side now. */
@@ -119,11 +125,14 @@ export interface GapRead {
 export function gapRead(
   s: Pick<
     KalshirustEvent,
-    'chart_prob' | 'yes_bid_cents' | 'yes_ask_cents' | 'seconds_to_close'
+    'chart_prob' | 'yes_bid_cents' | 'yes_ask_cents' | 'seconds_to_close' | 'spot' | 'strike'
   > | null,
 ): GapRead | null {
-  const pUp = s?.chart_prob;
-  if (s == null || pUp == null || s.yes_ask_cents == null || s.yes_bid_cents == null) return null;
+  const chartUp = s?.chart_prob;
+  if (s == null || chartUp == null || s.yes_ask_cents == null || s.yes_bid_cents == null)
+    return null;
+  const mid = (s.yes_bid_cents + s.yes_ask_cents) / 200;
+  const pUp = mid + GAP.marketWeight * (chartUp - mid);
   const yesAsk = s.yes_ask_cents / 100;
   const noAsk = 1 - s.yes_bid_cents / 100;
   const edge = (p: number, ask: number) => p - ask - takerFee(ask);
@@ -140,14 +149,18 @@ export function gapRead(
           : no;
   const secs = s.seconds_to_close;
   const inTime = secs != null && secs >= GAP.minSecsLeft && secs <= GAP.maxSecsLeft;
+  const farEnough =
+    s.spot != null && s.strike != null && Math.abs(s.spot - s.strike) >= GAP.minStrikeDollars;
   return {
+    chartUp,
     pUp,
     side: pick.side,
     askCents: Math.round(pick.ask * 100),
     edgeCents: pick.edge * 100,
     inTime,
+    farEnough,
     inBand: inBand(pick.ask),
-    buys: inTime && inBand(pick.ask) && pick.edge >= GAP.minEdge - 1e-9,
+    buys: inTime && farEnough && inBand(pick.ask) && pick.edge >= GAP.minEdge - 1e-9,
   };
 }
 
