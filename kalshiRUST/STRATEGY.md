@@ -972,3 +972,8 @@ Owner: "fix all of these", then "remove the rules that failed", "do whatever is 
   22/25, both losing.
 - Kept: hermes (+$232.87 on 63 paper buys since Dec 7, the best record), comeback8 (+$378.17 on 104), pullback (70% won
   but -6.4% on 227 paper buys, +0.8% on 64 live: not strong enough to raise), late (14 of 14 live, +$6.74).
+
+Follow-up the same evening (owner: "start it back from 1000 right now. fix sure so it wins 95%"): the reset moved to
+Dec 9 23:15 UTC, and sure is back on the paper account at 2.0 engine sigmas past the strike (was 1.2). Heartbeat
+replay, first 93-95c leader quote a window: 1.2 sigmas 93.8% / 94.5% won; 2.0 sigmas 96.1% of 76 (+1.4%) to Nov 27,
+42 of 42 (+5.4%) after. Fewer sure bets, about 3 a day.

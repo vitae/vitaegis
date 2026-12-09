@@ -157,9 +157,8 @@ const GAP_MAX_SECS_LEFT: f64 = 720.0;
 const GAP_MIN_STRIKE_DOLLARS: f64 = 50.0;
 const GAP_MARKET_WEIGHT: f64 = 0.5;
 const GAP_STAKE_DOLLARS: f64 = 10.0;
-/// Rules the simulated account no longer trades (Dec 9, owner: "remove the rules that failed"): sure won 13 of 15 on
-/// paper and still lost $18.76, and 22 of 25 on its $5 paper record for -$7.91; a 93-95c entry needs about 94%.
-const SIM_DROPPED_RULES: [&str; 1] = ["sure"];
+/// Rules the simulated account does not trade (none at present; sure was dropped then tightened instead, Dec 9).
+const SIM_DROPPED_RULES: [&str; 0] = [];
 /// The comeback idea on paper: the trailing side asking 10c to 49c with 2 to 10 minutes left, when a random walk at
 /// BTC's realized volatility over the last 15 minutes gives it 10c or more above its ask. Backtested Dec 6 against
 /// the 1,591 windows the bot quoted Nov 2 to Dec 6 (Coinbase one-minute candles, $5 a trade, the taker fee):
@@ -841,9 +840,9 @@ fn rules_line_safe() -> String {
 /// own paper record; the HUD shows them in cyan. SIM_BANKROLL_DOLLARS=0 turns it off.
 const SIM_BANKROLL_DEFAULT: f64 = 1000.0;
 const SIM_DAILY_LOSS_LIMIT_DEFAULT: f64 = 300.0;
-/// The simulated account restarts at $1,000 from here (Dec 10 00:00 UTC; owner Dec 9: reset the paper account). Older
-/// sim trades stay in the records but no longer count toward its balance, stop or form.
-const SIM_START_TS: i64 = 1_796_860_800;
+/// The simulated account restarts at $1,000 from here (Dec 9 23:15 UTC; owner: "start it back from 1000 right now").
+/// Older sim trades stay in the records but no longer count toward its balance, stop or form.
+const SIM_START_TS: i64 = 1_796_858_100;
 
 fn is_sim(t: &paper::Trade) -> bool {
     t.client_order_id.starts_with("sim-") && t.placed_ts >= SIM_START_TS
@@ -1210,7 +1209,10 @@ const COMEBACK_MAX_ENGINE_Z: f64 = 0.6;
 /// first half. Its win chance for the live bar is the replay's, SURE_P_WIN, not the walk, which reads 88% to 93% here.
 const SURE_MIN_PRICE: f64 = 0.93;
 const SURE_MAX_PRICE: f64 = 0.95;
-const SURE_MIN_Z: f64 = 1.2;
+/// Dec 9 (owner: "fix sure so it wins 95%"): at 1.2 sigmas it won 13 of 15 on the paper account and 22 of 25 on paper,
+/// both losing, and the heartbeat replay gave 93.8% / 94.5% on the two halves. At 2.0 sigmas the replay won 96.1% of
+/// 76 (+1.4%) to Nov 27 and 42 of 42 (+5.4%) after; 1.5 and 1.8 stayed under 95% on one half.
+const SURE_MIN_Z: f64 = 2.0;
 const SURE_MIN_SECS_LEFT: f64 = 120.0;
 const SURE_MAX_SECS_LEFT: f64 = 870.0;
 const SURE_P_WIN: f64 = 0.955;
@@ -4618,12 +4620,12 @@ mod tests {
     #[test]
     fn the_sure_idea_buys_93_to_95c_leaders_far_past_the_strike() {
         let sig = Some(0.004);
-        assert!(matches!(sure_entry(0.93, 0.94, 50_200.0, 50_000.0, 400.0, sig), Some((Side::Yes, p)) if (p - 0.94).abs() < 1e-9), "0.4% up is 1.3+ sigmas");
-        assert!(matches!(sure_entry(0.05, 0.06, 49_800.0, 50_000.0, 400.0, sig), Some((Side::No, p)) if (p - 0.95).abs() < 1e-9));
-        assert!(sure_entry(0.93, 0.94, 50_100.0, 50_000.0, 400.0, sig).is_none(), "0.2% is under 1.2 sigmas");
-        assert!(sure_entry(0.95, 0.96, 50_200.0, 50_000.0, 400.0, sig).is_none(), "96c: the fee takes the edge");
-        assert!(sure_entry(0.93, 0.94, 50_200.0, 50_000.0, 100.0, sig).is_none(), "under 2 minutes");
-        assert!(sure_entry(0.93, 0.94, 50_200.0, 50_000.0, 400.0, None).is_none(), "no sigma, no trade");
+        assert!(matches!(sure_entry(0.93, 0.94, 50_350.0, 50_000.0, 400.0, sig), Some((Side::Yes, p)) if (p - 0.94).abs() < 1e-9), "0.7% up is 2+ sigmas");
+        assert!(matches!(sure_entry(0.05, 0.06, 49_650.0, 50_000.0, 400.0, sig), Some((Side::No, p)) if (p - 0.95).abs() < 1e-9));
+        assert!(sure_entry(0.93, 0.94, 50_200.0, 50_000.0, 400.0, sig).is_none(), "0.4% is under 2 sigmas");
+        assert!(sure_entry(0.95, 0.96, 50_350.0, 50_000.0, 400.0, sig).is_none(), "96c: the fee takes the edge");
+        assert!(sure_entry(0.93, 0.94, 50_350.0, 50_000.0, 100.0, sig).is_none(), "under 2 minutes");
+        assert!(sure_entry(0.93, 0.94, 50_350.0, 50_000.0, 400.0, None).is_none(), "no sigma, no trade");
         let e = models::Edge { side: Side::Yes, price: 0.95, cents: models::ev_cents(SURE_P_WIN, Side::Yes, 0.95), p_yes: SURE_P_WIN };
         assert!(e.cents > 0.0 && SURE_P_WIN >= IDEAS_LIVE_MIN_P, "passes the live bar and the fee at 95c");
     }

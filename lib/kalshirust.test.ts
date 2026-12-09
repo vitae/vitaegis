@@ -1213,11 +1213,11 @@ describe('paperAccount', () => {
       });
     const p = paperAccount(
       [
-        sig('sim-gap-before-reset', 5 * 3600 + 30),
+        sig('sim-gap-before-reset', 6 * 3600 + 30),
         ev({
           kind: 'settle',
           source: 'shadow',
-          created_at: at9(4 * 3600),
+          created_at: at9(5 * 3600 + 3000),
           client_order_id: 'sim-gap-before-reset',
           result: 'no',
           pnl_cents: -812,
