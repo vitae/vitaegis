@@ -1001,3 +1001,10 @@ calibrated by price and time in both November and December. Report in the projec
 23:19 UTC, the owner chose to log new data. Each heartbeat now carries `features`: Coinbase taker flow over 30, 60 and
 300 s (from the ticker channel's maker side and size), Coinbase top-of-book imbalance, and Kalshi contracts within 5c
 of each side's best bid. No rule reads them; they are tested against the price after a few days.
+
+23:25 UTC, the owner: "we need to add more data like VOLUME and buying and selling pressure". Kalshi settles these
+markets on CF Benchmarks' BRTI, the 60 one-second prints of the last minute averaged; BRTI is built from several US
+exchanges' order books (Coinbase, Kraken, Bitstamp, Gemini, LMAX, Bullish, Crypto.com). `src/ext.rs` adds Kraken and
+Bitstamp taker flow and last price, and the Hyperliquid BTC perpetual's taker flow, funding, open interest (and its
+5-minute change) and mark against oracle, to each heartbeat's `features`. Each feed reconnects on its own; none is
+read by a rule.

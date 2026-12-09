@@ -14,7 +14,7 @@ use tokio_tungstenite::{connect_async, tungstenite::protocol::Message};
 use analytics::{ExecutionSignal, KalshiBookTop, KxBtc15mEngine};
 use models::{best_edge, clamp_binding, clamp_prob, prob_above, taker_fee, tradable_price, v2_fill_cost, v2_order_terms, Side};
 use paper::{Trade, TradeBook};
-use kalshi_btc_bot::{gold, learn, reconcile, topup, ufc};
+use kalshi_btc_bot::{ext, gold, learn, reconcile, topup, ufc};
 use scanner::ScanConfig;
 use std::collections::VecDeque;
 use supa::Supa;
@@ -2095,6 +2095,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let rules = SHARP_RULES.iter().map(|(rise, lo, hi)| format!("{:.0}c+ into {:.0}-{:.0}c", rise * 100.0, lo * 100.0, hi * 100.0)).collect::<Vec<_>>().join(", ");
     println!("[+] Sharp-rise rules: {} over the prior {} s, checked with {:?} s left, only with BTC's move over the prior {} min and only while that move is under {:.1}% of the strike", rules, SHARP_LOOKBACK_SECS, SHARP_CHECKS_SECS_LEFT, TREND_SECS / 60, TREND_MAX_MOVE * 100.0);
 
+    ext::spawn();
+
     // Coinbase spot: feeds both the watch channel and the tick-vol estimator.
     let (spot_tx, spot_rx) = tokio::sync::watch::channel(0.0_f64);
     {
@@ -2502,11 +2504,15 @@ fn market_features(v: &vol::VolState, depth: Option<(f64, f64)>, now: i64) -> se
     let (net30, vol30) = v.flow(now, 30);
     let (net60, vol60) = v.flow(now, 60);
     let (net300, vol300) = v.flow(now, 300);
-    json!({
+    let mut out = json!({
         "cb_net30": net30, "cb_vol30": vol30, "cb_net60": net60, "cb_vol60": vol60, "cb_net300": net300, "cb_vol300": vol300,
         "cb_top_imb": v.top_imbalance(),
         "k_yes_depth5": depth.map(|d| d.0), "k_no_depth5": depth.map(|d| d.1),
-    })
+    });
+    if let Some(m) = out.as_object_mut() {
+        ext::add_features(m);
+    }
+    out
 }
 
 fn price_field(msg: &serde_json::Value, dollars: &str, cents: &str) -> Option<f64> {
