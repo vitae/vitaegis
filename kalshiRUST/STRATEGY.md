@@ -977,3 +977,9 @@ Follow-up the same evening (owner: "start it back from 1000 right now. fix sure 
 Dec 9 23:15 UTC, and sure is back on the paper account at 2.0 engine sigmas past the strike (was 1.2). Heartbeat
 replay, first 93-95c leader quote a window: 1.2 sigmas 93.8% / 94.5% won; 2.0 sigmas 96.1% of 76 (+1.4%) to Nov 27,
 42 of 42 (+5.4%) after. Fewer sure bets, about 3 a day.
+
+Then "hone every rule" ("maximizing wins and minimizing losses"). Only cuts that held on both halves of the $5 paper
+records (Dec 5-9, split at Dec 8 12:00 UTC) went in, on the simulated account: pullback only with 10 minutes or less
+left (10+ minutes lost on both halves, 104 buys, -$91), comeback8 only in the last 5 minutes (made money on both
+halves; 5-10 minutes swung from +554% to -90%). Hermes and late had no slice that held and are unchanged; the $5 paper
+records keep running unfiltered so the cuts can be checked.

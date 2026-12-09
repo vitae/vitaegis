@@ -157,6 +157,13 @@ const GAP_MAX_SECS_LEFT: f64 = 720.0;
 const GAP_MIN_STRIKE_DOLLARS: f64 = 50.0;
 const GAP_MARKET_WEIGHT: f64 = 0.5;
 const GAP_STAKE_DOLLARS: f64 = 10.0;
+/// Dec 9 (owner: "hone every rule", "maximizing wins and minimizing losses"), from the $5 paper records Dec 5-9 split
+/// at Dec 8 12:00 UTC: pullback buys with 10+ minutes left lost on both halves (-12% and -6% at 50-69c and 70-84c,
+/// then -57% and -25%; 104 buys, -$91) while 5-10 minutes made +$35 then -$14; comeback8 in the last 5 minutes made money on
+/// both halves (+120%, +13%) and 5-10 minutes swung +554% to -90%. The simulated account keeps to the slice that held.
+/// Hermes and late showed no slice that held on both halves and are unchanged.
+const SIM_PULLBACK_MAX_SECS_LEFT: f64 = 600.0;
+const SIM_COMEBACK8_MAX_SECS_LEFT: f64 = 300.0;
 /// Rules the simulated account does not trade (none at present; sure was dropped then tightened instead, Dec 9).
 const SIM_DROPPED_RULES: [&str; 0] = [];
 /// The comeback idea on paper: the trailing side asking 10c to 49c with 2 to 10 minutes left, when a random walk at
@@ -2829,7 +2836,9 @@ async fn run_window(
                     shadow_at(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "comeback8", &format!("paper {}", note), SHADOW_DOLLARS * mult).await;
                     if COMEBACK8_LIVE {
                         comeback_rule_live(ctx, false, "comeback8", &ticker, strike, close_ts, spot, edge, p_side, &note, mult, &mut window_side, &mut comeback_spent).await;
-                        comeback_rule_live(ctx, true, "comeback8", &ticker, strike, close_ts, spot, edge, p_side, &note, mult, &mut sim_window_side, &mut sim_comeback_spent).await;
+                        if rem <= SIM_COMEBACK8_MAX_SECS_LEFT {
+                            comeback_rule_live(ctx, true, "comeback8", &ticker, strike, close_ts, spot, edge, p_side, &note, mult, &mut sim_window_side, &mut sim_comeback_spent).await;
+                        }
                     }
                     comeback8_side = Some(edge.side);
                 }
@@ -2898,7 +2907,9 @@ async fn run_window(
                 let detail = format!("{:.0}s left | bought at {:.0}c | {} | BTC {:+.3}% from the strike | walk {} | EV {} | entry {} this window", rem, price * 100.0, why, (spot / strike - 1.0) * 100.0, p_side.map_or("n/a".to_string(), |p| format!("{:.0}%", p * 100.0)), ev.map_or("n/a".to_string(), |e| format!("{:+.1}c", e)), st.2);
                 shadow(ctx, &ticker, strike, close_ts, spot, side, price, p_side, rule, &format!("paper {} | {}", rule, detail)).await;
                 mirror_live(ctx, false, &ticker, strike, close_ts, spot, side, price, p_side, rule, &format!("{} | {}", rule, detail), 1.0, &mut window_side, &mut live_spent).await;
-                mirror_live(ctx, true, &ticker, strike, close_ts, spot, side, price, p_side, rule, &format!("{} | {}", rule, detail), 1.0, &mut sim_window_side, &mut sim_spent).await;
+                if !(rule == "pullback" && rem > SIM_PULLBACK_MAX_SECS_LEFT) {
+                    mirror_live(ctx, true, &ticker, strike, close_ts, spot, side, price, p_side, rule, &format!("{} | {}", rule, detail), 1.0, &mut sim_window_side, &mut sim_spent).await;
+                }
             }
             // ---- the fitted rule, paper only (FIT_W) ----
             if let Some(s) = sigma.filter(|s| *s > 0.0 && spot > 0.0 && strike > 0.0 && rem > 0.0) {
