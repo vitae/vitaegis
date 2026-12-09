@@ -807,12 +807,12 @@ fn rules_line_safe() -> String {
 }
 
 /// Dec 9, the owner: "i dont have enough in my account to do live trades, but i still want you to do paper trades and
-/// record them in CYAN", then "pretend like we are using real money with $1000 in the account". While no real order can
-/// go out (paper mode, or a live account under MIN_LIVE_BALANCE), the live legs (`mirror_live`, `comeback_rule_live`)
-/// trade a simulated account instead: the same gates, tiers, caps and form, with stakes sized on `sim_balance` and the
+/// record them in CYAN", then "pretend like we are using real money with $1000 in the account", then 05:00 UTC "run both,
+/// LIVE and Paper Trades but use the same rules". Every live leg (`mirror_live`, `comeback_rule_live`) also runs on a
+/// simulated account, beside the real one and with its own window side and caps: the same gates, tiers, caps and form, with stakes sized on `sim_balance` and the
 /// daily stop at SIM_DAILY_LOSS_LIMIT_DEFAULT (the live $30 scaled to the larger account). Its trades are paper (source
 /// "shadow", client order id "sim-", title "(sim: rule)"), so they never reach the live ledger, the stops or a rule's
-/// own paper record; the HUD shows them in cyan. Once the account is funded, real orders take over and it stops.
+/// own paper record; the HUD shows them in cyan. SIM_BANKROLL_DOLLARS=0 turns it off.
 const SIM_BANKROLL_DEFAULT: f64 = 1000.0;
 const SIM_DAILY_LOSS_LIMIT_DEFAULT: f64 = 300.0;
 
@@ -838,9 +838,9 @@ fn sim_results(trades: &[paper::Trade], rule: &str) -> Vec<bool> {
     settled.into_iter().map(|(_, won)| won).collect()
 }
 
-/// Whether the live legs trade the simulated account now: real orders cannot go out and the account is on.
-fn sim_on(ctx: &Ctx) -> bool {
-    ctx.sim_bankroll > 0.0 && !(ctx.is_live() && ctx.funded())
+/// Whether a leg may trade: the simulated account whenever it is on, the real one when live and funded.
+fn leg_on(ctx: &Ctx, sim: bool) -> bool {
+    if sim { ctx.sim_bankroll > 0.0 } else { ctx.is_live() && ctx.funded() }
 }
 
 /// The simulated account's balance and whether its daily stop leaves room for a trade.
@@ -894,9 +894,8 @@ async fn sim_record(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, sp
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn mirror_live(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, spot: f64, side: Side, price: f64, p_win: Option<f64>, rule: &'static str, note: &str, mult: f64, window_side: &mut Option<&'static str>, live_spent: &mut std::collections::HashMap<&'static str, f64>) {
-    let sim = sim_on(ctx);
-    if !(IDEAS_LIVE && (sim || ctx.is_live() && ctx.funded())) || !(0.01..=0.99).contains(&price) {
+async fn mirror_live(ctx: &Arc<Ctx>, sim: bool, ticker: &str, strike: f64, close_ts: i64, spot: f64, side: Side, price: f64, p_win: Option<f64>, rule: &'static str, note: &str, mult: f64, window_side: &mut Option<&'static str>, live_spent: &mut std::collections::HashMap<&'static str, f64>) {
+    if !(IDEAS_LIVE && leg_on(ctx, sim)) || !(0.01..=0.99).contains(&price) {
         return;
     }
     let tag = if sim { "[SIM]" } else { "[LIVE]" };
@@ -957,9 +956,8 @@ async fn mirror_live(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, s
 /// the call), and keeps the funded check, the daily stop, the ledger and the comeback's stake (base, quarter-Kelly near
 /// the strike, times its sign multiplier). It only sets the window's side when no rule has picked one yet.
 #[allow(clippy::too_many_arguments)]
-async fn comeback_rule_live(ctx: &Arc<Ctx>, rule: &'static str, ticker: &str, strike: f64, close_ts: i64, spot: f64, edge: models::Edge, p_side: f64, note: &str, mult: f64, window_side: &mut Option<&'static str>, comeback_spent: &mut f64) {
-    let sim = sim_on(ctx);
-    if !(sim || ctx.is_live() && ctx.funded()) || edge.cents <= 0.0 {
+async fn comeback_rule_live(ctx: &Arc<Ctx>, sim: bool, rule: &'static str, ticker: &str, strike: f64, close_ts: i64, spot: f64, edge: models::Edge, p_side: f64, note: &str, mult: f64, window_side: &mut Option<&'static str>, comeback_spent: &mut f64) {
+    if !leg_on(ctx, sim) || edge.cents <= 0.0 {
         return;
     }
     let (balance, allowed) = if sim {
@@ -2459,6 +2457,9 @@ async fn run_window(
     let mut window_side: Option<&'static str> = None;
     let mut live_spent: std::collections::HashMap<&'static str, f64> = std::collections::HashMap::new();
     let mut comeback_spent = 0.0_f64;
+    let mut sim_window_side: Option<&'static str> = None;
+    let mut sim_spent: std::collections::HashMap<&'static str, f64> = std::collections::HashMap::new();
+    let mut sim_comeback_spent = 0.0_f64;
     let mut last_early_attempt = 0i64;
     let mut last_status = 0i64;
     let mut last_live = 0i64;
@@ -2749,7 +2750,8 @@ async fn run_window(
                     let note = format!("comeback8 | {}", comeback_detail(&edge, p_side, *n, signs, mult));
                     shadow_at(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "comeback8", &format!("paper {}", note), SHADOW_DOLLARS * mult).await;
                     if COMEBACK8_LIVE {
-                        comeback_rule_live(ctx, "comeback8", &ticker, strike, close_ts, spot, edge, p_side, &note, mult, &mut window_side, &mut comeback_spent).await;
+                        comeback_rule_live(ctx, false, "comeback8", &ticker, strike, close_ts, spot, edge, p_side, &note, mult, &mut window_side, &mut comeback_spent).await;
+                        comeback_rule_live(ctx, true, "comeback8", &ticker, strike, close_ts, spot, edge, p_side, &note, mult, &mut sim_window_side, &mut sim_comeback_spent).await;
                     }
                     comeback8_side = Some(edge.side);
                 }
@@ -2778,7 +2780,8 @@ async fn run_window(
                         let note = format!("paper hermes | tune {} | {:.0}s left | chart gives it {:.0}% against an ask of {:.0}c | BTC {:+.3}% from the strike, turned {:+.3}% in the last minute | sigma {:.3}% a minute | entry {} this side{}", t.version, rem, p_side * 100.0, edge.price * 100.0, (spot / strike - 1.0) * 100.0, turn.unwrap_or(0.0) * 100.0, sigma.unwrap_or(0.0) * 60f64.sqrt() * 100.0, n, if strong && mult > 1.0 { format!(" | strong turn, stake x{:.1}", mult) } else { String::new() });
                         shadow_at(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "hermes", &note, SHADOW_DOLLARS * mult).await;
                         if HERMES_LIVE {
-                            comeback_rule_live(ctx, "hermes", &ticker, strike, close_ts, spot, edge, p_side, note.trim_start_matches("paper "), mult, &mut window_side, &mut comeback_spent).await;
+                            comeback_rule_live(ctx, false, "hermes", &ticker, strike, close_ts, spot, edge, p_side, note.trim_start_matches("paper "), mult, &mut window_side, &mut comeback_spent).await;
+                            comeback_rule_live(ctx, true, "hermes", &ticker, strike, close_ts, spot, edge, p_side, note.trim_start_matches("paper "), mult, &mut sim_window_side, &mut sim_comeback_spent).await;
                         }
                     }
                 }
@@ -2816,7 +2819,8 @@ async fn run_window(
                 st.2 += 1;
                 let detail = format!("{:.0}s left | bought at {:.0}c | {} | BTC {:+.3}% from the strike | walk {} | EV {} | entry {} this window", rem, price * 100.0, why, (spot / strike - 1.0) * 100.0, p_side.map_or("n/a".to_string(), |p| format!("{:.0}%", p * 100.0)), ev.map_or("n/a".to_string(), |e| format!("{:+.1}c", e)), st.2);
                 shadow(ctx, &ticker, strike, close_ts, spot, side, price, p_side, rule, &format!("paper {} | {}", rule, detail)).await;
-                mirror_live(ctx, &ticker, strike, close_ts, spot, side, price, p_side, rule, &format!("{} | {}", rule, detail), 1.0, &mut window_side, &mut live_spent).await;
+                mirror_live(ctx, false, &ticker, strike, close_ts, spot, side, price, p_side, rule, &format!("{} | {}", rule, detail), 1.0, &mut window_side, &mut live_spent).await;
+                mirror_live(ctx, true, &ticker, strike, close_ts, spot, side, price, p_side, rule, &format!("{} | {}", rule, detail), 1.0, &mut sim_window_side, &mut sim_spent).await;
             }
             // ---- the fitted rule, paper only (FIT_W) ----
             if let Some(s) = sigma.filter(|s| *s > 0.0 && spot > 0.0 && strike > 0.0 && rem > 0.0) {

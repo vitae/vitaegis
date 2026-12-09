@@ -2,7 +2,7 @@
 
 // Every 15-minute window, newest first, in one scrolling table. A window the bot traded is
 // magenta, with one line per trade: when it bought, which way, what it paid and what it made.
-// Paper trades (the simulated account the bot trades while the real one is too low) are cyan.
+// Paper trades (the $1,000 simulated account the bot trades beside the real one) are cyan.
 
 import { useMemo, useState } from 'react';
 import {
@@ -266,8 +266,7 @@ export default function Ledger({
           Magenta rows are windows the bot traded with real money; the live filters show only those
           windows, won or lost by their total. The box under a window is its total after fees, green
           for profit and red for loss. Cyan lines are paper trades: the live rules at their real
-          stakes on a {dollars(PAPER_BANKROLL_CENTS)} paper account, taken while the Kalshi balance
-          is too low to trade.
+          stakes on a {dollars(PAPER_BANKROLL_CENTS)} paper account, taken beside the real trades.
         </p>
         <div
           className="flex max-w-full overflow-x-auto rounded-lg border border-white/15 text-xs"

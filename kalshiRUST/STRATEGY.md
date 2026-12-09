@@ -921,3 +921,7 @@ never against the window's side), the same tiers, form, window caps and comeback
 `(sim: rule)`), so the live ledger, both stops, the tuner's own per-rule paper records and the reconcile never see them.
 Once the account is funded real orders take over and the simulated account stops. `SIM_BANKROLL_DOLLARS=0` turns it
 off. The HUD ledger shows these trades in cyan with the paper balance.
+
+05:00 UTC, the owner: "run both, LIVE and Paper Trades but use the same rules". The simulated account now trades every
+window beside the real one, not only while the account is too low: each live leg runs twice, once for real (live and
+funded) and once on the simulated account, each with its own window side and caps.

@@ -465,7 +465,7 @@ export function onRecord<T extends Pick<KalshirustEvent, 'kind' | 'created_at'>>
 /** The goal for average profit per settled trade. */
 export const TRADE_TARGET_CENTS = { normalCents: 20, riskCents: 300 };
 export const SNIPE_EDGE_CENTS = 3;
-/** The bot's simulated account while the real one is too low to trade (SIM_BANKROLL_DOLLARS on the VPS). */
+/** The bot's simulated account, traded beside the real one on the same rules (SIM_BANKROLL_DOLLARS on the VPS). */
 export const PAPER_BANKROLL_CENTS = 100000;
 /** Client order ids of the simulated account's trades: the live rules' stakes, sized on PAPER_BANKROLL_CENTS. */
 export const PAPER_ORDER_PREFIX = 'sim-';
