@@ -42,17 +42,24 @@ import {
 import { ledgerRows } from '@/lib/kalshirust-patterns';
 import { supabaseBrowser } from '@/lib/supabase-browser';
 import kalshiStyles from '../kalshi/kalshi.module.css';
-import { Controls, EMPTY_CONFIG, HostPill, Pill, type Config } from './Board';
+import {
+  ClassicSections,
+  Controls,
+  EMPTY_CONFIG,
+  HostPill,
+  Pill,
+  type Config,
+  type Payload,
+} from './Board';
 import LiveChart from './LiveChart';
 import { clock, hst, mmss, pct, Section, SubHead, Td, Th, TickerLink, tone, usd } from './ui';
-
-type Payload = Summary & { config: Config; paper?: PaperAccount; generatedAt: string };
 
 const POLL_MS = 1_000;
 const CALLS_MS = 30_000;
 const DAY_MS = 86_400_000;
 const TRADE_ROWS = 30;
 const CYAN = 'text-vitae-cyan';
+const GREEN_VALUE = 'text-vitae-green [text-shadow:0_0_18px_rgba(0,255,0,0.45)]';
 
 const NAV = [
   { id: 'score', title: 'Score' },
@@ -60,6 +67,16 @@ const NAV = [
   { id: 'model', title: 'Chart vs market' },
   { id: 'trades', title: 'Trades' },
   { id: 'rules', title: 'Rules' },
+  { id: 'windows', title: 'Windows' },
+  { id: 'calls', title: 'Up or down calls' },
+  { id: 'patterns', title: 'Pattern lab' },
+  { id: 'comeback', title: 'Comeback' },
+  { id: 'detail', title: 'Trade detail' },
+  { id: 'system', title: 'Bot and exchange' },
+  { id: 'research', title: 'Research' },
+  { id: 'hermes', title: 'Hermes' },
+  { id: 'trends', title: 'Bitcoin Trends' },
+  { id: 'gold', title: 'Gold' },
 ];
 
 const upDown = (side: 'yes' | 'no' | null) =>
@@ -159,9 +176,9 @@ export default function Hud() {
               />
               <Pill
                 on={!!status}
-                tone={status?.live ? 'red' : 'amber'}
-                label={status?.live ? 'Real money on' : 'Paper only'}
-                detail={status?.live ? undefined : 'no real orders'}
+                tone={status?.live ? 'green' : 'amber'}
+                label={status?.live ? 'LIVE TRADING ON' : 'Paper only'}
+                detail={status?.live ? 'live orders + paper' : 'no real orders'}
               />
               <Pill
                 on
@@ -188,12 +205,6 @@ export default function Hud() {
               {s.title}
             </a>
           ))}
-          <a
-            href="/kalshirust/classic"
-            className="ml-auto whitespace-nowrap rounded-md px-3 py-1.5 text-white/40 hover:text-white"
-          >
-            Classic HUD ↗
-          </a>
         </nav>
 
         {data?.liveStop && (
@@ -243,7 +254,7 @@ export default function Hud() {
               id="trades"
               index="04"
               title="Trades"
-              note="Every bot trade, newest first. Paper trades are cyan; real-money trades are white. Your own hand bets on Kalshi are left out."
+              note="Every bot trade, newest first. Paper trades are cyan; live trades are white. Your own hand bets on Kalshi are left out."
             >
               <TradeList trades={[...paperTrades, ...liveTrades]} now={now} />
             </Section>
@@ -256,16 +267,14 @@ export default function Hud() {
             >
               <RuleTable trades={[...paperTrades, ...liveTrades]} />
             </Section>
+
+            <ClassicSections data={data} now={now} config={config} />
           </>
         )}
 
         <p className="mt-14 border-t border-white/10 pt-4 text-xs text-white/35">
           Bot heartbeat pushed live, page refreshed every second. Bitcoin from Coinbase. Times are
-          Honolulu. Older panels (pattern lab, Hermes, research) are on the{' '}
-          <a href="/kalshirust/classic" className="underline decoration-white/25 hover:text-white">
-            classic HUD
-          </a>
-          .
+          Honolulu.
         </p>
       </div>
     </main>
@@ -339,6 +348,7 @@ function Score({
     <section id="score" aria-label="Score" className="mt-6 scroll-mt-20 space-y-3">
       <AccountRow
         name="Live"
+        green
         trades={liveTrades}
         now={now}
         hero={
@@ -346,9 +356,7 @@ function Score({
             <p className="text-[11px] uppercase tracking-[0.2em] text-vitae-green/90">
               Live account · real money since {hst(since)}
             </p>
-            <p
-              className={`mt-2 text-4xl font-semibold sm:text-5xl ${live.settled ? tone(live.pnlCents) : 'text-white'} [text-shadow:0_0_18px_rgba(0,255,0,0.35)]`}
-            >
+            <p className="mt-2 text-4xl font-semibold text-vitae-green [text-shadow:0_0_18px_rgba(0,255,0,0.55)] sm:text-5xl">
               {signedDollars(live.pnlCents)}
             </p>
             <p className="mt-1 text-sm text-white/60">
@@ -414,8 +422,10 @@ function AccountRow({
   now,
   hero,
   extra,
+  green = false,
 }: {
   name: 'Live' | 'Paper';
+  green?: boolean;
   trades: Trade[];
   now: number;
   hero: React.ReactNode;
@@ -429,16 +439,19 @@ function AccountRow({
     <div className="grid gap-3 lg:grid-cols-[1.4fr_1fr_1fr]">
       {hero}
       <BigStat
+        green={green}
         label={`Win rate · ${label}`}
         value={pct(all.winRate)}
         valueClass={
-          all.winRate == null
-            ? 'text-white/60'
-            : all.winRate >= 0.7
-              ? 'text-vitae-green'
-              : all.winRate >= 0.5
-                ? 'text-white'
-                : 'text-vitae-red'
+          green
+            ? GREEN_VALUE
+            : all.winRate == null
+              ? 'text-white/60'
+              : all.winRate >= 0.7
+                ? 'text-vitae-green'
+                : all.winRate >= 0.5
+                  ? 'text-white'
+                  : 'text-vitae-red'
         }
         lines={[
           <WinLoss key="wl" r={all} />,
@@ -449,9 +462,10 @@ function AccountRow({
         ]}
       />
       <BigStat
+        green={green}
         label={`Profit · ${label}, after fees`}
         value={signedDollars(all.pnlCents)}
-        valueClass={tone(all.settled ? all.pnlCents : null)}
+        valueClass={green ? GREEN_VALUE : tone(all.settled ? all.pnlCents : null)}
         lines={[
           <span key="day">
             Last 24 h <span className={tone(day.pnlCents)}>{signedDollars(day.pnlCents)}</span>
@@ -484,15 +498,23 @@ function BigStat({
   value,
   valueClass,
   lines,
+  green = false,
 }: {
+  green?: boolean;
   label: string;
   value: string;
   valueClass: string;
   lines: React.ReactNode[];
 }) {
   return (
-    <div className="glass-panel rounded-2xl p-5">
-      <p className="text-[11px] uppercase tracking-[0.2em] text-white/60">{label}</p>
+    <div
+      className={`glass-panel rounded-2xl p-5 ${green ? 'border border-vitae-green/40 shadow-[0_0_40px_rgba(0,255,0,0.12)]' : ''}`}
+    >
+      <p
+        className={`text-[11px] uppercase tracking-[0.2em] ${green ? 'text-vitae-green/90' : 'text-white/60'}`}
+      >
+        {label}
+      </p>
       <p className={`mt-2 text-4xl font-semibold sm:text-5xl ${valueClass}`}>{value}</p>
       <div className="mt-2 space-y-0.5 text-sm text-white/70">
         {lines.map((l, i) => (
@@ -883,7 +905,7 @@ const FILTERS: Record<Filter, string> = {
   all: 'All',
   gap: 'Gap rule',
   paper: 'Paper',
-  live: 'Real money',
+  live: 'Live',
 };
 
 function TradeList({ trades, now }: { trades: Trade[]; now: number }) {
@@ -950,7 +972,7 @@ function TradeList({ trades, now }: { trades: Trade[]; now: number }) {
                     <Td className={t.live ? 'text-white' : CYAN}>
                       {ruleOf(t)}
                       <span className="ml-2 text-[10px] uppercase tracking-[0.15em] opacity-60">
-                        {t.live ? 'real' : 'paper'}
+                        {t.live ? 'live' : 'paper'}
                       </span>
                     </Td>
                     <Td className="font-semibold">
@@ -1012,7 +1034,7 @@ function RuleTable({ trades }: { trades: Trade[] }) {
           {rows.map((r) => (
             <tr key={`${r.paper}-${r.rule}`} className="border-t border-white/5">
               <Td className={`font-semibold ${r.paper ? CYAN : 'text-white'}`}>{r.rule}</Td>
-              <Td className="text-white/60">{r.paper ? 'paper' : 'real'}</Td>
+              <Td className="text-white/60">{r.paper ? 'paper' : 'live'}</Td>
               <Td right>
                 {r.trades}
                 {r.open ? <span className="text-white/50"> ({r.open} open)</span> : null}

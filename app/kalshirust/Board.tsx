@@ -4,7 +4,7 @@
 // localStorage, RUN / STOP writes kalshirust_config.desired_state through /api/kalshirust/control
 // (the host's supervisor does the rest) and RISK flips kalshirust_config.mode through /api/kalshirust/mode.
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { KEY_STORAGE } from '@/components/admin/AdminShell';
 import {
   dollars,
@@ -14,7 +14,6 @@ import {
   pendingCommand,
   signedDollars,
   WINDOW_SECS,
-  WINDOWS_PER_DAY,
   type BacktestSummary,
   type BacktestTrade,
   type HostConfig,
@@ -28,20 +27,14 @@ import {
   type Totals,
   SNIPE_EDGE_CENTS,
   TOTAL_LOSS_LIMIT_CENTS,
-  type Windows,
   tradesSince,
   uptimeLabel,
-  shortTicker,
   equityCurve,
   tradeStats,
   sideCents,
   sideLabel,
   type WindowPoint,
-  type KalshirustEvent,
-  LIVE_TOPIC,
-  withLiveQuote,
 } from '@/lib/kalshirust';
-import { supabaseBrowser } from '@/lib/supabase-browser';
 import type { Learning } from '@/lib/kalshirust-learning';
 import { ledgerRows } from '@/lib/kalshirust-patterns';
 import Comeback from './Comeback';
@@ -52,7 +45,6 @@ import kalshiStyles from '../kalshi/kalshi.module.css';
 import styles from './kalshirust.module.css';
 import BitcoinTrends from './BitcoinTrends';
 import Ledger from './Ledger';
-import LiveChart from './LiveChart';
 import PatternLab from './PatternLab';
 import Predictions from './Predictions';
 import {
@@ -85,7 +77,7 @@ export type Config = HostConfig & {
   shownSince?: string | null;
 };
 
-type Payload = Summary & {
+export type Payload = Summary & {
   config: Config;
   backtest: BacktestSummary;
   learning: Learning;
@@ -127,313 +119,158 @@ const RESEARCH = [
   'No public bot has verifiable live profits. This bot gates every entry on fee-adjusted edge and reports P&L after fees so the edge is measured, not assumed.',
 ];
 
-export default function Board() {
-  const [data, setData] = useState<Payload | null>(null);
-  const [error, setError] = useState('');
-  const [now, setNow] = useState(() => Date.now());
-  const pushed = useRef<KalshirustEvent | null>(null);
-
-  const load = useCallback(async () => {
-    try {
-      const res = await fetch('/api/kalshirust', { cache: 'no-store' });
-      const body = (await res.json()) as Payload & { error?: string };
-      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
-      setData(withLiveQuote(body, pushed.current));
-      setError('');
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not load the bot log.');
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-    const poll = window.setInterval(() => void load(), POLL_MS);
-    const clockTimer = window.setInterval(() => setNow(Date.now()), 1000);
-    const onVisible = () => document.visibilityState === 'visible' && void load();
-    document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      window.clearInterval(poll);
-      window.clearInterval(clockTimer);
-      document.removeEventListener('visibilitychange', onVisible);
-    };
-  }, [load]);
-
-  useEffect(() => {
-    const sb = supabaseBrowser();
-    if (!sb) return;
-    const channel = sb
-      .channel(LIVE_TOPIC)
-      .on('broadcast', { event: 'status' }, ({ payload }) => {
-        const quote = payload as KalshirustEvent;
-        pushed.current = quote;
-        setData((d) => (d ? withLiveQuote(d, quote) : d));
-      })
-      .subscribe();
-    return () => {
-      void sb.removeChannel(channel);
-    };
-  }, []);
-
-  const onChanged = useCallback(
-    async (patch: Partial<Config>) => {
-      setData((d) => (d ? { ...d, config: { ...d.config, ...patch } } : d));
-      await load();
-    },
-    [load],
-  );
-
-  const status = data?.status ?? null;
-  const online = data?.online ?? false;
-  const config = data?.config ?? EMPTY_CONFIG;
-  const mode = config.mode;
-  const heartbeatAge =
-    status && data ? Math.max(0, Math.round((now - Date.parse(status.created_at)) / 1000)) : null;
+/** Every panel of the earlier HUD, below the new one on /kalshirust: windows, calls, pattern lab, comeback, trade detail, bot and exchange, research, Hermes, trends and gold. */
+export function ClassicSections({
+  data,
+  now,
+  config,
+}: {
+  data: Payload;
+  now: number;
+  config: Config;
+}) {
+  const status = data.status;
+  const online = data.online;
   const secondsLeft =
     online && status?.close_time
       ? Math.max(0, Math.round((Date.parse(status.close_time) - now) / 1000))
       : null;
-
   const ledger = useMemo(
-    () =>
-      data ? ledgerRows(data.windows.rows, [...data.trades, ...(data.paper?.trades ?? [])]) : [],
+    () => ledgerRows(data.windows.rows, [...data.trades, ...(data.paper?.trades ?? [])]),
     [data],
   );
-
   return (
-    <main
-      className={`lens min-h-screen w-full bg-black text-left text-white ${kalshiStyles.numeric}`}
-    >
-      <div className="mx-auto max-w-7xl px-4 pb-28 pt-6 sm:px-6">
-        <header className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.25em] text-vitae-green">
-              Vitaegis · Kalshi · KXBTC15M
-            </p>
-            <h1 className="mt-1 text-3xl font-semibold leading-tight tracking-[0.08em] sm:text-4xl">
-              KALSHIRUST
-            </h1>
-            <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
-              <Pill
-                on={online}
-                pulse={online}
-                label={
-                  online
-                    ? 'Online'
-                    : heartbeatAge == null
-                      ? 'Offline'
-                      : `Offline · ${heartbeatAge < 3600 ? `${heartbeatAge}s` : hst(status?.created_at)}`
-                }
-              />
-              <Pill
-                on={online}
-                pulse={online && status?.live === true}
-                tone={mode === 'RISK' ? 'red' : 'green'}
-                label={mode === 'RISK' ? 'RISK' : 'SAFE'}
-                detail={online ? (status?.live ? 'trading' : 'paper') : undefined}
-              />
-              <Pill
-                on={status?.live === true}
-                label={status ? (status.live ? 'Live' : 'Paper') : 'Paper / Live —'}
-              />
-              <HostPill
-                config={data ? data.config : null}
-                now={now}
-                trades={data ? data.trades : []}
-              />
-            </div>
+    <>
+      <Section
+        id="windows"
+        index="06"
+        title="Windows and trades"
+        note="Every 15-minute window the bot watched to its close, and every trade it placed: when it bought, whether it bet UP or DOWN, and what it made or lost."
+      >
+        <Ledger
+          rows={ledger}
+          now={now}
+          since={config.shownSince ?? null}
+          paper={data.paper ?? null}
+        />
+      </Section>
+
+      <Section
+        id="calls"
+        index="07"
+        title="Up or down calls"
+        note="The bot's UP or DOWN call every minute from the window's start until 5 minutes are left, in every window whether it trades live, on paper or not at all, and how often each call turned out right."
+      >
+        <Predictions />
+      </Section>
+
+      <Section
+        id="patterns"
+        index="08"
+        fold
+        title="Pattern lab"
+        note="What the trades and the market's own history say about where the edge is and is not. This is the evidence for changing the bot's rules."
+      >
+        <PatternLab trades={data.trades} />
+      </Section>
+
+      <Section
+        id="comeback"
+        index="09"
+        fold
+        title="Comeback idea and the daily book"
+        note="The comeback idea's trades as they land, its win rate against the one the chart predicted, and each day's profit or loss for real trades and the idea itself."
+      >
+        <Comeback trades={data.trades} />
+      </Section>
+
+      <Section
+        id="detail"
+        index="10"
+        fold
+        title="Trade detail"
+        note="Totals, the running profit and loss, and each trade with its charts."
+      >
+        <Trades
+          trades={data.trades}
+          totals={data.totals}
+          now={now}
+          kalshiNetCents={data.exchange?.botNetCents ?? null}
+        />
+      </Section>
+
+      <Section
+        id="system"
+        index="11"
+        fold
+        title="Bot and exchange"
+        note="What the bot sees right now, and its numbers checked against Kalshi's own records."
+      >
+        <NowPanel status={online ? status : null} secondsLeft={secondsLeft} />
+        <KalshiRecords check={data.exchange} />
+        {data.errors.length > 0 && (
+          <div className="mt-8">
+            <h3 className="text-sm uppercase tracking-[0.2em] text-vitae-red">Errors</h3>
+            <ul className="mt-3 space-y-2">
+              {data.errors.map((e) => (
+                <li
+                  key={e.at + e.message}
+                  className="glass-panel flex justify-between gap-3 rounded-xl p-3 text-sm"
+                >
+                  <span className="text-vitae-red">{e.message}</span>
+                  <span className="shrink-0 text-xs text-white/60">{hst(e.at, true)}</span>
+                </li>
+              ))}
+            </ul>
           </div>
-          <Controls config={config} onChanged={onChanged} />
-        </header>
-
-        <nav
-          aria-label="Sections"
-          className="sticky top-0 z-20 -mx-4 mt-5 flex gap-1 overflow-x-auto border-y border-white/10 bg-black/85 px-4 py-2 text-[11px] uppercase tracking-[0.2em] backdrop-blur sm:-mx-6 sm:px-6"
-        >
-          {SECTIONS.map((s) => (
-            <a
-              key={s.id}
-              href={`#${s.id}`}
-              className="whitespace-nowrap rounded-md px-3 py-1.5 text-white/60 hover:bg-white/5 hover:text-vitae-green"
-            >
-              <span className="mr-1.5 text-vitae-green">{s.index}</span>
-              {s.title}
-            </a>
-          ))}
-        </nav>
-
-        {data?.liveStop && (
-          <p
-            role="status"
-            className="mt-6 rounded-xl border border-vitae-red/40 bg-vitae-red/10 px-4 py-3 text-sm text-white/85"
-          >
-            {data.liveStop}
-          </p>
         )}
-        {error && <p className="mt-6 text-sm text-vitae-red">{error}</p>}
+      </Section>
 
-        <div id="live" className="mt-6 scroll-mt-20">
-          <LiveChart
-            status={online ? status : null}
-            ledger={ledger}
-            trades={data ? data.trades : []}
-            now={now}
-          />
-        </div>
+      <Section
+        id="research"
+        index="12"
+        fold
+        title="Research"
+        note="The wider scan of Bitcoin markets, the model against the market, the backtest and the notes behind the rules."
+      >
+        <SnipeList rows={data.watchlist} now={now} />
+        <Charts history={data.history} />
+        <Backtest backtest={data.backtest} />
+        <Research />
+      </Section>
 
-        {data && (
-          <>
-            <Section
-              id="windows"
-              index="02"
-              title="Windows and trades"
-              note="Every 15-minute window the bot watched to its close, and every trade it placed: when it bought, whether it bet UP or DOWN, and what it made or lost."
-            >
-              <Ledger
-                rows={ledger}
-                now={now}
-                since={config.shownSince ?? null}
-                paper={data.paper ?? null}
-              />
-            </Section>
+      <Section
+        id="hermes"
+        index="13"
+        fold
+        title="Hermes: what the bot is learning"
+        note="Every change the bot makes to its own rules from the data it gathers: what the hourly tuner switched on or off and the trades behind it, each rule's score on the bot's own record, and the tune Hermes has in force."
+      >
+        <Hermes learning={data.learning} />
+      </Section>
 
-            <Section
-              id="calls"
-              index="03"
-              title="Up or down calls"
-              note="The bot's UP or DOWN call every minute from the window's start until 5 minutes are left, in every window whether it trades live, on paper or not at all, and how often each call turned out right."
-            >
-              <Predictions />
-            </Section>
+      <Section
+        id="trends"
+        index="14"
+        fold
+        title="Bitcoin Trends"
+        note="What the Bitcoin chart data gathered since Nov 2 says, finding by finding, and the bot rule each one decides. Updated as the live record grows."
+      >
+        <BitcoinTrends />
+      </Section>
 
-            <Section
-              id="patterns"
-              index="04"
-              fold
-              title="Pattern lab"
-              note="What the trades and the market's own history say about where the edge is and is not. This is the evidence for changing the bot's rules."
-            >
-              <PatternLab trades={data.trades} />
-            </Section>
-
-            <Section
-              id="comeback"
-              index="05"
-              fold
-              title="Comeback idea and the daily book"
-              note="The comeback idea's trades as they land, its win rate against the one the chart predicted, and each day's profit or loss for real trades and the idea itself."
-            >
-              <Comeback trades={data.trades} />
-            </Section>
-
-            <Section
-              id="trades"
-              index="06"
-              fold
-              title="Trade detail"
-              note="Totals, the running profit and loss, and each trade with its charts."
-            >
-              <Trades
-                trades={data.trades}
-                totals={data.totals}
-                now={now}
-                kalshiNetCents={data.exchange?.botNetCents ?? null}
-              />
-            </Section>
-
-            <Section
-              id="system"
-              index="07"
-              fold
-              title="Bot and exchange"
-              note="What the bot sees right now, and its numbers checked against Kalshi's own records."
-            >
-              <NowPanel status={online ? status : null} secondsLeft={secondsLeft} />
-              <KalshiRecords check={data.exchange} />
-              {data.errors.length > 0 && (
-                <div className="mt-8">
-                  <h3 className="text-sm uppercase tracking-[0.2em] text-vitae-red">Errors</h3>
-                  <ul className="mt-3 space-y-2">
-                    {data.errors.map((e) => (
-                      <li
-                        key={e.at + e.message}
-                        className="glass-panel flex justify-between gap-3 rounded-xl p-3 text-sm"
-                      >
-                        <span className="text-vitae-red">{e.message}</span>
-                        <span className="shrink-0 text-xs text-white/60">{hst(e.at, true)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </Section>
-
-            <Section
-              id="research"
-              index="08"
-              fold
-              title="Research"
-              note="The wider scan of Bitcoin markets, the model against the market, the backtest and the notes behind the rules."
-            >
-              <SnipeList rows={data.watchlist} now={now} />
-              <Charts history={data.history} />
-              <Backtest backtest={data.backtest} />
-              <Research />
-            </Section>
-
-            <Section
-              id="hermes"
-              index="09"
-              fold
-              title="Hermes: what the bot is learning"
-              note="Every change the bot makes to its own rules from the data it gathers: what the hourly tuner switched on or off and the trades behind it, each rule's score on the bot's own record, and the tune Hermes has in force."
-            >
-              <Hermes learning={data.learning} />
-            </Section>
-
-            <Section
-              id="trends"
-              index="10"
-              fold
-              title="Bitcoin Trends"
-              note="What the Bitcoin chart data gathered since Nov 2 says, finding by finding, and the bot rule each one decides. Updated as the live record grows."
-            >
-              <BitcoinTrends />
-            </Section>
-
-            <Section
-              id="gold"
-              index="11"
-              fold
-              title="Gold on paper"
-              note="Kalshi's 15-minute gold market, watched and recorded for combo trading. No gold order is placed."
-            >
-              <Gold />
-            </Section>
-          </>
-        )}
-        {!data && !error && <p className="mt-8 text-sm text-white/60">Loading…</p>}
-
-        <p className="mt-14 border-t border-white/10 pt-4 text-xs text-white/35">
-          Bitcoin from Coinbase, live. Bot → Supabase → this page every 2 s. Times are Honolulu.
-        </p>
-      </div>
-    </main>
+      <Section
+        id="gold"
+        index="15"
+        fold
+        title="Gold on paper"
+        note="Kalshi's 15-minute gold market, watched and recorded for combo trading. No gold order is placed."
+      >
+        <Gold />
+      </Section>
+    </>
   );
 }
-
-const SECTIONS = [
-  { id: 'live', index: '01', title: 'Live' },
-  { id: 'windows', index: '02', title: 'Windows and trades' },
-  { id: 'calls', index: '03', title: 'Up or down calls' },
-  { id: 'patterns', index: '04', title: 'Pattern lab' },
-  { id: 'comeback', index: '05', title: 'Comeback' },
-  { id: 'trades', index: '06', title: 'Trade detail' },
-  { id: 'system', index: '07', title: 'Bot and exchange' },
-  { id: 'research', index: '08', title: 'Research' },
-  { id: 'hermes', index: '09', title: 'Hermes' },
-  { id: 'trends', index: '10', title: 'Bitcoin Trends' },
-  { id: 'gold', index: '11', title: 'Gold' },
-];
 
 // ---------------------------------------------------------------------------
 // Pieces
