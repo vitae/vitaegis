@@ -384,22 +384,77 @@ export default function BuyPanel({
             />
             c
           </label>
-          <div className="flex flex-1 flex-wrap gap-3">
+          <div className="flex basis-full flex-wrap gap-3">
             {button('yes')}
             {button('no')}
+            {held.length === 0 && (
+              <div className="flex-1 rounded-xl border border-white/15 bg-black/40 px-4 py-3 text-sm sm:flex-none sm:min-w-[13rem]">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-white/60">
+                  This window&apos;s bet
+                </p>
+                <p className="mt-1 font-semibold text-white/60">No live bet this window</p>
+              </div>
+            )}
+            {held.map((h) => {
+              const bid = h.side === 'yes' ? upBidCents : downBidCents;
+              const ask = h.side === 'yes' ? upCents : downCents;
+              const chance = bid != null && ask != null ? (bid + ask) / 200 : null;
+              const expected = chance == null ? null : chance * h.payoutCents - h.betCents;
+              return (
+                <div
+                  key={`bet-${h.side}`}
+                  className="flex-1 rounded-xl border border-vitae-yellow/40 bg-black/40 px-4 py-3 text-sm sm:flex-none sm:min-w-[15rem]"
+                >
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-vitae-yellow/80">
+                    {`Bet on ${h.side === 'yes' ? 'UP' : 'DOWN'} · ${h.count} contracts`}
+                  </p>
+                  <p className="mt-1 font-semibold text-white">{`Bet ${dollars(h.betCents)}`}</p>
+                  <p className="text-xs text-white/80">
+                    Expected win{' '}
+                    <span
+                      className={
+                        expected == null
+                          ? 'text-white/60'
+                          : expected >= 0
+                            ? 'text-vitae-green'
+                            : 'text-vitae-red'
+                      }
+                    >
+                      {expected == null ? '—' : signedDollars(Math.round(expected))}
+                    </span>
+                    {chance == null ? '' : ` · market gives it ${Math.round(chance * 100)}%`}
+                  </p>
+                </div>
+              );
+            })}
+            {held.length === 0 && (
+              <button
+                type="button"
+                disabled
+                className="flex-1 rounded-xl bg-vitae-yellow px-4 py-3 text-base font-bold uppercase tracking-[0.12em] text-black opacity-40 sm:flex-none sm:min-w-[13rem]"
+              >
+                $ Cash out
+                <span className="mt-0.5 block text-xs font-semibold normal-case tracking-normal opacity-90">
+                  nothing held this window
+                </span>
+              </button>
+            )}
             {held.map((h) => (
               <button
                 key={h.side}
                 type="button"
                 disabled={busy || closed || h.cashCents == null}
                 onClick={() => void cashOut(h)}
-                className="flex-1 rounded-xl bg-vitae-yellow px-4 py-3 text-base font-bold uppercase tracking-[0.12em] text-black transition hover:brightness-110 disabled:opacity-40 sm:flex-none sm:min-w-[13rem]"
+                className="flex-1 rounded-xl bg-vitae-yellow px-4 py-3 text-left text-base font-bold uppercase tracking-[0.12em] text-black shadow-[0_0_24px_rgba(255,255,0,0.35)] transition hover:brightness-110 disabled:opacity-40 sm:flex-none sm:min-w-[15rem]"
               >
-                {`Cash out ${h.side === 'yes' ? 'UP' : 'DOWN'} ${h.cashCents == null ? '' : dollars(h.cashCents)}`}
-                <span className="mt-0.5 block text-xs font-semibold normal-case tracking-normal opacity-90">
+                {`$ Cash out ${h.side === 'yes' ? 'UP' : 'DOWN'} ×${h.count}`}
+                <span className="mt-1 block text-xs font-semibold normal-case tracking-normal">
                   {h.cashCents == null
-                    ? 'no bid yet'
-                    : `${signedDollars(h.cashCents - h.betCents)} now · bet ${dollars(h.betCents)} · pays ${dollars(h.payoutCents)} if it wins`}
+                    ? 'Now: no bid yet'
+                    : `Now: ${dollars(h.cashCents)} (${signedDollars(h.cashCents - h.betCents)})`}
+                </span>
+                <span className="block text-xs font-semibold normal-case tracking-normal opacity-80">
+                  {`Max if held and it wins: ${dollars(h.payoutCents)} (${signedDollars(h.payoutCents - h.betCents)})`}
                 </span>
               </button>
             ))}

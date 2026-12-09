@@ -237,7 +237,12 @@ export default function Hud() {
             >
               <NowPanel status={status} trades={[...paperTrades, ...liveTrades]} now={now} />
               <div className="mt-4">
-                <LiveChart status={status} ledger={ledger} trades={liveTrades} now={now} />
+                <LiveChart
+                  status={status}
+                  ledger={ledger}
+                  trades={(data.trades ?? []).filter((t) => t.live)}
+                  now={now}
+                />
               </div>
             </Section>
 
