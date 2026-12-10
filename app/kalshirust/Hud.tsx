@@ -260,6 +260,7 @@ export default function Hud() {
               paper={data.paper ?? null}
               paperTrades={paperTrades}
               liveTrades={liveTrades}
+              status={status}
               since={config.shownSince ?? null}
               exchange={data.exchange}
               now={now}
@@ -368,6 +369,7 @@ function Score({
   paper,
   paperTrades,
   liveTrades,
+  status,
   since,
   exchange,
   now,
@@ -375,6 +377,7 @@ function Score({
   paper: PaperAccount | null;
   paperTrades: Trade[];
   liveTrades: Trade[];
+  status: Summary['status'];
   since: string | null;
   exchange: ExchangeCheck | null;
   now: number;
@@ -389,6 +392,8 @@ function Score({
     .filter((t) => t.settledAt == null)
     .reduce((a, t) => a + (t.costCents ?? 0) + (t.feeCents ?? 0), 0);
   const kalshiToday = exchange?.botNetTodayCents ?? null;
+  const liveExpect = expectedOpen(liveTrades, status);
+  const paperExpect = expectedOpen(paperTrades, status);
 
   return (
     <section id="score" aria-label="Score" className="mt-6 scroll-mt-20 space-y-3">
@@ -408,6 +413,12 @@ function Score({
             <p className="mt-1 text-sm text-white/60">
               Bot profit after fees
               {liveOpen > 0 ? ` · ${dollars(liveOpen)} riding on ${live.open} open` : ''}
+              {liveOpen > 0 && liveExpect != null ? (
+                <span className="text-vitae-green">
+                  {' '}
+                  · expected earnings {signedDollars(liveExpect)}
+                </span>
+              ) : null}
               {kalshiToday != null ? (
                 <>
                   {' '}
@@ -455,12 +466,35 @@ function Score({
                   ? ` · ${dollars(paperCash)} cash, ${dollars(paperValue - paperCash)} riding on ${paperAll.open} open`
                   : ''}
               </span>
+              {paperAll.open > 0 && paperExpect != null ? (
+                <span className="text-vitae-cyan">
+                  {' '}
+                  · expected earnings {signedDollars(paperExpect)}
+                </span>
+              ) : null}
             </p>
             <Sparkline points={paperCurve} start={PAPER_BANKROLL_CENTS} />
           </div>
         }
       />
     </section>
+  );
+}
+
+function expectedOpen(trades: Trade[], status: Summary['status']): number | null {
+  const open = trades.filter((t) => t.settledAt == null && t.side && t.count);
+  if (open.length === 0) return null;
+  const mid =
+    status?.yes_bid_cents != null && status.yes_ask_cents != null
+      ? (status.yes_bid_cents + status.yes_ask_cents) / 2
+      : null;
+  return Math.round(
+    open.reduce((sum, t) => {
+      const upChance = t.ticker === status?.ticker && mid != null ? mid / 100 : null;
+      const chance =
+        upChance != null ? (t.side === 'yes' ? upChance : 1 - upChance) : (t.priceCents ?? 0) / 100;
+      return sum + chance * (t.count as number) * 100 - (t.costCents ?? 0) - (t.feeCents ?? 0);
+    }, 0),
   );
 }
 
