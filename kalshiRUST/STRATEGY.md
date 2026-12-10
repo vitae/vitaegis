@@ -1008,3 +1008,12 @@ exchanges' order books (Coinbase, Kraken, Bitstamp, Gemini, LMAX, Bullish, Crypt
 Bitstamp taker flow and last price, and the Hyperliquid BTC perpetual's taker flow, funding, open interest (and its
 5-minute change) and mark against oracle, to each heartbeat's `features`. Each feed reconnects on its own; none is
 read by a rule.
+
+## Dec 10: sure's 96-97c tier
+
+Owner chose "Yes, add it live". Heartbeat replay (Nov 2-Dec 9, first qualifying quote a window, at the ask with the
+fee), comparing the distance to the strike against 15-minute, one-hour and the larger of the two volatilities: at
+2.0 sigmas on the larger, 96-97c leaders won 99 of 99 (+3.3%) to Nov 27 and 67 of 67 (+3.1%) after. Today's 93-95c
+tier on 15-minute volatility won 116 of 119. Thresholds over 2.0 leave a handful of bets; 1.5 wins about 95%, near
+break-even. Strike crosses so far added about one point of win rate, not built. Under 93c too few bets to judge.
+The top tier's live win chance is set at 0.99 (break-even about 97.2% at 97c); one loss costs about 30 wins.

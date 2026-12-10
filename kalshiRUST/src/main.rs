@@ -1225,14 +1225,26 @@ const SURE_MIN_Z: f64 = 2.0;
 const SURE_MIN_SECS_LEFT: f64 = 120.0;
 const SURE_MAX_SECS_LEFT: f64 = 870.0;
 const SURE_P_WIN: f64 = 0.955;
+/// The sure idea's top tier (Dec 10, owner chose "Yes, add it live"): the leader asking 96c to 97c with BTC 2.0+ sigmas
+/// past the strike on the larger of the one-hour and 15-minute volatility. Heartbeat replay Nov 2-Dec 9, first such
+/// quote a window, at the ask with the fee: 99 of 99 won (+3.3%) to Nov 27, 67 of 67 (+3.1%) after. One loss at 97c
+/// costs about 30 wins, so its win chance for the live bar is set at 0.99 (break-even is about 97.2%).
+const SURE_TOP_MIN_PRICE: f64 = 0.96;
+const SURE_TOP_MAX_PRICE: f64 = 0.97;
+const SURE_TOP_P_WIN: f64 = 0.99;
 
 /// The sure idea's side and ask at this quote, if any.
-fn sure_entry(yes_bid: f64, yes_ask: f64, spot: f64, strike: f64, secs_left: f64, sigma_15m: Option<f64>) -> Option<(Side, f64)> {
-    if !(SURE_MIN_SECS_LEFT..=SURE_MAX_SECS_LEFT).contains(&secs_left) || engine_z(spot, strike, secs_left, sigma_15m)? < SURE_MIN_Z {
+fn sure_entry(yes_bid: f64, yes_ask: f64, spot: f64, strike: f64, secs_left: f64, sigma_15m: Option<f64>, sigma_hour: Option<f64>) -> Option<(Side, f64, f64)> {
+    if !(SURE_MIN_SECS_LEFT..=SURE_MAX_SECS_LEFT).contains(&secs_left) || !(spot > 0.0 && strike > 0.0) {
         return None;
     }
     let (side, price) = if spot > strike { (Side::Yes, yes_ask) } else { (Side::No, 1.0 - yes_bid) };
-    (price >= SURE_MIN_PRICE - 1e-9 && price <= SURE_MAX_PRICE + 1e-9).then_some((side, price))
+    if price >= SURE_MIN_PRICE - 1e-9 && price <= SURE_MAX_PRICE + 1e-9 && engine_z(spot, strike, secs_left, sigma_15m)? >= SURE_MIN_Z {
+        return Some((side, price, SURE_P_WIN));
+    }
+    let s = cautious_sigma(sigma_hour, sigma_15m)?;
+    let z = (spot / strike).ln().abs() / (s * secs_left.sqrt());
+    (sigma_hour.is_some() && price >= SURE_TOP_MIN_PRICE - 1e-9 && price <= SURE_TOP_MAX_PRICE + 1e-9 && z >= SURE_MIN_Z).then_some((side, price, SURE_TOP_P_WIN))
 }
 
 fn dip_limit(price: f64) -> f64 {
@@ -2923,8 +2935,9 @@ async fn run_window(
             let p_yes = sigma.and_then(|s| walk_p_yes(spot, strike, rem, s));
             let p_pull = cautious_sigma(sigma, ctx.vol.lock().unwrap().sigma_15m()).and_then(|s| walk_p_yes(spot, strike, rem, s));
             let late = sigma.and_then(|s| late_entry(bid, ask, spot, strike, rem, s)).map(|(side, price)| (side, price, format!("BTC {:.1}+ sigmas past the strike", LATE_MIN_Z)));
-            let sure = sure_entry(bid, ask, spot, strike, rem, ctx.vol.lock().unwrap().sigma_15m()).map(|(side, price)| (side, price, format!("BTC {:.1}+ engine sigmas past the strike", SURE_MIN_Z)));
-            let p_sure = sure.as_ref().map(|(side, _, _)| match side { Side::Yes => SURE_P_WIN, Side::No => 1.0 - SURE_P_WIN });
+            let sure_hit = { let v = ctx.vol.lock().unwrap(); sure_entry(bid, ask, spot, strike, rem, v.sigma_15m(), v.sigma_per_sec(now)) };
+            let p_sure = sure_hit.map(|(side, _, p)| match side { Side::Yes => p, Side::No => 1.0 - p });
+            let sure = sure_hit.map(|(side, price, _)| (side, price, format!("BTC {:.1}+ sigmas past the strike{}", SURE_MIN_Z, if price >= SURE_TOP_MIN_PRICE - 1e-9 { " on the larger of the hour and 15-minute volatility" } else { "" })));
             for (rule, hit) in [("pullback", pullback), ("late", late), ("sure", sure)] {
                 let Some((side, price, why)) = hit else { continue };
                 let p_yes = match rule { "pullback" => p_pull, "sure" => p_sure, _ => p_yes };
@@ -4669,12 +4682,19 @@ mod tests {
     #[test]
     fn the_sure_idea_buys_93_to_95c_leaders_far_past_the_strike() {
         let sig = Some(0.004);
-        assert!(matches!(sure_entry(0.93, 0.94, 50_350.0, 50_000.0, 400.0, sig), Some((Side::Yes, p)) if (p - 0.94).abs() < 1e-9), "0.7% up is 2+ sigmas");
-        assert!(matches!(sure_entry(0.05, 0.06, 49_650.0, 50_000.0, 400.0, sig), Some((Side::No, p)) if (p - 0.95).abs() < 1e-9));
-        assert!(sure_entry(0.93, 0.94, 50_200.0, 50_000.0, 400.0, sig).is_none(), "0.4% is under 2 sigmas");
-        assert!(sure_entry(0.95, 0.96, 50_350.0, 50_000.0, 400.0, sig).is_none(), "96c: the fee takes the edge");
-        assert!(sure_entry(0.93, 0.94, 50_350.0, 50_000.0, 100.0, sig).is_none(), "under 2 minutes");
-        assert!(sure_entry(0.93, 0.94, 50_350.0, 50_000.0, 400.0, None).is_none(), "no sigma, no trade");
+        assert!(matches!(sure_entry(0.93, 0.94, 50_350.0, 50_000.0, 400.0, sig, None), Some((Side::Yes, p, _)) if (p - 0.94).abs() < 1e-9), "0.7% up is 2+ sigmas");
+        assert!(matches!(sure_entry(0.05, 0.06, 49_650.0, 50_000.0, 400.0, sig, None), Some((Side::No, p, _)) if (p - 0.95).abs() < 1e-9));
+        assert!(sure_entry(0.93, 0.94, 50_200.0, 50_000.0, 400.0, sig, None).is_none(), "0.4% is under 2 sigmas");
+        assert!(sure_entry(0.95, 0.96, 50_350.0, 50_000.0, 400.0, sig, None).is_none(), "96c: the fee takes the edge");
+        assert!(sure_entry(0.93, 0.94, 50_350.0, 50_000.0, 100.0, sig, None).is_none(), "under 2 minutes");
+        assert!(sure_entry(0.93, 0.94, 50_350.0, 50_000.0, 400.0, None, None).is_none(), "no sigma, no trade");
+        let hour = Some(0.004 / 900f64.sqrt());
+        assert!(matches!(sure_entry(0.96, 0.97, 50_350.0, 50_000.0, 400.0, sig, hour), Some((Side::Yes, p, w)) if (p - 0.97).abs() < 1e-9 && (w - SURE_TOP_P_WIN).abs() < 1e-9), "97c at 2+ sigmas on both");
+        assert!(sure_entry(0.96, 0.97, 50_350.0, 50_000.0, 400.0, sig, Some(0.008 / 900f64.sqrt())).is_none(), "a busier hour keeps 97c out");
+        assert!(sure_entry(0.96, 0.97, 50_350.0, 50_000.0, 400.0, sig, None).is_none(), "no hour volatility, no top tier");
+        assert!(sure_entry(0.97, 0.98, 50_350.0, 50_000.0, 400.0, sig, hour).is_none(), "98c is out");
+        let top = models::Edge { side: Side::Yes, price: 0.97, cents: models::ev_cents(SURE_TOP_P_WIN, Side::Yes, 0.97), p_yes: SURE_TOP_P_WIN };
+        assert!(top.cents > 0.0, "the top tier clears the fee at 97c");
         let e = models::Edge { side: Side::Yes, price: 0.95, cents: models::ev_cents(SURE_P_WIN, Side::Yes, 0.95), p_yes: SURE_P_WIN };
         assert!(e.cents > 0.0 && SURE_P_WIN >= IDEAS_LIVE_MIN_P, "passes the live bar and the fee at 95c");
     }
