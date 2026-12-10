@@ -467,7 +467,7 @@ function Score({
                   : ''}
               </span>
               {paperAll.open > 0 && paperExpect != null ? (
-                <span className="text-vitae-green">
+                <span className="text-vitae-cyan">
                   {' '}
                   · expected earnings {signedDollars(paperExpect)}
                 </span>
