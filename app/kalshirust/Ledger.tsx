@@ -4,6 +4,7 @@
 // magenta, with one line per trade: when it bought, which way, what it paid and what it made.
 // Paper trades (the $1,000 simulated account the bot trades beside the real one) are cyan.
 
+import { record, ruleOf } from '@/lib/kalshirust-scoreboard';
 import { useMemo, useState } from 'react';
 import {
   dollars,
@@ -172,6 +173,8 @@ export default function Ledger({
     };
   }, [rows]);
 
+  const pr = useMemo(() => record(paper?.trades ?? []), [paper]);
+
   return (
     <div>
       <div className="grid grid-cols-2 gap-2 sm:gap-3 sm:grid-cols-3 lg:grid-cols-5">
@@ -250,11 +253,40 @@ export default function Ledger({
           }
           toneClass={tone(stats.hand.settled ? stats.hand.pnlCents : null)}
         />
-        {paper && paper.totals.trades > 0 && (
+        {paper && (
           <Stat
             label={<span className="text-vitae-cyan">Paper account</span>}
             value={dollars(paper.balanceCents)}
-            sub={`from ${dollars(PAPER_BANKROLL_CENTS)} · ${paper.totals.wins} won / ${paper.totals.losses} lost${paper.totals.settled ? ` (${Math.round((paper.totals.wins / paper.totals.settled) * 100)}%) · ${signedDollars(paper.totals.pnlCents)}` : ''}`}
+            sub={`from ${dollars(PAPER_BANKROLL_CENTS)} · ${signedDollars(paper.balanceCents - PAPER_BANKROLL_CENTS)} cash change`}
+            toneClass="text-vitae-cyan"
+          />
+        )}
+        {paper && (
+          <Stat
+            label={<span className="text-vitae-cyan">Paper trades</span>}
+            value={
+              pr.settled ? (
+                <>
+                  <span className="text-vitae-green">{pr.wins}</span> /{' '}
+                  <span className="text-vitae-red">{pr.losses}</span>
+                </>
+              ) : (
+                String(pr.trades)
+              )
+            }
+            sub={
+              pr.trades
+                ? [
+                    `${pr.trades} trades`,
+                    pr.settled ? `${Math.round((pr.wins / pr.settled) * 100)}% won` : null,
+                    pr.settled ? `${signedDollars(pr.pnlCents)} after fees` : null,
+                    pr.trades > pr.settled ? `${pr.trades - pr.settled} open` : null,
+                    `staked ${dollars(pr.stakedCents)}`,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
+                : 'none yet'
+            }
             toneClass="text-vitae-cyan"
           />
         )}
@@ -462,7 +494,7 @@ export default function Ledger({
                             live
                           </span>
                         ) : (
-                          <span className="ml-1.5 text-[9px] uppercase tracking-[0.15em] text-white/60">
+                          <span className="ml-1.5 text-[9px] uppercase tracking-[0.15em] text-vitae-cyan">
                             paper
                           </span>
                         )}
@@ -495,9 +527,14 @@ export default function Ledger({
                             ? ''
                             : `${plusMmss(t.enteredAfterOpenSecs)} in · ${plusMmss(WINDOW_SECS - t.enteredAfterOpenSecs).slice(1)} left`}
                         </span>
+                        {paper && (
+                          <span className="ml-2 text-[11px] font-semibold text-vitae-cyan/90">
+                            {ruleOf(t)} rule
+                          </span>
+                        )}
                       </td>
                       <td
-                        className={`${cell} ${line} text-right text-white/80`}
+                        className={`${cell} ${line} text-right ${paper ? 'text-vitae-cyan' : 'text-white/80'}`}
                         title={`cost ${dollars(t.costCents)} + fee ${dollars(t.feeCents)}`}
                       >
                         {cents(t.priceCents)} × {t.count ?? '—'}
