@@ -22,10 +22,49 @@ const LEARN_ROWS = 300;
 const PAPER_ROWS = 2000;
 const MISSING = 'kalshirust tables missing: run supabase/migrations/20261101130000_kalshirust.sql';
 
-/** Everything /kalshirust shows: the bot's mode, newest heartbeat, closed windows, trades, errors, the backtest and the learning log. Public. */
+/** How long one read of the tables serves every open HUD: the live quote between reads comes from the bot's push. */
+const TTL_MS = 3_000;
+/** A read that takes longer than this is answered with an error instead of hanging the page. */
+const READ_TIMEOUT_MS = 10_000;
+const NO_STORE = { 'Cache-Control': 'no-store' };
+const HEADERS = { 'Cache-Control': 'public, s-maxage=2, stale-while-revalidate=10' };
+let cached: { at: number; body: unknown } | null = null;
+let pending: Promise<Answer> | null = null;
+
+type Answer = { status: number; body: unknown };
+
+/** Everything /kalshirust shows, read at most once every few seconds however many pages poll it. Public. */
 export async function GET() {
+  if (!cached || Date.now() - cached.at >= TTL_MS) {
+    pending ??= Promise.race([
+      read(),
+      new Promise<Answer>((resolve) =>
+        setTimeout(
+          () =>
+            resolve(
+              cached
+                ? { status: 200, body: cached.body }
+                : { status: 503, body: { error: 'The database is slow to answer; retrying.' } },
+            ),
+          READ_TIMEOUT_MS,
+        ),
+      ),
+    ]).finally(() => {
+      pending = null;
+    });
+    const answer = await pending;
+    if (answer.status !== 200) {
+      return NextResponse.json(answer.body, { status: answer.status, headers: NO_STORE });
+    }
+    return NextResponse.json(answer.body, { headers: HEADERS });
+  }
+  return NextResponse.json(cached.body, { headers: HEADERS });
+}
+
+/** The bot's mode, newest heartbeat, closed windows, trades, errors, the backtest and the learning log. */
+async function read(): Promise<Answer> {
   const db = supabaseAdmin();
-  if (!db) return NextResponse.json({ error: 'Supabase is not configured' }, { status: 503 });
+  if (!db) return { status: 503, body: { error: 'Supabase is not configured' } };
 
   const config = await db.from('kalshirust_config').select('*').eq('id', 1).maybeSingle();
   const cfg = (config.data ?? null) as KalshirustConfig | null;
@@ -69,7 +108,7 @@ export async function GET() {
   ].find((r) => r.error)?.error;
   if (failed) {
     const missing = failed.code === '42P01' || /kalshirust/.test(failed.message);
-    return NextResponse.json({ error: missing ? MISSING : failed.message }, { status: 500 });
+    return { status: 500, body: { error: missing ? MISSING : failed.message } };
   }
 
   const live = new Map<string, KalshirustEvent>();
@@ -87,28 +126,27 @@ export async function GET() {
   if (quote?.created_at && (!since || quote.created_at >= since)) {
     live.set('live', { ...quote, id: 'live', kind: 'status', source: 'bot' } as KalshirustEvent);
   }
-  return NextResponse.json(
-    {
-      config: {
-        mode: cfg?.mode ?? 'NORMAL',
-        updatedAt: cfg?.updated_at ?? null,
-        desiredState: cfg?.desired_state ?? 'stopped',
-        commandAt: cfg?.command_at ?? null,
-        hostName: cfg?.host_name ?? null,
-        hostStatus: cfg?.host_status ?? null,
-        hostSeenAt: cfg?.host_seen_at ?? null,
-        botStartedAt: cfg?.bot_started_at ?? null,
-        shownSince: since,
-      },
-      ...summarize(onRecord([...live.values()])),
-      backtest: summarizeBacktest(
-        (btSignals.data ?? []) as KalshirustEvent[],
-        (btSettles.data ?? []) as KalshirustEvent[],
-      ),
-      learning: learningLog((learn.data ?? []) as KalshirustEvent[]),
-      paper: paperAccount((paper.data ?? []) as KalshirustEvent[]),
-      generatedAt: new Date().toISOString(),
+  const body = {
+    config: {
+      mode: cfg?.mode ?? 'NORMAL',
+      updatedAt: cfg?.updated_at ?? null,
+      desiredState: cfg?.desired_state ?? 'stopped',
+      commandAt: cfg?.command_at ?? null,
+      hostName: cfg?.host_name ?? null,
+      hostStatus: cfg?.host_status ?? null,
+      hostSeenAt: cfg?.host_seen_at ?? null,
+      botStartedAt: cfg?.bot_started_at ?? null,
+      shownSince: since,
     },
-    { headers: { 'Cache-Control': 'no-store' } },
-  );
+    ...summarize(onRecord([...live.values()])),
+    backtest: summarizeBacktest(
+      (btSignals.data ?? []) as KalshirustEvent[],
+      (btSettles.data ?? []) as KalshirustEvent[],
+    ),
+    learning: learningLog((learn.data ?? []) as KalshirustEvent[]),
+    paper: paperAccount((paper.data ?? []) as KalshirustEvent[]),
+    generatedAt: new Date().toISOString(),
+  };
+  cached = { at: Date.now(), body };
+  return { status: 200, body };
 }
