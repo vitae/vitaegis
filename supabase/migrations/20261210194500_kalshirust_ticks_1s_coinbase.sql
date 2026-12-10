@@ -1,0 +1,15 @@
+alter table public.kalshirust_ticks_1s
+  add column if not exists cbm_px double precision,
+  add column if not exists cbm_net real,
+  add column if not exists cbm_vol real,
+  add column if not exists cb_trades smallint,
+  add column if not exists cb_hi double precision,
+  add column if not exists cb_lo double precision,
+  add column if not exists cb_max_trade real,
+  add column if not exists cb_spread real,
+  add column if not exists cb_bid10 real,
+  add column if not exists cb_ask10 real,
+  add column if not exists cb_bid25 real,
+  add column if not exists cb_ask25 real,
+  add column if not exists cb_bid50 real,
+  add column if not exists cb_ask50 real;

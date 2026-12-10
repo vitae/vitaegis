@@ -6,7 +6,7 @@
 //! in BRTI), Kalshi's own trade tape for the window, and one row per second of everything into `kalshirust_ticks_1s`.
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Mutex, OnceLock};
 use tokio_tungstenite::{connect_async, tungstenite::protocol::Message};
 
@@ -29,11 +29,34 @@ struct Perp {
     oi_hist: VecDeque<(i64, f64)>,
 }
 
+/// Coinbase BTC-USD order book from `level2_batch`, price in cents to size in BTC.
+#[derive(Default)]
+struct CbBook {
+    bids: BTreeMap<i64, f64>,
+    asks: BTreeMap<i64, f64>,
+    at: i64,
+}
+
+/// One second of Coinbase `matches`: high, low, trade count, largest trade.
+#[derive(Clone, Copy)]
+struct CbSecond {
+    ts: i64,
+    hi: f64,
+    lo: f64,
+    n: u32,
+    max: f64,
+}
+
 #[derive(Default)]
 struct State {
     venues: HashMap<&'static str, Venue>,
     perp: Perp,
+    book: CbBook,
+    cb_secs: VecDeque<CbSecond>,
 }
+
+/// Depth bands, in basis points from the mid, summed on each side of the Coinbase book.
+const DEPTH_BPS: [i64; 3] = [10, 25, 50];
 
 fn state() -> &'static Mutex<State> {
     static S: OnceLock<Mutex<State>> = OnceLock::new();
@@ -85,6 +108,79 @@ fn on_bitstamp(v: &Value) {
     if let (Some(q), Some(kind)) = (num(&d["amount"]), d["type"].as_i64()) {
         push_trade("bitstamp", now(), kind == 0, q, num(&d["price"]));
     }
+}
+
+fn cents(v: &Value) -> Option<i64> {
+    num(v).map(|p| (p * 100.0).round() as i64)
+}
+
+/// Coinbase `level2_batch` (snapshot, then l2update with each level's new size; 0 removes it) and `matches` (every
+/// trade; `side` is the maker's, so "sell" is a taker buy). The ticker feed in main.rs batches trades under load.
+fn on_coinbase(v: &Value) {
+    match v["type"].as_str() {
+        Some("snapshot") => {
+            let side = |k: &str| -> BTreeMap<i64, f64> {
+                v[k].as_array().into_iter().flatten().filter_map(|l| Some((cents(&l[0])?, num(&l[1])?))).filter(|(_, q)| *q > 0.0).collect()
+            };
+            let book = CbBook { bids: side("bids"), asks: side("asks"), at: now() };
+            state().lock().unwrap().book = book;
+        }
+        Some("l2update") => {
+            let mut s = state().lock().unwrap();
+            s.book.at = now();
+            for c in v["changes"].as_array().into_iter().flatten() {
+                if let (Some(side), Some(px), Some(q)) = (c[0].as_str(), cents(&c[1]), num(&c[2])) {
+                    let book = if side == "buy" { &mut s.book.bids } else { &mut s.book.asks };
+                    if q > 0.0 {
+                        book.insert(px, q);
+                    } else {
+                        book.remove(&px);
+                    }
+                }
+            }
+        }
+        Some("match") => {
+            if let (Some(q), Some(px), Some(maker)) = (num(&v["size"]), num(&v["price"]), v["side"].as_str()) {
+                let ts = now();
+                push_trade("cbm", ts, maker == "sell", q, Some(px));
+                let mut s = state().lock().unwrap();
+                match s.cb_secs.back_mut() {
+                    Some(c) if c.ts == ts => {
+                        c.hi = c.hi.max(px);
+                        c.lo = c.lo.min(px);
+                        c.n += 1;
+                        c.max = c.max.max(q);
+                    }
+                    _ => s.cb_secs.push_back(CbSecond { ts, hi: px, lo: px, n: 1, max: q }),
+                }
+                while s.cb_secs.front().map_or(false, |c| ts - c.ts > 60) {
+                    s.cb_secs.pop_front();
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Coinbase mid, spread, and (bid BTC, ask BTC) within each of `DEPTH_BPS` of the mid.
+fn cb_depth(b: &CbBook) -> Option<(f64, f64, [(f64, f64); 3])> {
+    if now() - b.at > 10 {
+        return None;
+    }
+    let (&bid, _) = b.bids.iter().next_back()?;
+    let (&ask, _) = b.asks.iter().next()?;
+    if ask <= bid {
+        return None;
+    }
+    let mid = (bid + ask) as f64 / 2.0;
+    let mut out = [(0.0, 0.0); 3];
+    for (i, bps) in DEPTH_BPS.iter().enumerate() {
+        let off = (mid * *bps as f64 / 10_000.0) as i64;
+        let lo = (mid as i64) - off;
+        let hi = (mid.ceil() as i64) + off;
+        out[i] = (b.bids.range(lo..).map(|(_, q)| q).sum(), b.asks.range(..=hi).map(|(_, q)| q).sum());
+    }
+    Some((mid / 100.0, (ask - bid) as f64 / 100.0, out))
 }
 
 /// Gemini v1 market data: `makerSide` "ask" means the taker bought.
@@ -181,8 +277,14 @@ async fn feed(name: &'static str, url: &'static str, subs: Vec<Value>, on: fn(&V
     }
 }
 
-/// Starts the four feeds; each reconnects on its own.
+/// Starts the five feeds; each reconnects on its own.
 pub fn spawn() {
+    tokio::spawn(feed(
+        "coinbase book",
+        "wss://ws-feed.exchange.coinbase.com",
+        vec![json!({ "type": "subscribe", "product_ids": ["BTC-USD"], "channels": ["level2_batch", "matches"] })],
+        on_coinbase,
+    ));
     tokio::spawn(feed(
         "kraken",
         "wss://ws.kraken.com/v2",
@@ -233,6 +335,17 @@ pub fn add_features(out: &mut serde_json::Map<String, Value>) {
             out.insert(format!("{}_px", name), json!(v.last_px));
         }
     }
+    if let Some((_, spread, d)) = cb_depth(&s.book) {
+        out.insert("cb_spread".into(), json!(spread));
+        for (i, bps) in DEPTH_BPS.iter().enumerate() {
+            let (b, a) = d[i];
+            out.insert(format!("cb_bid{}", bps), json!(b));
+            out.insert(format!("cb_ask{}", bps), json!(a));
+            if b + a > 0.0 {
+                out.insert(format!("cb_imb{}", bps), json!((b - a) / (b + a)));
+            }
+        }
+    }
     let p = &s.perp;
     out.insert("hl_funding".into(), json!(p.funding));
     out.insert("hl_oi".into(), json!(p.open_interest));
@@ -246,7 +359,8 @@ pub const TICK_COLUMNS: &[&str] = &[
     "ts", "ticker", "secs_left", "strike", "yes_bid", "yes_ask", "brti", "cb_px", "cb_net", "cb_vol", "cb_top_imb",
     "kraken_px", "kraken_net", "kraken_vol", "bitstamp_px", "bitstamp_net", "bitstamp_vol", "gemini_px", "gemini_net",
     "gemini_vol", "hl_px", "hl_net", "hl_vol", "hl_mark", "hl_oracle", "hl_funding", "hl_oi", "kalshi_px",
-    "kalshi_net", "kalshi_vol",
+    "kalshi_net", "kalshi_vol", "cbm_px", "cbm_net", "cbm_vol", "cb_trades", "cb_hi", "cb_lo", "cb_max_trade",
+    "cb_spread", "cb_bid10", "cb_ask10", "cb_bid25", "cb_ask25", "cb_bid50", "cb_ask50",
 ];
 
 /// Adds each venue's last price (under 60 s old) and taker flow during second `s`, and the perpetual's state.
@@ -258,6 +372,21 @@ pub fn second_fields(s: i64, out: &mut serde_json::Map<String, Value>) {
         out.insert(format!("{}_vol", name), json!(a));
         if s - v.last_ts < 60 {
             out.insert(format!("{}_px", name), json!(v.last_px));
+        }
+    }
+    if let Some(c) = st.cb_secs.iter().rev().find(|c| c.ts == s) {
+        out.insert("cb_trades".into(), json!(c.n));
+        out.insert("cb_hi".into(), json!(c.hi));
+        out.insert("cb_lo".into(), json!(c.lo));
+        out.insert("cb_max_trade".into(), json!(c.max));
+    } else {
+        out.insert("cb_trades".into(), json!(0));
+    }
+    if let Some((_, spread, d)) = cb_depth(&st.book) {
+        out.insert("cb_spread".into(), json!(spread));
+        for (i, bps) in DEPTH_BPS.iter().enumerate() {
+            out.insert(format!("cb_bid{}", bps), json!(d[i].0));
+            out.insert(format!("cb_ask{}", bps), json!(d[i].1));
         }
     }
     let p = &st.perp;
@@ -310,8 +439,22 @@ mod tests {
         assert_eq!(o.len(), TICK_COLUMNS.len());
         assert!(o["ticker"].is_null() && !o.contains_key("not_a_column"));
         reset_kalshi();
+        on_coinbase(&json!({"type": "snapshot", "product_id": "BTC-USD", "bids": [["50000.00", "1.0"], ["49990.00", "2.0"], ["49900.00", "5.0"]], "asks": [["50000.02", "0.5"], ["50020.00", "3.0"]]}));
+        on_coinbase(&json!({"type": "l2update", "changes": [["buy", "49990.00", "0"], ["sell", "50001.00", "0.25"]]}));
+        on_coinbase(&json!({"type": "match", "size": "0.1", "price": "50000.02", "side": "sell"}));
+        on_coinbase(&json!({"type": "match", "size": "0.3", "price": "50000.00", "side": "buy"}));
+        let (mid, spread, d) = cb_depth(&state().lock().unwrap().book).unwrap();
+        assert!((mid - 50000.01).abs() < 1e-6 && (spread - 0.02).abs() < 1e-9);
+        assert_eq!(d[0], (1.0, 3.75));
+        assert_eq!(d[1], (6.0, 3.75));
+        assert_eq!(d[2], (6.0, 3.75));
         let mut m = serde_json::Map::new();
         second_fields(now(), &mut m);
         assert!(!m.contains_key("kalshi_net"));
+        assert!((m["cbm_net"].as_f64().unwrap() + 0.2).abs() < 1e-9);
+        assert_eq!(m["cb_trades"], json!(2));
+        assert_eq!(m["cb_hi"], json!(50000.02));
+        assert_eq!(m["cb_max_trade"], json!(0.3));
+        assert_eq!(m["cb_bid10"], json!(1.0));
     }
 }

@@ -2124,7 +2124,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     ext::spawn();
 
-    // One row per second of every feed into kalshirust_ticks_1s, sent in 15 s batches, kept TICKS_KEEP_DAYS; no rule
+    // One row per second of every feed into kalshirust_ticks_1s, sent in 30 s batches, kept TICKS_KEEP_DAYS; no rule
     // reads it.
     if let Some(supa) = ctx.supa.clone() {
         let c = ctx.clone();
@@ -2572,7 +2572,7 @@ impl Book {
 const FEATURE_DEPTH_CENTS: i64 = 5;
 
 const TICKS_TABLE: &str = "kalshirust_ticks_1s";
-const TICKS_BATCH: usize = 15;
+const TICKS_BATCH: usize = 30;
 const TICKS_KEEP_DAYS: i64 = 60;
 
 /// Second `s` of every feed: the window's Kalshi quote, the settlement index print, Coinbase, and the outside venues.

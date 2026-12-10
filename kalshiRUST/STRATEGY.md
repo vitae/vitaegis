@@ -1056,3 +1056,14 @@ NO at 23c (-$5.10): the comeback rules were allowed to buy against a side anothe
 built for), and the gap and sharp paper legs never checked the side. Now `enter` (real money) and `sim_record`
 (the $1,000 paper account) refuse any trade against the side of the window's first bot trade on that account. Hand
 bets and the rules' own research records (shadow-) don't set the side.
+
+## Dec 10: Coinbase order book and every trade
+
+Owner: "maximize how fast it can transmit data from coinbase bitcoin charts and the volume of orders in real time".
+Logging only. A second Coinbase connection reads `level2_batch` (the full order book, public) and `matches` (every
+trade; the ticker channel batches trades under load, so its volume runs short). Each second's row adds the matches
+price and taker flow (`cbm_*`), trade count, high, low and largest trade, the spread, and BTC resting on each side
+within 10, 25 and 50 basis points of the mid; heartbeats get the same depth and imbalance (`cb_imb10/25/50`) and
+`cbm_net/vol` over 60 and 300 s. Same one row per second, now sent in 30-second batches (half the requests); the
+database jam of Dec 10 06:28-17:07 UTC came from the Small compute's disk-burst limit, and on Medium the per-second
+inserts are about 13% of write volume.
