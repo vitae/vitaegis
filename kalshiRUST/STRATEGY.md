@@ -1067,3 +1067,12 @@ within 10, 25 and 50 basis points of the mid; heartbeats get the same depth and 
 `cbm_net/vol` over 60 and 300 s. Same one row per second, now sent in 30-second batches (half the requests); the
 database jam of Dec 10 06:28-17:07 UTC came from the Small compute's disk-burst limit, and on Medium the per-second
 inserts are about 13% of write volume.
+
+## Dec 10: order flow imbalance, outside books, Kalshi book, ETH
+
+Owner "yes" to the next four signals. Logging only. `cb_ofi`: Coinbase top-of-book order flow imbalance per second
+(Cont, Kukanov and Stoikov 2014: bids added or bid price up minus asks added or ask price down, in BTC; heartbeats
+carry 10/60/300 s sums). Kraken (v2 `book`, depth 100) and Bitstamp (`order_book_btcusd`, top 100) books: BTC
+within 10/25/50 bps of the mid each second, `{venue}_imb25` on heartbeats. Kalshi's book each second: YES and NO bid
+contracts at the top level and within 5c (`k_yes_top`, `k_no_top`, `k_yes_depth5`, `k_no_depth5`). ETH-USD trades
+from the same Coinbase connection (`eth_px`, `eth_net`, `eth_vol`), to test whether ETH leads BTC.

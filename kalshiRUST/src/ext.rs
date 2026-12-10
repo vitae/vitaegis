@@ -29,7 +29,8 @@ struct Perp {
     oi_hist: VecDeque<(i64, f64)>,
 }
 
-/// Coinbase BTC-USD order book from `level2_batch`, price in cents to size in BTC.
+/// An order book, price in cents to size in BTC: Coinbase BTC-USD from `level2_batch`, Kraken's top 100 levels,
+/// Bitstamp's top 100.
 #[derive(Default)]
 struct CbBook {
     bids: BTreeMap<i64, f64>,
@@ -53,6 +54,24 @@ struct State {
     perp: Perp,
     book: CbBook,
     cb_secs: VecDeque<CbSecond>,
+    /// Kraken and Bitstamp books.
+    books: HashMap<&'static str, CbBook>,
+    /// Coinbase top of book after the last update (bid, bid size, ask, ask size), and order flow imbalance per second.
+    top: Option<(i64, f64, i64, f64)>,
+    ofi: VecDeque<(i64, f64)>,
+}
+
+/// Levels kept per side of the Kraken and Bitstamp books.
+const OUTSIDE_LEVELS: usize = 100;
+
+/// Order flow imbalance of one top-of-book change (Cont, Kukanov and Stoikov 2014): bid size added or bid price up
+/// counts as buying pressure, ask size added or ask price down as selling, each in BTC.
+fn ofi_step(prev: (i64, f64, i64, f64), cur: (i64, f64, i64, f64)) -> f64 {
+    let (pb, pq, pa, paq) = prev;
+    let (b, q, a, aq) = cur;
+    let bid = if b > pb { q } else if b < pb { -pq } else { q - pq };
+    let ask = if a < pa { aq } else if a > pa { -paq } else { aq - paq };
+    bid - ask
 }
 
 /// Depth bands, in basis points from the mid, summed on each side of the Coinbase book.
@@ -89,6 +108,9 @@ fn push_trade(venue: &'static str, ts: i64, taker_buy: bool, size: f64, px: Opti
 
 /// Kraken v2 `trade` message: `side` is the taker's.
 fn on_kraken(v: &Value) {
+    if v["channel"] == "book" {
+        return on_kraken_book(v);
+    }
     if v["channel"] != "trade" {
         return;
     }
@@ -101,6 +123,9 @@ fn on_kraken(v: &Value) {
 
 /// Bitstamp `live_trades_btcusd`: `type` 0 is a buy, 1 a sell, by the taker.
 fn on_bitstamp(v: &Value) {
+    if v["event"] == "data" && v["channel"] == "order_book_btcusd" {
+        return on_bitstamp_book(v);
+    }
     if v["event"] != "trade" {
         return;
     }
@@ -117,13 +142,24 @@ fn cents(v: &Value) -> Option<i64> {
 /// Coinbase `level2_batch` (snapshot, then l2update with each level's new size; 0 removes it) and `matches` (every
 /// trade; `side` is the maker's, so "sell" is a taker buy). The ticker feed in main.rs batches trades under load.
 fn on_coinbase(v: &Value) {
+    if v["type"] == "match" && v["product_id"] == "ETH-USD" {
+        if let (Some(q), Some(maker)) = (num(&v["size"]), v["side"].as_str()) {
+            push_trade("eth", now(), maker == "sell", q, num(&v["price"]));
+        }
+        return;
+    }
+    if v["product_id"].as_str().map_or(false, |p| p != "BTC-USD") {
+        return;
+    }
     match v["type"].as_str() {
         Some("snapshot") => {
             let side = |k: &str| -> BTreeMap<i64, f64> {
                 v[k].as_array().into_iter().flatten().filter_map(|l| Some((cents(&l[0])?, num(&l[1])?))).filter(|(_, q)| *q > 0.0).collect()
             };
             let book = CbBook { bids: side("bids"), asks: side("asks"), at: now() };
-            state().lock().unwrap().book = book;
+            let mut s = state().lock().unwrap();
+            s.book = book;
+            s.top = None;
         }
         Some("l2update") => {
             let mut s = state().lock().unwrap();
@@ -138,6 +174,19 @@ fn on_coinbase(v: &Value) {
                     }
                 }
             }
+            let top = s.book.bids.iter().next_back().zip(s.book.asks.iter().next()).map(|((b, q), (a, aq))| (*b, *q, *a, *aq));
+            if let (Some(prev), Some(cur)) = (s.top, top) {
+                let e = ofi_step(prev, cur);
+                let ts = now();
+                match s.ofi.back_mut() {
+                    Some((t, x)) if *t == ts => *x += e,
+                    _ => s.ofi.push_back((ts, e)),
+                }
+                while s.ofi.front().map_or(false, |(t, _)| ts - t > KEEP_SECS) {
+                    s.ofi.pop_front();
+                }
+            }
+            s.top = top;
         }
         Some("match") => {
             if let (Some(q), Some(px), Some(maker)) = (num(&v["size"]), num(&v["price"]), v["side"].as_str()) {
@@ -181,6 +230,54 @@ fn cb_depth(b: &CbBook) -> Option<(f64, f64, [(f64, f64); 3])> {
         out[i] = (b.bids.range(lo..).map(|(_, q)| q).sum(), b.asks.range(..=hi).map(|(_, q)| q).sum());
     }
     Some((mid / 100.0, (ask - bid) as f64 / 100.0, out))
+}
+
+fn trim(book: &mut CbBook) {
+    while book.bids.len() > OUTSIDE_LEVELS {
+        let k = *book.bids.keys().next().unwrap();
+        book.bids.remove(&k);
+    }
+    while book.asks.len() > OUTSIDE_LEVELS {
+        let k = *book.asks.keys().next_back().unwrap();
+        book.asks.remove(&k);
+    }
+}
+
+fn apply_levels(levels: &BTreeMap<i64, f64>, into: &mut BTreeMap<i64, f64>) {
+    for (p, q) in levels {
+        if *q > 0.0 {
+            into.insert(*p, *q);
+        } else {
+            into.remove(p);
+        }
+    }
+}
+
+/// Kraken v2 `book` (depth 100): a snapshot, then updates with each level's new size (0 removes it).
+fn on_kraken_book(v: &Value) {
+    let kind = v["type"].as_str();
+    for d in v["data"].as_array().into_iter().flatten() {
+        let side = |k: &str| -> BTreeMap<i64, f64> { d[k].as_array().into_iter().flatten().filter_map(|l| Some((cents(&l["price"])?, num(&l["qty"])?))).collect() };
+        let mut s = state().lock().unwrap();
+        let book = s.books.entry("kraken").or_default();
+        if kind == Some("snapshot") {
+            *book = CbBook::default();
+        }
+        apply_levels(&side("bids"), &mut book.bids);
+        apply_levels(&side("asks"), &mut book.asks);
+        trim(book);
+        book.at = now();
+    }
+}
+
+/// Bitstamp `order_book_btcusd`: the top 100 levels each side, whole, on every change.
+fn on_bitstamp_book(v: &Value) {
+    let d = &v["data"];
+    let side = |k: &str| -> BTreeMap<i64, f64> { d[k].as_array().into_iter().flatten().filter_map(|l| Some((cents(&l[0])?, num(&l[1])?))).filter(|(_, q)| *q > 0.0).collect() };
+    let book = CbBook { bids: side("bids"), asks: side("asks"), at: now() };
+    if !book.bids.is_empty() && !book.asks.is_empty() {
+        state().lock().unwrap().books.insert("bitstamp", book);
+    }
 }
 
 /// Gemini v1 market data: `makerSide` "ask" means the taker bought.
@@ -282,19 +379,25 @@ pub fn spawn() {
     tokio::spawn(feed(
         "coinbase book",
         "wss://ws-feed.exchange.coinbase.com",
-        vec![json!({ "type": "subscribe", "product_ids": ["BTC-USD"], "channels": ["level2_batch", "matches"] })],
+        vec![json!({ "type": "subscribe", "channels": [{ "name": "level2_batch", "product_ids": ["BTC-USD"] }, { "name": "matches", "product_ids": ["BTC-USD", "ETH-USD"] }] })],
         on_coinbase,
     ));
     tokio::spawn(feed(
         "kraken",
         "wss://ws.kraken.com/v2",
-        vec![json!({ "method": "subscribe", "params": { "channel": "trade", "symbol": ["BTC/USD"] } })],
+        vec![
+            json!({ "method": "subscribe", "params": { "channel": "trade", "symbol": ["BTC/USD"] } }),
+            json!({ "method": "subscribe", "params": { "channel": "book", "symbol": ["BTC/USD"], "depth": 100 } }),
+        ],
         on_kraken,
     ));
     tokio::spawn(feed(
         "bitstamp",
         "wss://ws.bitstamp.net",
-        vec![json!({ "event": "bts:subscribe", "data": { "channel": "live_trades_btcusd" } })],
+        vec![
+            json!({ "event": "bts:subscribe", "data": { "channel": "live_trades_btcusd" } }),
+            json!({ "event": "bts:subscribe", "data": { "channel": "order_book_btcusd" } }),
+        ],
         on_bitstamp,
     ));
     tokio::spawn(feed(
@@ -346,6 +449,17 @@ pub fn add_features(out: &mut serde_json::Map<String, Value>) {
             }
         }
     }
+    for secs in [10, 60, 300] {
+        out.insert(format!("cb_ofi{}", secs), json!(s.ofi.iter().filter(|(ts, _)| t - ts < secs).map(|(_, x)| x).sum::<f64>()));
+    }
+    for (name, b) in &s.books {
+        if let Some((_, _, d)) = cb_depth(b) {
+            let (bid, ask) = d[1];
+            if bid + ask > 0.0 {
+                out.insert(format!("{}_imb25", name), json!((bid - ask) / (bid + ask)));
+            }
+        }
+    }
     let p = &s.perp;
     out.insert("hl_funding".into(), json!(p.funding));
     out.insert("hl_oi".into(), json!(p.open_interest));
@@ -360,7 +474,10 @@ pub const TICK_COLUMNS: &[&str] = &[
     "kraken_px", "kraken_net", "kraken_vol", "bitstamp_px", "bitstamp_net", "bitstamp_vol", "gemini_px", "gemini_net",
     "gemini_vol", "hl_px", "hl_net", "hl_vol", "hl_mark", "hl_oracle", "hl_funding", "hl_oi", "kalshi_px",
     "kalshi_net", "kalshi_vol", "cbm_px", "cbm_net", "cbm_vol", "cb_trades", "cb_hi", "cb_lo", "cb_max_trade",
-    "cb_spread", "cb_bid10", "cb_ask10", "cb_bid25", "cb_ask25", "cb_bid50", "cb_ask50",
+    "cb_spread", "cb_bid10", "cb_ask10", "cb_bid25", "cb_ask25", "cb_bid50", "cb_ask50", "cb_ofi", "kraken_bid10",
+    "kraken_ask10", "kraken_bid25", "kraken_ask25", "kraken_bid50", "kraken_ask50", "bitstamp_bid10", "bitstamp_ask10",
+    "bitstamp_bid25", "bitstamp_ask25", "bitstamp_bid50", "bitstamp_ask50", "k_yes_top", "k_no_top", "k_yes_depth5",
+    "k_no_depth5", "eth_px", "eth_net", "eth_vol",
 ];
 
 /// Adds each venue's last price (under 60 s old) and taker flow during second `s`, and the perpetual's state.
@@ -387,6 +504,15 @@ pub fn second_fields(s: i64, out: &mut serde_json::Map<String, Value>) {
         for (i, bps) in DEPTH_BPS.iter().enumerate() {
             out.insert(format!("cb_bid{}", bps), json!(d[i].0));
             out.insert(format!("cb_ask{}", bps), json!(d[i].1));
+        }
+    }
+    out.insert("cb_ofi".into(), json!(st.ofi.iter().rev().find(|(t, _)| *t == s).map_or(0.0, |(_, x)| *x)));
+    for (name, b) in &st.books {
+        if let Some((_, _, d)) = cb_depth(b) {
+            for (i, bps) in DEPTH_BPS.iter().enumerate() {
+                out.insert(format!("{}_bid{}", name, bps), json!(d[i].0));
+                out.insert(format!("{}_ask{}", name, bps), json!(d[i].1));
+            }
         }
     }
     let p = &st.perp;
@@ -440,9 +566,9 @@ mod tests {
         assert!(o["ticker"].is_null() && !o.contains_key("not_a_column"));
         reset_kalshi();
         on_coinbase(&json!({"type": "snapshot", "product_id": "BTC-USD", "bids": [["50000.00", "1.0"], ["49990.00", "2.0"], ["49900.00", "5.0"]], "asks": [["50000.02", "0.5"], ["50020.00", "3.0"]]}));
-        on_coinbase(&json!({"type": "l2update", "changes": [["buy", "49990.00", "0"], ["sell", "50001.00", "0.25"]]}));
-        on_coinbase(&json!({"type": "match", "size": "0.1", "price": "50000.02", "side": "sell"}));
-        on_coinbase(&json!({"type": "match", "size": "0.3", "price": "50000.00", "side": "buy"}));
+        on_coinbase(&json!({"type": "l2update", "product_id": "BTC-USD", "changes": [["buy", "49990.00", "0"], ["sell", "50001.00", "0.25"]]}));
+        on_coinbase(&json!({"type": "match", "product_id": "BTC-USD", "size": "0.1", "price": "50000.02", "side": "sell"}));
+        on_coinbase(&json!({"type": "match", "product_id": "BTC-USD", "size": "0.3", "price": "50000.00", "side": "buy"}));
         let (mid, spread, d) = cb_depth(&state().lock().unwrap().book).unwrap();
         assert!((mid - 50000.01).abs() < 1e-6 && (spread - 0.02).abs() < 1e-9);
         assert_eq!(d[0], (1.0, 3.75));
@@ -456,5 +582,24 @@ mod tests {
         assert_eq!(m["cb_hi"], json!(50000.02));
         assert_eq!(m["cb_max_trade"], json!(0.3));
         assert_eq!(m["cb_bid10"], json!(1.0));
+    }
+
+    #[test]
+    fn order_flow_imbalance_and_outside_books() {
+        assert_eq!(ofi_step((100, 1.0, 101, 2.0), (100, 1.5, 101, 2.0)), 0.5);
+        assert_eq!(ofi_step((100, 1.0, 101, 2.0), (99, 3.0, 101, 2.0)), -1.0);
+        assert_eq!(ofi_step((100, 1.0, 101, 2.0), (100, 1.0, 102, 4.0)), 2.0);
+        assert_eq!(ofi_step((100, 1.0, 101, 2.0), (100, 1.0, 100, 0.5)), -0.5);
+        on_kraken(&json!({"channel": "book", "type": "snapshot", "data": [{"symbol": "BTC/USD", "bids": [{"price": 50000.0, "qty": 1.0}], "asks": [{"price": 50001.0, "qty": 2.0}]}]}));
+        on_kraken(&json!({"channel": "book", "type": "update", "data": [{"symbol": "BTC/USD", "bids": [{"price": 49999.0, "qty": 0.5}], "asks": [{"price": 50001.0, "qty": 0.0}, {"price": 50002.0, "qty": 1.0}]}]}));
+        on_bitstamp(&json!({"event": "data", "channel": "order_book_btcusd", "data": {"bids": [["50000", "2"]], "asks": [["50001", "1"]]}}));
+        on_coinbase(&json!({"type": "match", "product_id": "ETH-USD", "size": "3", "price": "2000", "side": "buy"}));
+        let s = state().lock().unwrap();
+        let (_, _, d) = cb_depth(&s.books["kraken"]).unwrap();
+        assert_eq!(d[0], (1.5, 1.0));
+        let (_, _, d) = cb_depth(&s.books["bitstamp"]).unwrap();
+        assert_eq!(d[0], (2.0, 1.0));
+        assert_eq!(s.venues["eth"].last_px, Some(2000.0));
+        assert!(s.venues.get("cbm").map_or(true, |v| v.last_px != Some(2000.0)));
     }
 }

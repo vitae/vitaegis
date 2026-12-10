@@ -2595,6 +2595,12 @@ fn tick_second(ctx: &Ctx, s: i64) -> serde_json::Value {
         m.insert("strike".into(), json!(q.strike));
         m.insert("yes_bid".into(), json!(q.yes_bid));
         m.insert("yes_ask".into(), json!(q.yes_ask));
+        if let Some([yt, nt, y5, n5]) = q.depth {
+            m.insert("k_yes_top".into(), json!(yt));
+            m.insert("k_no_top".into(), json!(nt));
+            m.insert("k_yes_depth5".into(), json!(y5));
+            m.insert("k_no_depth5".into(), json!(n5));
+        }
     }
     {
         let b = ctx.brti.lock().unwrap();
@@ -2788,7 +2794,8 @@ async fn run_window(
                                     if let Some(a) = price_field(m, "yes_ask_dollars", "yes_ask") { yes_ask = Some(a); }
                                     if let Some(b) = price_field(m, "yes_bid_dollars", "yes_bid") { yes_bid = Some(b); }
                                 }
-                                *ctx.quote.lock().unwrap() = Some(LiveQuote { ticker: ticker.clone(), strike, close_ts, yes_bid, yes_ask, at: book_updated });
+                                let depth = book.depth(0).zip(book.depth(FEATURE_DEPTH_CENTS)).map(|((yt, nt), (y5, n5))| [yt, nt, y5, n5]);
+                                *ctx.quote.lock().unwrap() = Some(LiveQuote { ticker: ticker.clone(), strike, close_ts, yes_bid, yes_ask, at: book_updated, depth });
                                 if let (Some((resting, until)), Some(bid), Some(ask)) = (fav_resting, yes_bid, yes_ask) {
                                     let now = chrono::Utc::now().timestamp();
                                     if now >= until || fav_filled.load(Ordering::Relaxed) {
@@ -3598,6 +3605,8 @@ struct LiveQuote {
     yes_bid: Option<f64>,
     yes_ask: Option<f64>,
     at: Instant,
+    /// YES and NO bid contracts at the top level and within FEATURE_DEPTH_CENTS of it, logged each second.
+    depth: Option<[f64; 4]>,
 }
 
 impl LiveQuote {
@@ -4330,7 +4339,7 @@ mod tests {
     #[test]
     fn a_cash_out_sells_at_the_bid_or_up_to_3c_under_it() {
         assert!((cashout_limit(0.72) - 0.69).abs() < 1e-9 && (cashout_limit(0.02) - 0.01).abs() < 1e-9);
-        let q = LiveQuote { ticker: "KXBTC15M-X".into(), strike: 0.0, close_ts: 0, yes_bid: Some(0.70), yes_ask: Some(0.73), at: Instant::now() };
+        let q = LiveQuote { ticker: "KXBTC15M-X".into(), strike: 0.0, close_ts: 0, yes_bid: Some(0.70), yes_ask: Some(0.73), at: Instant::now(), depth: None };
         assert_eq!(q.bid("KXBTC15M-X", Side::Yes), Some(0.70));
         assert_eq!(q.bid("KXBTC15M-X", Side::No), Some(0.27), "the NO bid is what the YES ask leaves");
         assert_eq!(q.bid("KXBTC15M-Y", Side::Yes), None, "another window's book prices nothing");
@@ -4355,7 +4364,7 @@ mod tests {
         let w = waiting_from(&json!({ "id": "a", "ticker": "KXBTC15M-X", "side": "no", "dollars": "10", "limit_cents": 35 })).unwrap();
         assert!(w.side == Side::No && w.dollars == 10.0 && w.limit == 0.35);
         let at = Instant::now();
-        let q = LiveQuote { ticker: "KXBTC15M-A".into(), strike: 1.0, close_ts: 9, yes_bid: Some(0.61), yes_ask: Some(0.63), at };
+        let q = LiveQuote { ticker: "KXBTC15M-A".into(), strike: 1.0, close_ts: 9, yes_bid: Some(0.61), yes_ask: Some(0.63), at, depth: None };
         assert_eq!(q.ask("KXBTC15M-A", Side::Yes, at), Some(0.63));
         assert_eq!(q.ask("KXBTC15M-A", Side::No, at), Some(0.39));
         assert_eq!(q.ask("KXBTC15M-B", Side::Yes, at), None, "another window's book");
