@@ -39,7 +39,7 @@ import {
   type HeadToHead,
   type TradeRecord,
 } from '@/lib/kalshirust-scoreboard';
-import { ledgerRows } from '@/lib/kalshirust-patterns';
+import { ledgerRows, type LedgerRow } from '@/lib/kalshirust-patterns';
 import { supabaseBrowser } from '@/lib/supabase-browser';
 import kalshiStyles from '../kalshi/kalshi.module.css';
 import {
@@ -303,7 +303,12 @@ export default function Hud() {
                 </>
               }
             >
-              <TradeList trades={[...paperTrades, ...liveTrades]} status={status} now={now} />
+              <TradeList
+                trades={[...paperTrades, ...liveTrades]}
+                ledger={ledger}
+                status={status}
+                now={now}
+              />
             </Section>
 
             <Section
@@ -987,14 +992,17 @@ const FILTERS: Record<Filter, string> = {
 
 function TradeList({
   trades,
+  ledger,
   status,
   now,
 }: {
   trades: Trade[];
+  ledger: LedgerRow[];
   status: Summary['status'];
   now: number;
 }) {
   const [filter, setFilter] = useState<Filter>('all');
+  const windowsByTicker = useMemo(() => new Map(ledger.map((w) => [w.ticker, w])), [ledger]);
   const rows = trades
     .filter((t) =>
       filter === 'paper'
@@ -1029,12 +1037,14 @@ function TradeList({
         </p>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[940px] text-sm">
+          <table className="w-full min-w-[1120px] text-sm">
             <thead className="text-left text-[10px] uppercase tracking-[0.15em] text-white/50">
               <tr>
                 <Th>Bought</Th>
                 <Th>Window</Th>
                 <Th>Rule</Th>
+                <Th right>Strike target</Th>
+                <Th right>Actual price</Th>
                 <Th>Bet</Th>
                 <Th>Actual</Th>
                 <Th right>Price</Th>
@@ -1062,6 +1072,34 @@ function TradeList({
                         {t.live ? 'live' : 'paper'}
                       </span>
                     </Td>
+                    {(() => {
+                      const w = t.ticker ? windowsByTicker.get(t.ticker) : undefined;
+                      const strike = w?.strike ?? t.strike;
+                      const current = t.ticker != null && t.ticker === status?.ticker;
+                      const price = w?.settled ?? (current ? (status?.spot ?? null) : null);
+                      return (
+                        <>
+                          <Td right className="text-vitae-yellow">
+                            {strike != null ? usd(strike) : '—'}
+                          </Td>
+                          <Td
+                            right
+                            className={
+                              price == null || strike == null
+                                ? 'text-white/50'
+                                : price > strike
+                                  ? 'text-vitae-green'
+                                  : 'text-vitae-red'
+                            }
+                          >
+                            {price != null ? usd(price) : '—'}
+                            {price != null && w?.settled == null ? (
+                              <span className="ml-1 text-[10px] text-white/50">now</span>
+                            ) : null}
+                          </Td>
+                        </>
+                      );
+                    })()}
                     <Td className="font-semibold">
                       {t.side === 'yes' ? '▲ ' : '▼ '}
                       {upDown(t.side)}
