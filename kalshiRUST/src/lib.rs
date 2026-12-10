@@ -3,6 +3,7 @@ pub mod ext;
 pub mod gold;
 pub mod learn;
 pub mod models;
+pub mod online;
 pub mod paper;
 pub mod reconcile;
 pub mod scanner;

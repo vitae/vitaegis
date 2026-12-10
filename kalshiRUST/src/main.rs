@@ -14,7 +14,7 @@ use tokio_tungstenite::{connect_async, tungstenite::protocol::Message};
 use analytics::{ExecutionSignal, KalshiBookTop, KxBtc15mEngine};
 use models::{best_edge, clamp_binding, clamp_prob, prob_above, taker_fee, tradable_price, v2_fill_cost, v2_order_terms, Side};
 use paper::{Trade, TradeBook};
-use kalshi_btc_bot::{ext, gold, learn, reconcile, topup, ufc};
+use kalshi_btc_bot::{ext, gold, learn, online, reconcile, topup, ufc};
 use scanner::ScanConfig;
 use std::collections::VecDeque;
 use supa::Supa;
@@ -160,6 +160,19 @@ const GAP_MAX_SECS_LEFT: f64 = 720.0;
 const GAP_MIN_STRIKE_DOLLARS: f64 = 50.0;
 const GAP_MARKET_WEIGHT: f64 = 0.5;
 const GAP_STAKE_DOLLARS: f64 = 10.0;
+/// The self-learning model (src/online.rs), simulated account only: it learns from every second 14 to 1 minutes
+/// before the close and bets once a window, 12 to 2 minutes left, on a side asking 20c to 90c that it rates 5c or more
+/// over the ask and the fee, $10 flat. It starts as Kalshi's price, so it bets only once its learned weights move it off
+/// the price.
+const LEARNER_FILE: &str = "learner.json";
+const LEARN_MIN_SECS_LEFT: f64 = 60.0;
+const LEARN_MAX_SECS_LEFT: f64 = 840.0;
+const LEARN_BET_MIN_SECS_LEFT: f64 = 120.0;
+const LEARN_BET_MAX_SECS_LEFT: f64 = 720.0;
+const LEARN_MIN_PRICE: f64 = 0.20;
+const LEARN_MAX_PRICE: f64 = 0.90;
+const LEARN_MIN_EDGE: f64 = 0.05;
+const LEARN_STAKE_DOLLARS: f64 = 10.0;
 /// Dec 9 (owner: "hone every rule", "maximizing wins and minimizing losses"), from the $5 paper records Dec 5-9 split
 /// at Dec 8 12:00 UTC: pullback buys with 10+ minutes left lost on both halves (-12% and -6% at 50-69c and 70-84c,
 /// then -57% and -25%; 104 buys, -$91) while 5-10 minutes made +$35 then -$14; comeback8 in the last 5 minutes made money on
@@ -523,6 +536,7 @@ struct Ctx {
     topup: Option<topup::TopUp>,
     /// The open window's top of book, for the site's Buy buttons.
     quote: std::sync::Mutex<Option<LiveQuote>>,
+    learner: std::sync::Mutex<online::Learner>,
     /// What the HUD's learning log has already been told (learn.rs).
     learn: std::sync::Mutex<learn::Journal>,
 }
@@ -1304,6 +1318,24 @@ fn gap_p_up(spot: f64, strike: f64, secs_left: f64, sig_hour: f64, sig_15m: f64,
     ];
     let logit: f64 = f.iter().zip(GAP_COEF.iter()).map(|(a, b)| a * b).sum();
     Some(1.0 / (1.0 + (-logit).exp()))
+}
+
+/// What the learning model buys: the side asking `LEARN_MIN_PRICE` to `LEARN_MAX_PRICE` that it rates
+/// `LEARN_MIN_EDGE` or more above the ask plus the taker fee.
+fn learn_entry(p_up: f64, yes_bid: f64, yes_ask: f64) -> Option<models::Edge> {
+    let in_band = |p: f64| p >= LEARN_MIN_PRICE - 1e-9 && p <= LEARN_MAX_PRICE + 1e-9;
+    let fee = |p: f64| 0.07 * p * (1.0 - p);
+    let no_ask = 1.0 - yes_bid;
+    let yes = p_up - yes_ask - fee(yes_ask);
+    let no = (1.0 - p_up) - no_ask - fee(no_ask);
+    let (side, price) = if in_band(yes_ask) && yes >= LEARN_MIN_EDGE - 1e-9 && yes >= no {
+        (Side::Yes, yes_ask)
+    } else if in_band(no_ask) && no >= LEARN_MIN_EDGE - 1e-9 {
+        (Side::No, no_ask)
+    } else {
+        return None;
+    };
+    Some(models::Edge { side, price, cents: models::ev_cents(p_up, side, price), p_yes: p_up })
 }
 
 /// What the gap rule buys: the side asking `GAP_MIN_PRICE` to `GAP_MAX_PRICE` that the model rates `GAP_MIN_EDGE` or
@@ -2097,6 +2129,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         strikes: std::sync::Mutex::new(strikes),
         topup: topup::TopUp::from_env(),
         quote: std::sync::Mutex::new(None),
+        learner: std::sync::Mutex::new(online::Learner::load(LEARNER_FILE)),
         learn: Default::default(),
     });
     match &ctx.topup {
@@ -2122,6 +2155,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let rules = SHARP_RULES.iter().map(|(rise, lo, hi)| format!("{:.0}c+ into {:.0}-{:.0}c", rise * 100.0, lo * 100.0, hi * 100.0)).collect::<Vec<_>>().join(", ");
     println!("[+] Sharp-rise rules: {} over the prior {} s, checked with {:?} s left, only with BTC's move over the prior {} min and only while that move is under {:.1}% of the strike", rules, SHARP_LOOKBACK_SECS, SHARP_CHECKS_SECS_LEFT, TREND_SECS / 60, TREND_MAX_MOVE * 100.0);
 
+    println!("[LEARN] up/down model: {}", ctx.learner.lock().unwrap().summary());
     ext::spawn();
 
     // One row per second of every feed into kalshirust_ticks_1s, sent in 30 s batches, kept TICKS_KEEP_DAYS; no rule
@@ -2612,6 +2646,13 @@ fn tick_second(ctx: &Ctx, s: i64) -> serde_json::Value {
     ext::tick_row(m)
 }
 
+fn with_learn_p(mut f: serde_json::Value, p: Option<f64>) -> serde_json::Value {
+    if let Some(m) = f.as_object_mut() {
+        m.insert("learn_p".into(), json!(p));
+    }
+    f
+}
+
 fn market_features(v: &vol::VolState, depth: Option<(f64, f64)>, now: i64) -> serde_json::Value {
     let (net30, vol30) = v.flow(now, 30);
     let (net60, vol60) = v.flow(now, 60);
@@ -2706,6 +2747,10 @@ async fn run_window(
     let mut dip_done = false;
     let mut chart_done = false;
     let mut gap_done = false;
+    let mut learn_samples: Vec<online::Sample> = Vec::new();
+    let mut learn_last = 0i64;
+    let mut learn_done = false;
+    let mut learn_p: Option<f64> = None;
     let mut quote_samples: VecDeque<(i64, f64, f64)> = VecDeque::new();
     if let Some(s) = &ctx.supa {
         let tune = fs::read_to_string(env::var("HERMES_TUNE_PATH").unwrap_or_else(|_| HERMES_TUNE_PATH.into())).ok();
@@ -3148,6 +3193,36 @@ async fn run_window(
             }
         }
 
+        // ---- learning model (simulated account only) -------------------------------------
+        if now != learn_last {
+            learn_last = now;
+            if let (Some(bid), Some(ask)) = (yes_bid, yes_ask) {
+                let f = market_features(&ctx.vol.lock().unwrap(), book.depth(FEATURE_DEPTH_CENTS), now);
+                if let Some(smp) = online::sample((bid + ask) / 2.0, &f) {
+                    let p = ctx.learner.lock().unwrap().p_up(&smp);
+                    learn_p = Some(p);
+                    if (LEARN_MIN_SECS_LEFT..=LEARN_MAX_SECS_LEFT).contains(&rem) {
+                        learn_samples.push(smp);
+                    }
+                    if !learn_done && leg_on(ctx, true) && (LEARN_BET_MIN_SECS_LEFT..=LEARN_BET_MAX_SECS_LEFT).contains(&rem) {
+                        if let Some(edge) = learn_entry(p, bid, ask) {
+                            learn_done = true;
+                            let (balance, allowed) = sim_state(ctx).await;
+                            let p_side = match edge.side { Side::Yes => p, Side::No => 1.0 - p };
+                            let summary = ctx.learner.lock().unwrap().summary();
+                            let note = format!("learning model | {:.0}s left | model {:.0}% against an ask of {:.0}c (market mid {:.0}c) | BTC {:+.0} from the strike | {} | sim balance ${:.2}",
+                                rem, p_side * 100.0, edge.price * 100.0, (bid + ask) / 2.0 * 100.0, spot - strike, summary, balance);
+                            if allowed {
+                                sim_record(ctx, &ticker, strike, close_ts, spot, edge, LEARN_STAKE_DOLLARS.min(balance), "learn", &note).await;
+                            } else {
+                                println!("[SIM] {} | learn {} @ {:.0}c: the simulated account's daily stop is hit", ticker, edge.side.as_str().to_uppercase(), edge.price * 100.0);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // ---- sharp-rise slot ----------------------------------------------------------
         let sharp_sim = !SHARP_RISE_LIVE;
         if mode.sharp_slot && (sharp_sim || adaptive.sharp_enabled) && sharp_next < SHARP_CHECKS_SECS_LEFT.len() && rem <= SHARP_CHECKS_SECS_LEFT[sharp_next] {
@@ -3402,7 +3477,7 @@ async fn run_window(
                     "no_ask_cents": no_ask.map(|a| (a * 100.0).round() as i64),
                     "model_prob": p_yes,
                     "chart_prob": gap_p,
-                    "features": market_features(&ctx.vol.lock().unwrap(), book.depth(FEATURE_DEPTH_CENTS), now),
+                    "features": with_learn_p(market_features(&ctx.vol.lock().unwrap(), book.depth(FEATURE_DEPTH_CENTS), now), learn_p),
                     "edge_cents": edge.map(|e| e.cents),
                     "side": edge.map(|e| e.side.as_str()),
                     "price_cents": edge.map(|e| (e.price * 100.0).round() as i64),
@@ -3466,6 +3541,29 @@ async fn run_window(
             if let Some(sup) = &ctx.supa {
                 sup.event(json!({ "kind": "status", "source": "bot", "mode": ctx.mode_label(), "live": ctx.is_live(), "ticker": ticker, "strike": strike, "spot": s,
                     "seconds_to_close": 0, "message": format!("settled {:.2} ({}) | {}", s, outcome, lines.join(" | ")) }));
+            }
+        }
+    }
+
+    // Learn the window: every second it saw, against how it settled.
+    if !learn_samples.is_empty() {
+        if calib.is_empty() {
+            sleep(Duration::from_secs(5)).await;
+        }
+        let settled = ctx.brti.lock().unwrap().rolling_at_time(close_ts);
+        if let Some(s) = settled {
+            let (summary, windows) = {
+                let mut l = ctx.learner.lock().unwrap();
+                l.learn(&learn_samples, s >= strike);
+                l.save(LEARNER_FILE);
+                (l.summary(), l.windows)
+            };
+            println!("[LEARN] {} | learned {} seconds, settled {} | {}", ticker, learn_samples.len(), if s >= strike { "YES" } else { "NO" }, summary);
+            if windows % 4 == 0 {
+                if let Some(sup) = &ctx.supa {
+                    sup.event(json!({ "kind": "learn", "source": "bot", "mode": ctx.mode_label(), "live": ctx.is_live(), "ticker": ticker,
+                        "title": "Up/down model", "subtitle": format!("{} windows learned", windows), "message": summary }));
+                }
             }
         }
     }
@@ -4610,6 +4708,12 @@ mod tests {
 
     #[test]
     fn the_gap_rule_buys_a_favourite_8c_under_the_model_pulled_halfway_to_the_market() {
+        let e = learn_entry(0.70, 0.59, 0.60).unwrap();
+        assert_eq!((e.side, e.price), (Side::Yes, 0.60));
+        assert!(learn_entry(0.66, 0.59, 0.60).is_none(), "6c over the ask is under 5c after the fee");
+        let e = learn_entry(0.30, 0.39, 0.40).unwrap();
+        assert_eq!((e.side, e.price), (Side::No, 0.61));
+        assert!(learn_entry(0.99, 0.94, 0.95).is_none(), "95c is out of the band");
         let e = gap_entry(0.80, 0.59, 0.60).unwrap();
         assert_eq!(e.side, Side::Yes);
         assert!((e.price - 0.60).abs() < 1e-9);

@@ -1076,3 +1076,18 @@ carry 10/60/300 s sums). Kraken (v2 `book`, depth 100) and Bitstamp (`order_book
 within 10/25/50 bps of the mid each second, `{venue}_imb25` on heartbeats. Kalshi's book each second: YES and NO bid
 contracts at the top level and within 5c (`k_yes_top`, `k_no_top`, `k_yes_depth5`, `k_no_depth5`). ETH-USD trades
 from the same Coinbase connection (`eth_px`, `eth_net`, `eth_vol`), to test whether ETH leads BTC.
+
+## Dec 10: the self-learning up/down model (paper)
+
+Owner: "i want it to start placing paper bets already... build the model so it learns every second and improves its
+own ability to predict up or down". `src/online.rs`: logistic, P(up) = sigmoid(w0 logit(mid) + sum w_i x_i), starting
+at w0 = 1 and the rest 0, so it begins as Kalshi's price. Inputs each second: Coinbase book imbalance at 10/25/50 bps,
+Kraken and Bitstamp imbalance at 25 bps, Coinbase order flow imbalance over 10 and 60 s, taker flow over 60 s on
+Coinbase (also 300 s), Kraken, Bitstamp, Gemini, Hyperliquid, Kalshi and ETH, Kalshi's book within 5c, the perpetual's
+premium. It keeps every second from 14 to 1 minutes left; at the settle (BRTI 60 s average against the strike) it
+first scores them, model against market, then takes one gradient step on their mean (rate 0.1), pulled 5% toward the
+market each window, weights clipped to +-3. One window is one outcome whatever its seconds, so it cannot learn the
+noise of single seconds. `learner.json` holds the weights and its out-of-sample record; `[LEARN]` lines and a
+`learn` row every fourth window report windows learned, accuracy and log loss per second against the market's, and the
+three biggest weights. Rule "learn", simulated account only: once a window, 12 to 2 minutes left, a side at 20-90c it
+rates 5c or more over ask plus fee, $10 flat, one side per window. It bets only once learning moves it off the price.
