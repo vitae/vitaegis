@@ -304,7 +304,7 @@ export default function Hud() {
                 </>
               }
             >
-              <TradeList trades={[...paperTrades, ...liveTrades]} now={now} />
+              <TradeList trades={[...paperTrades, ...liveTrades]} status={status} now={now} />
             </Section>
 
             <Section
@@ -482,21 +482,21 @@ function Score({
   );
 }
 
+function expectedOf(t: Trade, status: Summary['status']): number | null {
+  if (!t.side || !t.count) return null;
+  const mid =
+    t.ticker === status?.ticker && status?.yes_bid_cents != null && status.yes_ask_cents != null
+      ? (status.yes_bid_cents + status.yes_ask_cents) / 200
+      : null;
+  const chance =
+    mid != null ? (t.side === 'yes' ? mid : 1 - mid) : (t.pWin ?? (t.priceCents ?? 0) / 100);
+  return Math.round(chance * t.count * 100 - (t.costCents ?? 0) - (t.feeCents ?? 0));
+}
+
 function expectedOpen(trades: Trade[], status: Summary['status']): number | null {
   const open = trades.filter((t) => t.settledAt == null && t.side && t.count);
   if (open.length === 0) return null;
-  const mid =
-    status?.yes_bid_cents != null && status.yes_ask_cents != null
-      ? (status.yes_bid_cents + status.yes_ask_cents) / 2
-      : null;
-  return Math.round(
-    open.reduce((sum, t) => {
-      const upChance = t.ticker === status?.ticker && mid != null ? mid / 100 : null;
-      const chance =
-        upChance != null ? (t.side === 'yes' ? upChance : 1 - upChance) : (t.priceCents ?? 0) / 100;
-      return sum + chance * (t.count as number) * 100 - (t.costCents ?? 0) - (t.feeCents ?? 0);
-    }, 0),
-  );
+  return open.reduce((sum, t) => sum + (expectedOf(t, status) ?? 0), 0);
 }
 
 function AccountRow({
@@ -996,7 +996,15 @@ const FILTERS: Record<Filter, string> = {
   live: 'Live',
 };
 
-function TradeList({ trades, now }: { trades: Trade[]; now: number }) {
+function TradeList({
+  trades,
+  status,
+  now,
+}: {
+  trades: Trade[];
+  status: Summary['status'];
+  now: number;
+}) {
   const [filter, setFilter] = useState<Filter>('all');
   const rows = trades
     .filter((t) =>
@@ -1032,7 +1040,7 @@ function TradeList({ trades, now }: { trades: Trade[]; now: number }) {
         </p>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[760px] text-sm">
+          <table className="w-full min-w-[860px] text-sm">
             <thead className="text-left text-[10px] uppercase tracking-[0.15em] text-white/50">
               <tr>
                 <Th>Bought</Th>
@@ -1041,6 +1049,7 @@ function TradeList({ trades, now }: { trades: Trade[]; now: number }) {
                 <Th>Bet</Th>
                 <Th right>Price</Th>
                 <Th right>Stake</Th>
+                <Th right>Expected earnings</Th>
                 <Th right>Result</Th>
                 <Th right>P&amp;L</Th>
               </tr>
@@ -1070,6 +1079,12 @@ function TradeList({ trades, now }: { trades: Trade[]; now: number }) {
                     <Td right>{t.priceCents != null ? `${t.priceCents}¢` : '—'}</Td>
                     <Td right className={t.live ? '' : CYAN}>
                       {dollars((t.costCents ?? 0) + (t.feeCents ?? 0))}
+                    </Td>
+                    <Td right className={t.live ? 'text-vitae-green' : CYAN}>
+                      {(() => {
+                        const e = expectedOf(t, status);
+                        return e == null ? '—' : signedDollars(e);
+                      })()}
                     </Td>
                     <Td right>
                       {won == null ? (
