@@ -161,12 +161,13 @@ impl VolState {
         Some(px.iter().sum::<f64>() / px.len() as f64)
     }
 
-    /// One Coinbase ticker message: `maker_side` is its `side` field, the resting order's side, so "sell" is a taker
-    /// buy. Logged as features only (Dec 9); no rule reads them.
-    pub fn push_flow(&mut self, ts: i64, maker_side: &str, size: f64, top: Option<(f64, f64)>) {
-        let signed = match maker_side {
-            "sell" => size,
-            "buy" => -size,
+    /// One Coinbase ticker message: on the ticker channel `side` is the taker's, so "buy" is a taker buy (until Dec 10
+    /// it was read as the maker's and `cb_net*` logged before then has the opposite sign; the matches channel's `cbm_*`
+    /// agrees with this). Logged as features only; no rule reads them.
+    pub fn push_flow(&mut self, ts: i64, taker_side: &str, size: f64, top: Option<(f64, f64)>) {
+        let signed = match taker_side {
+            "buy" => size,
+            "sell" => -size,
             _ => 0.0,
         };
         if size > 0.0 && signed != 0.0 {
@@ -280,11 +281,11 @@ mod tests {
     #[test]
     fn flow_signs_trades_by_the_taker() {
         let mut s = VolState::default();
-        s.push_flow(100, "sell", 2.0, Some((3.0, 1.0)));
-        s.push_flow(110, "buy", 0.5, None);
-        s.push_flow(500, "sell", 1.0, None);
+        s.push_flow(100, "buy", 2.0, Some((3.0, 1.0)));
+        s.push_flow(110, "sell", 0.5, None);
+        s.push_flow(500, "buy", 1.0, None);
         assert_eq!(s.flow(500, 60), (1.0, 1.0));
-        s.push_flow(130, "sell", 0.0, None);
+        s.push_flow(130, "buy", 0.0, None);
         assert_eq!(s.flow(130, 60), (1.0, 1.0));
         assert_eq!(s.top_imbalance(), Some(0.5));
     }
