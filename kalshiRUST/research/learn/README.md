@@ -32,3 +32,6 @@ every level. Read ../../STRATEGY.md for the whole record before testing anything
   writes `/var/lib/kalshirust-hermes/tune.json` only when the proposal passes the gates; HERMES.md has the format.
 - `backtest.js --rules f.json` scores any rules file against the cached features (seconds, not minutes). This is what
   `ssh <vps> score` runs.
+- `skip.js`: Hermes's loss review (`ssh <vps> losses`) and the gate for skips on the $1,000 paper account (`skip`, `unskip`,
+  `skips`). Reads https://www.vitaegis.com/api/kalshirust/reviews; writes `/var/lib/kalshirust-hermes/skips.json` only on
+  an accepted proposal. HERMES.md has the format.

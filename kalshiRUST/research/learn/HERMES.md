@@ -1,4 +1,55 @@
 # KALSHIRUST: brief for Hermes (Dec 7 2026, night)
+
+## Dec 10 update: the loss review comes first, every run
+
+The owner (Dec 10): "have Hermes study why a trade loses and correct the losses and turn them into wins". Some losses are
+chance and cannot be corrected: a side bought at 90c loses 1 time in 10 by construction, and on every study so far the
+win rate tracks the price. What you can do is find the entries that lose more often than their price says, and stop the
+paper account from making them. Three new commands:
+
+    ssh kalshi-bot losses              the loss review: trades and profit by rule and cause over 30 days, then every
+                                       loss of the last 24 hours with the chart at entry and what BTC did afterwards
+    ssh kalshi-bot skip < skip.json    propose a skip for the $1,000 paper account; prints the gate and ACCEPTED or REJECTED
+    ssh kalshi-bot unskip < id.json    {"id": "...", "why": "one line"}: drop a skip that stopped paying
+    ssh kalshi-bot skips               the skips in force and how many proposals you made in 7 days
+
+The same reviews are on `curl -sL 'https://www.vitaegis.com/api/kalshirust/reviews?days=30'` (JSON, read only): one row
+per settled bot trade (account live, sim = the $1,000 paper account, paper = a rule's research record) with these entry
+fields, every side-signed one positive when in the trade's favour: `secs_left`, `price_c`, `lead_pct` (BTC past the
+strike, %), `z` (the same in the engine's sigmas to the close), `move60/180/300` (BTC % move), `range15` (0 to 1, 1 = at
+the 15-minute extreme the trade's way), `flow60` (Coinbase taker buys minus sells over 60 s, share of volume), `book_imb`
+(Coinbase top of book), `imb25` (Coinbase book within 25 bps), `ofi60` (order flow imbalance, BTC), `k_depth` (Kalshi bids
+within 5c, this side against the other). And the path: `first_against_secs` (seconds left when BTC first went to the
+wrong side, null = never), `crosses`, `worst_pct`, and `cause`. Flow and book fields exist only from Dec 10; until they
+have 20+ trades a half they cannot pass the gate, and that is right.
+
+A skip: `{"skip": {"id": "near-gap", "rule": "gap rule", "when": [{"field": "z", "op": "<", "value": 0.6}]}, "why": "one line"}`.
+`rule` is the name the trade's note starts with (as in the reviews' `rule`), or "*" for every rule; 1 to 3 conditions,
+all must hold. `skip.js` splits the trades the skip covers by day into earlier and later halves and accepts only when the
+skipped trades lost money a trade on both halves (20+ each), did worse a dollar staked than the trades kept, still lose
+at the thresholds 15% either side, and did not make money in the last 3 days. Accepted skips stop the paper account's
+entries from its next trade, hold 7 days unless you propose them again, at most 8, and the HUD's Hermes section shows
+them. Real money never reads them: when a skip has held 50+ paper entries since it went in, put it in your findings as
+"ready for real money", with the numbers, and the owner decides.
+
+Each run, before the other steps below:
+1. `losses`. For each rule, which causes cost the most, and what the losing entries had in common that the winning
+   ones did not (compare the fields, not one trade). A cause you cannot act on at entry ("reversed with 5+ minutes
+   left" at 2+ sigma) is chance until a field separates it: say so in the findings.
+2. At most one `skip` a run, and only for a pattern you can state in one line that held over 30+ losses. Count every
+   proposal: with 20 tries, one passes by luck. Prefer a threshold another study already pointed at (the Dec 6 and Dec 8
+   studies: leaders bought under 0.6 sigma lost in every price band) over a new one.
+3. `skips`: for each skip in force, the paper record since it went in against the trades it skipped (the reviews still
+   record what those would have done only for the rules' research records, so compare on `paper` rows). Unskip one whose
+   skipped trades made money over 30+ entries.
+4. Findings first line: the loss review in one sentence (how many losses, the top cause, what you changed or why not).
+
+The reviews as of Dec 10 21:00 UTC (1,811 trades, Dec 5 to 10): of 418 leader losses (55c+), 381 were bought under 0.6
+sigma. Leader entries under 0.6 sigma: 784 trades before Dec 8 won 66% and lost 6.0% a trade, 357 from Dec 8 won 68%
+and lost 4.7%; above 0.6 sigma they won 91% and 85% and were within 2% of break-even. Trailing-side (comeback) losses are
+the design: they win about 1 in 4. The gap rule's near-strike entries (Dec 9, 50 trades, 56% won, -$989 on 20% stakes)
+are the single biggest loss line.
+
 ## Dec 8 update, evening: read this first
 The owner restarted the bot and the HUD on a clean book at 2026-12-08T19:30:05Z and asked you to study the Bitcoin chart
 data from that moment on, to raise the win rate, the profit and the accuracy of the bot's signals.

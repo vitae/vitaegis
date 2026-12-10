@@ -1076,3 +1076,25 @@ carry 10/60/300 s sums). Kraken (v2 `book`, depth 100) and Bitstamp (`order_book
 within 10/25/50 bps of the mid each second, `{venue}_imb25` on heartbeats. Kalshi's book each second: YES and NO bid
 contracts at the top level and within 5c (`k_yes_top`, `k_no_top`, `k_yes_depth5`, `k_no_depth5`). ETH-USD trades
 from the same Coinbase connection (`eth_px`, `eth_net`, `eth_vol`), to test whether ETH leads BTC.
+
+## Dec 10 21:00 UTC: Hermes's loss review, and skips for the paper account
+
+Owner: "have Hermes study why a trade loses and to correct the losses and turn them into wins". Supabase now keeps a
+review of every settled bot trade (`kalshirust_trade_reviews`, migration `20261210210000`, filled incrementally by
+`kalshirust_review_refresh()` when `/api/kalshirust/reviews` is read): the chart at entry (distance in % and in the
+engine's sigmas, 60/180/300 s moves, 15-minute range position, Coinbase taker flow and books, Kalshi depth), what BTC did
+afterwards (when it first went the wrong way, strike crossings, worst distance) and a cause for each loss. Hermes reads it
+with `ssh kalshi-bot losses` and proposes skips with `ssh kalshi-bot skip`; `research/learn/skip.js` accepts a skip only
+when the trades it covers lost money a trade on the earlier and the later days (20+ each), did worse a dollar staked than
+the trades kept, still lose 15% either side of the threshold and did not make money in the last 3 days. Accepted skips go
+to `/var/lib/kalshirust-hermes/skips.json`; `sim_record` reads it and skips matching entries on the $1,000 paper account
+only, and the HUD's Hermes section shows each new set. Real money does not read it.
+
+First review (1,811 trades Dec 5-10): 381 of 418 leader losses were bought under 0.6 sigma. Leader entries under 0.6
+sigma won 66% / 68% and lost 6.0% / 4.7% a trade (before / from Dec 8); above 0.6 sigma they won 91% / 85% and were within
+2% of break-even. The gate accepts "skip leaders under 0.6 sigma" on that record and rejects 0.3 (half 1 no worse than the
+kept trades). Losses at 2+ sigma that reverse with minutes left had no entry field that separated them; they are counted
+as chance until one does. Comeback losses are the design (about 1 win in 4).
+
+Data note: the Coinbase ticker-channel flow (`cb_net*` since Dec 9) has its sign flipped (the ticker's `side` is the taker's,
+not the maker's); `cbm_net*` (matches channel) is right. Reviews and skips use `cbm_net60`, or `-cb_net60` before it existed.

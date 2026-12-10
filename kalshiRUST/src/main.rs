@@ -292,6 +292,11 @@ const PULLBACK_TUNE_PATH: &str = "/var/lib/kalshirust-hermes/pullback.json";
 const HERMES_PULLBACK_LIVE: bool = true;
 /// What Hermes found on its last run, for the HUD's Hermes section: `{"version", "items": [{"headline", "evidence"}]}`.
 const HERMES_FINDINGS_PATH: &str = "/var/lib/kalshirust-hermes/findings.json";
+/// Hermes's loss review (Dec 10, the owner: "have Hermes study why a trade loses and correct the losses"): conditions
+/// under which the $1,000 paper account skips a rule's entry, written by `research/learn/skip.js` only once a proposal
+/// passed its day-split gate on the reviewed trades. Paper account only; real money needs the owner's OK and a build.
+const HERMES_SKIPS_PATH: &str = "/var/lib/kalshirust-hermes/skips.json";
+const HERMES_SKIPS_TOLD_PATH: &str = "hermes_skips_told.txt";
 /// The versions of those two files the HUD has already been told about, so a restart does not repeat them.
 const HERMES_TOLD_PATH: &str = "hermes_told.json";
 /// Three paper ideas from the Dec 6 study of 896 leader entries (Supabase quotes Nov 2 to Dec 6, picked on Nov 2-20,
@@ -910,6 +915,18 @@ async fn sim_record(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, sp
         println!("[SIM] {} | {} {} @ {:.0}c skipped: this window already bet {}", ticker, rule, edge.side.as_str().to_uppercase(), edge.price * 100.0, held.to_uppercase());
         return false;
     }
+    if let Some(txt) = fs::read_to_string(env::var("HERMES_SKIPS_PATH").unwrap_or_else(|_| HERMES_SKIPS_PATH.into())).ok() {
+        let now = chrono::Utc::now().timestamp();
+        let (_, skips) = hermes_skips_from_json(&txt, now);
+        if !skips.is_empty() {
+            let depth = ctx.quote.lock().unwrap().as_ref().filter(|q| q.ticker == ticker).and_then(|q| q.depth);
+            let f = entry_fields(&ctx.vol.lock().unwrap(), depth, strike, close_ts, spot, edge.side, edge.price, now);
+            if let Some(k) = hermes_skip_hit(&skips, note.split(" |").next().unwrap_or(rule), &f) {
+                println!("[SIM] {} | {} {} @ {:.0}c skipped by Hermes's loss review ({})", ticker, rule, edge.side.as_str().to_uppercase(), edge.price * 100.0, k.id);
+                return false;
+            }
+        }
+    }
     let now = chrono::Utc::now();
     let cost = count as f64 * edge.price;
     println!("[SIM] {} | {} {} x{} @ {:.0}c (${:.2}) | {}", ticker, rule, edge.side.as_str().to_uppercase(), count, edge.price * 100.0, cost, note);
@@ -1411,6 +1428,106 @@ fn hermes_rows(ptune: Option<&str>, findings: Option<&str>, told: &mut (String, 
         }
     }
     out
+}
+
+/// The entry fields Hermes's skips may test, the same ones `kalshirust_trade_reviews` records for every settled trade.
+/// Side-signed fields are from the bought side's point of view: positive is in the trade's favour.
+const SKIP_FIELDS: [&str; 13] = ["secs_left", "price_c", "lead_pct", "z", "move60", "move180", "move300", "range15", "flow60", "book_imb", "imb25", "ofi60", "k_depth"];
+
+#[derive(Debug, Clone, PartialEq)]
+struct SkipCond {
+    field: &'static str,
+    less: bool,
+    value: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct HermesSkip {
+    id: String,
+    rule: String,
+    when: Vec<SkipCond>,
+}
+
+/// Hermes's skips in force from `{"version", "skips": [{"id", "rule", "when": [{"field", "op", "value"}], "expires_ts"}]}`.
+/// `rule` is the name the trade's note starts with ("gap rule", "pullback") or "*"; `op` is "<" or ">". A skip with an
+/// unknown field, no condition or past its expiry is dropped. At most 8.
+fn hermes_skips_from_json(txt: &str, now: i64) -> (String, Vec<HermesSkip>) {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(txt) else {
+        return (String::new(), Vec::new());
+    };
+    let skips = v.get("skips").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|k| {
+        if k.get("expires_ts").and_then(|x| x.as_i64()).map_or(true, |e| e <= now) {
+            return None;
+        }
+        let when: Option<Vec<SkipCond>> = k.get("when")?.as_array()?.iter().take(3).map(|c| {
+            let field = SKIP_FIELDS.iter().find(|f| Some(**f) == c.get("field").and_then(|x| x.as_str()))?;
+            let less = match c.get("op").and_then(|x| x.as_str())? { "<" | "<=" => true, ">" | ">=" => false, _ => return None };
+            let value = c.get("value").and_then(|x| x.as_f64()).filter(|x| x.is_finite())?;
+            Some(SkipCond { field, less, value })
+        }).collect();
+        let when = when.filter(|w| !w.is_empty())?;
+        Some(HermesSkip { id: hermes_text(k.get("id"), 24), rule: hermes_text(k.get("rule"), 40).to_lowercase(), when })
+    }).take(8).collect()).unwrap_or_default();
+    (hermes_version(&v), skips)
+}
+
+/// The first skip that covers this rule's entry: every condition's field known and on the skip side of its value.
+fn hermes_skip_hit<'a>(skips: &'a [HermesSkip], rule: &str, f: &std::collections::HashMap<&'static str, f64>) -> Option<&'a HermesSkip> {
+    let rule = rule.trim().to_lowercase();
+    skips.iter().find(|k| (k.rule == "*" || k.rule == rule) && k.when.iter().all(|c| f.get(c.field).map_or(false, |x| if c.less { *x < c.value } else { *x > c.value })))
+}
+
+/// The skip fields at this moment for buying `side` at `price`, computed as `kalshirust_review_refresh` does from the
+/// heartbeats: z in the engine's sigma to the close, moves and range from Coinbase, flow and books from the features.
+fn entry_fields(v: &vol::VolState, depth: Option<[f64; 4]>, strike: f64, close_ts: i64, spot: f64, side: Side, price: f64, now: i64) -> std::collections::HashMap<&'static str, f64> {
+    let sg = if side == Side::Yes { 1.0 } else { -1.0 };
+    let secs_left = (close_ts - now) as f64;
+    let mut f = std::collections::HashMap::new();
+    f.insert("secs_left", secs_left);
+    f.insert("price_c", (price * 100.0).round());
+    if spot > 0.0 && strike > 0.0 {
+        f.insert("lead_pct", sg * (spot - strike) / strike * 100.0);
+        if let Some(sd) = v.sigma_for((secs_left - SETTLEMENT_LEAD_SECS).max(5.0)).filter(|x| *x > 0.0) {
+            f.insert("z", sg * (spot / strike).ln() / sd);
+        }
+        if let Some((lo, hi)) = v.range_over(now, 15, 5).filter(|(lo, hi)| hi > lo) {
+            f.insert("range15", if sg > 0.0 { (spot - lo) / (hi - lo) } else { (hi - spot) / (hi - lo) });
+        }
+    }
+    for (k, secs) in [("move60", 60), ("move180", 180), ("move300", 300)] {
+        if let Some(m) = v.momentum(secs) {
+            f.insert(k, sg * m * 100.0);
+        }
+    }
+    let feats = market_features(v, depth.map(|d| (d[2], d[3])), now);
+    let num = |k: &str| feats.get(k).and_then(|x| x.as_f64()).filter(|x| x.is_finite());
+    match (num("cbm_net60"), num("cbm_vol60"), num("cb_net60"), num("cb_vol60")) {
+        (Some(n), Some(t), _, _) if t > 0.0 => { f.insert("flow60", sg * n / t); }
+        (_, _, Some(n), Some(t)) if t > 0.0 => { f.insert("flow60", -sg * n / t); }
+        _ => {}
+    }
+    for (k, src) in [("book_imb", "cb_top_imb"), ("imb25", "cb_imb25"), ("ofi60", "cb_ofi60")] {
+        if let Some(x) = num(src) {
+            f.insert(k, sg * x);
+        }
+    }
+    if let Some(d) = depth.filter(|d| d[2] + d[3] > 0.0) {
+        f.insert("k_depth", sg * (d[2] - d[3]) / (d[2] + d[3]));
+    }
+    f
+}
+
+/// The HUD row for a new set of Hermes's skips, once per version.
+fn hermes_skip_row(txt: Option<&str>, now: i64, told: &mut String) -> Option<serde_json::Value> {
+    let v: serde_json::Value = serde_json::from_str(txt?).ok()?;
+    let (version, skips) = hermes_skips_from_json(txt?, now);
+    if version.is_empty() || version == *told {
+        return None;
+    }
+    *told = version;
+    let list = skips.iter().map(|k| format!("{} when {}", k.rule, k.when.iter().map(|c| format!("{} {} {}", c.field, if c.less { "<" } else { ">" }, c.value)).collect::<Vec<_>>().join(" and "))).collect::<Vec<_>>().join("; ");
+    let headline = if skips.is_empty() { "Hermes's loss review: no skips on the paper account".to_string() } else { hermes_text(Some(&json!(format!("Paper account now skips: {}", list))), 140) };
+    Some(json!({ "kind": "learn", "source": "bot", "title": "finding", "subtitle": headline, "message": hermes_text(v.get("why"), 500) }))
 }
 
 /// What the comeback idea buys at this quote: the trailing side asking 10c to 49c that the walk rates 10c or more
@@ -2713,9 +2830,15 @@ async fn run_window(
         let read = |var: &str, path: &str| fs::read_to_string(env::var(var).unwrap_or_else(|_| path.into())).ok();
         let was: (String, String) = fs::read_to_string(HERMES_TOLD_PATH).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
         let mut told = was.clone();
-        let from_hermes = hermes_rows(read("PULLBACK_TUNE_PATH", PULLBACK_TUNE_PATH).as_deref(), read("HERMES_FINDINGS_PATH", HERMES_FINDINGS_PATH).as_deref(), &mut told);
+        let mut from_hermes = hermes_rows(read("PULLBACK_TUNE_PATH", PULLBACK_TUNE_PATH).as_deref(), read("HERMES_FINDINGS_PATH", HERMES_FINDINGS_PATH).as_deref(), &mut told);
         if told != was {
             let _ = fs::write(HERMES_TOLD_PATH, json!(told).to_string());
+        }
+        let skips_was = fs::read_to_string(HERMES_SKIPS_TOLD_PATH).unwrap_or_default();
+        let mut skips_told = skips_was.clone();
+        from_hermes.extend(hermes_skip_row(read("HERMES_SKIPS_PATH", HERMES_SKIPS_PATH).as_deref(), chrono::Utc::now().timestamp(), &mut skips_told));
+        if skips_told != skips_was {
+            let _ = fs::write(HERMES_SKIPS_TOLD_PATH, &skips_told);
         }
         for mut note in notes.into_iter().chain(from_hermes) {
             note["mode"] = json!(ctx.mode_label());
@@ -4429,6 +4552,47 @@ mod tests {
         assert_eq!(told, ("20261208-21".to_string(), "20261208-22".to_string()));
         assert!(hermes_rows(Some(txt), Some(findings), &mut told).is_empty(), "a version is told once");
         assert!(hermes_rows(None, Some("{"), &mut told).is_empty());
+    }
+
+    #[test]
+    fn hermes_skips_only_cover_their_rule_and_conditions() {
+        let txt = r#"{"version":"20261210-21","why":"gap entries under 0.6 sigma lost on both halves","skips":[
+            {"id":"near-gap","rule":"Gap rule","when":[{"field":"z","op":"<","value":0.6}],"expires_ts":2000},
+            {"id":"old","rule":"*","when":[{"field":"price_c","op":">","value":1}],"expires_ts":1000},
+            {"id":"bad","rule":"*","when":[{"field":"hour","op":"<","value":5}],"expires_ts":2000},
+            {"id":"both","rule":"*","when":[{"field":"move60","op":"<","value":0},{"field":"flow60","op":"<","value":-0.2}],"expires_ts":2000}]}"#;
+        let (version, skips) = hermes_skips_from_json(txt, 1500);
+        assert_eq!(version, "20261210-21");
+        assert_eq!(skips.iter().map(|k| k.id.as_str()).collect::<Vec<_>>(), ["near-gap", "both"], "expired and unknown-field skips are dropped");
+        let f = |pairs: &[(&'static str, f64)]| pairs.iter().cloned().collect::<std::collections::HashMap<_, _>>();
+        assert_eq!(hermes_skip_hit(&skips, "gap rule", &f(&[("z", 0.4)])).map(|k| k.id.as_str()), Some("near-gap"));
+        assert!(hermes_skip_hit(&skips, "pullback", &f(&[("z", 0.4)])).is_none(), "another rule is not covered");
+        assert!(hermes_skip_hit(&skips, "gap rule", &f(&[("z", 0.8)])).is_none());
+        assert!(hermes_skip_hit(&skips, "gap rule", &f(&[])).is_none(), "an unknown field never skips");
+        assert!(hermes_skip_hit(&skips, "pullback", &f(&[("move60", -0.1), ("flow60", 0.1)])).is_none(), "every condition must hold");
+        assert_eq!(hermes_skip_hit(&skips, "pullback", &f(&[("move60", -0.1), ("flow60", -0.5)])).map(|k| k.id.as_str()), Some("both"));
+        let mut told = String::new();
+        let row = hermes_skip_row(Some(txt), 1500, &mut told).unwrap();
+        assert_eq!(row["subtitle"], "Paper account now skips: gap rule when z < 0.6; * when move60 < 0 and flow60 < -0.2");
+        assert!(hermes_skip_row(Some(txt), 1500, &mut told).is_none(), "a version is told once");
+        assert_eq!(hermes_skips_from_json("nope", 0), (String::new(), Vec::new()));
+    }
+
+    #[test]
+    fn entry_fields_read_from_the_bought_sides_view() {
+        let mut v = vol::VolState::default();
+        let now = 1_800_000_000i64;
+        for i in 0..20 {
+            v.push_tick(now - 1200 + i * 60, 50_000.0 + (i as f64) * 10.0);
+        }
+        v.set_candle_sigma(0.003);
+        let yes = entry_fields(&v, Some([1.0, 1.0, 30.0, 10.0]), 50_000.0, now + 300, 50_150.0, Side::Yes, 0.8, now);
+        let no = entry_fields(&v, Some([1.0, 1.0, 30.0, 10.0]), 50_000.0, now + 300, 50_150.0, Side::No, 0.2, now);
+        assert_eq!(yes["secs_left"], 300.0);
+        assert_eq!(yes["price_c"], 80.0);
+        assert!((yes["lead_pct"] - 0.3).abs() < 1e-9 && (no["lead_pct"] + 0.3).abs() < 1e-9);
+        assert!(yes["z"] > 0.0 && (yes["z"] + no["z"]).abs() < 1e-9);
+        assert!((yes["k_depth"] - 0.5).abs() < 1e-9 && (no["k_depth"] + 0.5).abs() < 1e-9);
     }
 
     #[test]
