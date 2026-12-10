@@ -262,7 +262,6 @@ export default function Hud() {
               liveTrades={liveTrades}
               status={status}
               since={config.shownSince ?? null}
-              exchange={data.exchange}
               now={now}
             />
 
@@ -372,7 +371,6 @@ function Score({
   liveTrades,
   status,
   since,
-  exchange,
   now,
 }: {
   paper: PaperAccount | null;
@@ -380,7 +378,6 @@ function Score({
   liveTrades: Trade[];
   status: Summary['status'];
   since: string | null;
-  exchange: ExchangeCheck | null;
   now: number;
 }) {
   const live = record(liveTrades);
@@ -392,7 +389,6 @@ function Score({
   const liveOpen = liveTrades
     .filter((t) => t.settledAt == null)
     .reduce((a, t) => a + (t.costCents ?? 0) + (t.feeCents ?? 0), 0);
-  const kalshiToday = exchange?.botNetTodayCents ?? null;
   const liveExpect = expectedOpen(liveTrades, status);
   const paperExpect = expectedOpen(paperTrades, status);
 
@@ -419,13 +415,6 @@ function Score({
                   {' '}
                   · expected earnings {signedDollars(liveExpect)}
                 </span>
-              ) : null}
-              {kalshiToday != null ? (
-                <>
-                  {' '}
-                  · Kalshi&apos;s own count today{' '}
-                  <span className={tone(kalshiToday)}>{signedDollars(kalshiToday)}</span>
-                </>
               ) : null}
             </p>
             <Sparkline points={liveCurve} start={0} color="#00ff00" />
