@@ -41,7 +41,11 @@ const SETTLE_SECOND_MIN_KNOWN: usize = 15;
 /// to Nov 3): 374 trades, 10.1 a day, 74% wins, $0.48 a trade after fees, $0.17 paying 2c more, test
 /// third 80% wins, 24 of 37 days up, worst day -$20. The band cut was chosen on the same month, so
 /// expect less.
-const SHARP_RULES: &[(f64, f64, f64)] = &[(0.25, 0.30, 0.49), (0.25, 0.66, 0.82)];
+/// Dec 10 (owner: "keep sharp rise but improve it"): the 30-49c band is out. A replay of every window Nov 2 to Dec 10 on
+/// the status heartbeats won 20 of 54 there (-$41 at $5) and lost in each of the three periods (Nov 2-19, Nov 20-Dec 4,
+/// Dec 5-10); both of the paper account's Dec 10 sharp-rise losses were in it (47c, 41c). The 66-82c band won 171 of 213
+/// (+$70) and made money in every period, near the strike too (z under 0.3: 43 of 55, +$20), so no distance floor was added.
+const SHARP_RULES: &[(f64, f64, f64)] = &[(0.25, 0.66, 0.82)];
 const SHARP_CHECKS_SECS_LEFT: &[f64] = &[300.0, 240.0, 180.0, 60.0];
 /// The sharp-rise rule was taken out of live trading by the owner on Dec 5 as the least profitable of three:
 /// 48 replay trades, 70.8% wins, about $0.55 a day, all of it from the second half of the test.
@@ -237,6 +241,9 @@ const COMEBACK8_MAX_PRICE: f64 = 0.29;
 /// Back on Dec 9 23:10 UTC (owner: "go live with real cash"), in the last 5 minutes only (COMEBACK8_MAX_SECS_LEFT).
 /// Paper only again Dec 10 17:22 UTC (owner: "move comeback8 to paper trades"); the $1,000 paper account still trades it.
 const COMEBACK8_LIVE: bool = false;
+/// Off altogether, paper and research records too, from Dec 10 22:19 UTC (owner: "remove comeback8 altogether"): 29 of 137
+/// paper wins (21%, -$67) over 14 days and 0 of 7 on the paper account Dec 10, all bought within 0.35 sigmas of the strike.
+const COMEBACK8_ON: bool = false;
 const HERMES_LIVE: bool = true;
 /// Dec 7 study of the comeback's entries over 1,686 windows (train, test and the last 7 days agree on each point).
 /// Asks of 30c to 49c lost on both halves (-$8 then -$82) and are out of both comeback rules: the same money on a
@@ -863,7 +870,7 @@ fn rules_line_safe() -> String {
         IDEA_BASE_ENTRIES,
         IDEA_BASE_ENTRIES * IDEA_SURE_WINDOW_MULT,
         IDEAS_LIVE_TRIPLE_P * 100.0,
-        live(COMEBACK8_LIVE),
+        if COMEBACK8_ON { live(COMEBACK8_LIVE) } else { "off" },
         live(HERMES_LIVE),
         COMEBACK_WINDOW_SHARE * 100.0,
         MANUAL_CUSHION * 100.0
@@ -3167,7 +3174,7 @@ async fn run_window(
         }
 
         // ---- the second comeback, paper only: 8c of edge, the same skip and stake rules ------------------
-        if comeback_open && comeback8_last.map_or(true, |t| now - t >= COMEBACK_REPEAT_SECS) {
+        if COMEBACK8_ON && comeback_open && comeback8_last.map_or(true, |t| now - t >= COMEBACK_REPEAT_SECS) {
             if let Some(edge) = yes_bid.zip(yes_ask).zip(sigma).zip(turn).and_then(|(((bid, ask), s), m)| comeback_entry(bid, ask, spot, strike, rem, s, m, COMEBACK8_MIN_EDGE, COMEBACK8_MAX_PRICE)) {
                 let (skip, signs) = comeback_read(&edge);
                 let n = match edge.side { Side::Yes => &mut comeback8_n.0, Side::No => &mut comeback8_n.1 };
@@ -5022,13 +5029,13 @@ mod tests {
     }
 
     #[test]
-    fn the_sharp_rule_skips_the_50_to_65c_band() {
-        assert!(sharp_entry(0.25, 0.48, 0.49).is_some());
+    fn the_sharp_rule_buys_only_from_66c() {
+        assert!(sharp_entry(0.25, 0.48, 0.49).is_none());
         assert!(sharp_entry(0.25, 0.49, 0.50).is_none());
         assert!(sharp_entry(0.25, 0.64, 0.65).is_none());
         assert!(sharp_entry(0.25, 0.65, 0.66).is_some());
-        assert!(sharp_entry(-0.25, 0.42, 0.43).is_none());
-        assert!(sharp_entry(-0.25, 0.60, 0.61).is_some());
+        assert!(sharp_entry(-0.25, 0.60, 0.61).is_none(), "NO at 40c is in the dropped band");
+        assert!(sharp_entry(-0.25, 0.25, 0.26).is_some());
     }
 
     #[test]
@@ -5078,12 +5085,14 @@ mod tests {
     }
 
     #[test]
-    fn sharp_slot_needs_a_rise_of_25c_into_30_to_82c() {
+    fn sharp_slot_needs_a_rise_of_25c_into_66_to_82c() {
         assert!(sharp_entry(0.24, 0.74, 0.75).is_none());
         assert!(sharp_entry(0.25, 0.74, 0.75).is_some());
         assert!(sharp_entry(-0.25, 0.25, 0.26).is_some());
-        assert!(sharp_entry(0.25, 0.29, 0.30).is_some());
-        assert!(sharp_entry(0.25, 0.28, 0.29).is_none());
+        assert!(sharp_entry(0.25, 0.29, 0.30).is_none(), "the 30-49c band is out");
+        assert!(sharp_entry(0.25, 0.48, 0.49).is_none());
+        assert!(sharp_entry(0.25, 0.65, 0.66).is_some());
+        assert!(sharp_entry(0.25, 0.64, 0.65).is_none());
         assert!(sharp_entry(0.25, 0.81, 0.82).is_some());
         assert!(sharp_entry(0.30, 0.82, 0.83).is_none());
         assert!(sharp_entry(-0.30, 0.10, 0.11).is_none());
@@ -5091,7 +5100,7 @@ mod tests {
 
     #[test]
     fn sharp_slot_only_trades_with_positive_expected_profit() {
-        let e = sharp_entry(0.30, 0.48, 0.49).unwrap();
+        let e = sharp_entry(0.30, 0.69, 0.70).unwrap();
         assert!(e.cents > 0.0 && e.cents < SHARP_EDGE * 100.0);
     }
 

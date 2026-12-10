@@ -1118,3 +1118,15 @@ as chance until one does. Comeback losses are the design (about 1 win in 4).
 
 Data note: the Coinbase ticker-channel flow (`cb_net*` since Dec 9) has its sign flipped (the ticker's `side` is the taker's,
 not the maker's); `cbm_net*` (matches channel) is right. vol.rs was fixed the same evening (b81fff7). Reviews use `cbm_net60`, or `-cb_net60` on heartbeats from before it existed; the bot uses `cbm_net60`, or `cb_net60` after the fix.
+
+## Dec 10 22:19 UTC: comeback8 removed, sharp rise drops its 30-49c band
+
+Owner: "keep sharp rise but improve it and remove comeback8 altogether".
+
+- comeback8: COMEBACK8_ON false. No real, paper-account or research (shadow) entries. Its 14-day paper record was 29 of
+  137 wins (21%, -$67), 0 of 7 on the paper account Dec 10, every entry within 0.35 sigmas of the strike.
+- Sharp rise (still paper only): replayed on the status heartbeats for every window Nov 2 to Dec 10 (first check at
+  5, 4, 3, 1 min left with a 25c+ move of the YES mid over ~60 s, without the hour-trend and falling-price checks, so
+  a superset of what the bot takes). 30-49c: 20 of 54 won, -$41 at $5, losing in Nov 2-19, Nov 20-Dec 4 and Dec 5-10.
+  66-82c: 171 of 213 (80%), +$70, positive in all three periods. Both Dec 10 paper losses were 47c and 41c. The 30-49c
+  band is dropped. A distance floor was tested and not added: 66-82c entries within 0.3 sigmas won 43 of 55 (+$20).
