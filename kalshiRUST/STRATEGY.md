@@ -1032,3 +1032,10 @@ sums already hold), paid liquidation and CME futures feeds, and Binance/Bybit/OK
 Dec 10 01:18 UTC, owner: "skipping UTC hours 0 to 17, why? remove this". The early favourite (paper only) no longer
 skips any hour, and the bot ignores the tuner's fav_skip_hours (the Dec 8 hour-of-day study found no hour that held).
 The comeback family's quiet hours (22-01 UTC) are separate and unchanged.
+
+## Dec 10 17:22 UTC: comeback8 back to paper only
+
+Owner: "move comeback8 to paper trades". Since going live at Dec 9 23:15 UTC comeback8 lost both real bets
+(-$4.80 and -$3.82); it wins about 28% of the time by design, against the goal of maximum wins and minimum losses.
+COMEBACK8_LIVE is false: no real comeback8 orders. The $1,000 paper account still trades it in the last 5 minutes,
+so its record keeps building. Real money stays on pullback (last 10 min), sure, late and Hermes's rule.
