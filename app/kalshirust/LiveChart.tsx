@@ -18,6 +18,8 @@ import {
 import { windowCloseMs, type LedgerRow } from '@/lib/kalshirust-patterns';
 import { useCoinbaseTicker } from '../kalshi/useFeeds';
 import kalshiStyles from '../kalshi/kalshi.module.css';
+
+const CYAN = '#00ffff';
 import BuyPanel from './BuyPanel';
 import { useKalshiBook } from './useKalshiBook';
 import {
@@ -88,11 +90,13 @@ export default function LiveChart({
   status,
   ledger,
   trades,
+  paperTrades = [],
   now,
 }: {
   status: Summary['status'];
   ledger: LedgerRow[];
   trades: Trade[];
+  paperTrades?: Trade[];
   now: number;
 }) {
   const id = useId();
@@ -250,19 +254,16 @@ export default function LiveChart({
     downAskCents: downCents,
   });
 
-  const marks = useMemo(
-    () =>
-      trades.filter((t) => {
-        const at = Date.parse(t.at);
-        return (
-          (t.source === 'bot' || t.source === 'manual') &&
-          t.ticker?.startsWith('KXBTC15M') &&
-          at >= x0 &&
-          at <= x1
-        );
-      }),
-    [trades, x0, x1],
-  );
+  const marks = useMemo(() => {
+    const inView = (t: Trade) => {
+      const at = Date.parse(t.at);
+      return t.ticker?.startsWith('KXBTC15M') && at >= x0 && at <= x1;
+    };
+    return [
+      ...paperTrades.filter((t) => !t.live && inView(t)),
+      ...trades.filter((t) => (t.source === 'bot' || t.source === 'manual') && inView(t)),
+    ];
+  }, [trades, paperTrades, x0, x1]);
 
   const view = useMemo(() => {
     const strikes = windows
@@ -660,6 +661,7 @@ export default function LiveChart({
               const tip = upSide ? my - 16 : my + 16;
               const base = upSide ? my - 4 : my + 4;
               const paid = t.priceCents == null ? null : upSide ? t.priceCents : 100 - t.priceCents;
+              const color = t.live ? MAGENTA : CYAN;
               return (
                 <g key={t.id}>
                   <line
@@ -667,25 +669,35 @@ export default function LiveChart({
                     x2={mx}
                     y1={TOP}
                     y2={QUOTE_BOTTOM}
-                    stroke={MAGENTA}
+                    stroke={color}
                     strokeOpacity="0.45"
                     strokeDasharray="2 3"
                     vectorEffect="non-scaling-stroke"
                   />
                   <path
                     d={`M${mx},${tip}L${mx - 8},${base}L${mx + 8},${base}Z`}
-                    fill={MAGENTA}
+                    fill={color}
                     stroke="#000"
                     strokeWidth="1.5"
                     vectorEffect="non-scaling-stroke"
                   />
-                  <circle cx={mx} cy={my} r="3.5" fill="#000" stroke={MAGENTA} strokeWidth="2" />
+                  <circle cx={mx} cy={my} r="3.5" fill="#000" stroke={color} strokeWidth="2" />
+                  <text
+                    x={mx}
+                    y={upSide ? tip - 4 : tip + 12}
+                    fontSize="10"
+                    fontWeight="600"
+                    textAnchor="middle"
+                    fill={color}
+                  >
+                    {clock(at)}
+                  </text>
                   {paid != null && (
                     <circle
                       cx={mx}
                       cy={view.yq(paid)}
                       r="4"
-                      fill={MAGENTA}
+                      fill={color}
                       stroke="#000"
                       strokeWidth="1.5"
                     />
@@ -768,7 +780,7 @@ export default function LiveChart({
 
         {view && hover != null && hovered?.sample && (
           <div
-            className={`pointer-events-none absolute top-10 w-52 rounded-lg border bg-black/90 px-3 py-2 text-xs backdrop-blur ${hovered.trade ? 'border-vitae-magenta' : 'border-white/15'}`}
+            className={`pointer-events-none absolute top-10 w-52 rounded-lg border bg-black/90 px-3 py-2 text-xs backdrop-blur ${hovered.trade ? (hovered.trade.live ? 'border-vitae-magenta' : 'border-vitae-cyan') : 'border-white/15'}`}
             style={{
               left: `min(max(${(view.x(hover) / W) * 100}% + 12px, 0%), calc(100% - 13.5rem))`,
             }}
@@ -802,8 +814,11 @@ export default function LiveChart({
               </p>
             )}
             {hovered.trade && (
-              <p className="mt-1.5 border-t border-vitae-magenta/40 pt-1.5 text-vitae-magenta">
-                Bought {sideLabel(hovered.trade.side, hovered.trade.ticker)} at{' '}
+              <p
+                className={`mt-1.5 border-t pt-1.5 ${hovered.trade.live ? 'border-vitae-magenta/40 text-vitae-magenta' : 'border-vitae-cyan/40 text-vitae-cyan'}`}
+              >
+                {hovered.trade.live ? 'Real money: bought' : 'Paper: bought'}{' '}
+                {sideLabel(hovered.trade.side, hovered.trade.ticker)} at{' '}
                 {cents(hovered.trade.priceCents)} ×{hovered.trade.count ?? '—'} ·{' '}
                 {clockSeconds(Date.parse(hovered.trade.at))}
                 <span className="block text-white">
@@ -850,7 +865,13 @@ export default function LiveChart({
           <span className="mr-1.5 text-vitae-magenta" aria-hidden>
             ▲▼
           </span>
-          Bot bought UP or DOWN
+          Real money buy, UP or DOWN, with the time
+        </li>
+        <li>
+          <span className="mr-1.5 text-vitae-cyan" aria-hidden>
+            ▲▼
+          </span>
+          <span className="text-vitae-cyan">Paper</span> buy, UP or DOWN, with the time
         </li>
         <li>
           <span className="mr-1.5 inline-block h-0.5 w-4 bg-white align-middle" aria-hidden />

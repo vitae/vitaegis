@@ -278,6 +278,7 @@ export default function Hud() {
                   status={status}
                   ledger={ledger}
                   trades={(data.trades ?? []).filter((t) => t.live)}
+                  paperTrades={paperTrades}
                   now={now}
                 />
               </div>
