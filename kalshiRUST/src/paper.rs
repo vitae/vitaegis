@@ -135,6 +135,16 @@ impl TradeBook {
         self.trades.iter().any(|t| t.ticker == ticker && t.result.is_none())
     }
 
+    /// The side the bot's first trade in this market took, for the simulated account (`sim`) or the bot's own book,
+    /// hand bets and rule-level paper records aside. Every later trade in the window must take the same side.
+    pub fn window_side(&self, ticker: &str, sim: bool) -> Option<&str> {
+        self.trades
+            .iter()
+            .filter(|t| t.ticker == ticker && if sim { t.client_order_id.starts_with("sim-") } else { t.source != "shadow" && t.source != "manual" })
+            .min_by_key(|t| t.placed_ts)
+            .map(|t| t.side.as_str())
+    }
+
     /// Open trades on one market, so a window can hold up to its mode's allowance. Shadow
     /// trades are not positions and take no room.
     pub fn open_on(&self, ticker: &str) -> usize {
@@ -352,6 +362,24 @@ mod tests {
             "placed_ts": placed_ts, "close_ts": 9_999, "client_order_id": coid, "order_id": "o",
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn a_window_keeps_the_side_of_its_first_bot_trade() {
+        let mut book = TradeBook::load("/nonexistent/window-side-test.jsonl", 10, 10);
+        assert_eq!(book.window_side("T", false), None);
+        let mut hand = trade("no", 0.40, 1, 50, "manual-1");
+        hand.source = "manual".into();
+        let mut rule_paper = trade("no", 0.20, 1, 60, "shadow-comeback8-T-1");
+        rule_paper.source = "shadow".into();
+        let mut sim_no = trade("no", 0.23, 1, 90, "sim-comeback8-T-1");
+        sim_no.source = "shadow".into();
+        let mut sim_yes = trade("yes", 0.86, 1, 80, "sim-pullback-T-1");
+        sim_yes.source = "shadow".into();
+        book.trades = vec![hand, rule_paper, trade("yes", 0.86, 1, 100, "pullback-T-1"), trade("no", 0.23, 1, 70, "comeback8-T-1"), sim_no, sim_yes];
+        assert_eq!(book.window_side("T", false), Some("no"), "the earliest bot trade, not hand bets or rule records");
+        assert_eq!(book.window_side("T", true), Some("yes"), "the paper account keeps its own first side");
+        assert_eq!(book.window_side("U", true), None);
     }
 
     #[test]

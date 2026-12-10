@@ -892,11 +892,22 @@ async fn sim_state(ctx: &Ctx) -> (f64, bool) {
     (sim_balance(&b.trades, ctx.sim_bankroll), open)
 }
 
+/// Dec 10, the owner: "my bot shouldn't be able to bet UP and DOWN in the same window, we should pick one and stick with
+/// the first read signal". The side of the first trade this window, when `side` is the other one; each account has its own.
+async fn against_window_side(ctx: &Ctx, ticker: &str, sim: bool, side: Side) -> Option<String> {
+    let b = ctx.book.lock().await;
+    b.window_side(ticker, sim).filter(|w| *w != side.as_str()).map(str::to_string)
+}
+
 /// Record a simulated-account trade of `dollars` at the edge's price. True when one was recorded.
 #[allow(clippy::too_many_arguments)]
 async fn sim_record(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, spot: f64, edge: models::Edge, dollars: f64, rule: &str, note: &str) -> bool {
     let count = (dollars / edge.price).floor() as u32;
     if count < 1 || !(0.01..=0.99).contains(&edge.price) {
+        return false;
+    }
+    if let Some(held) = against_window_side(ctx, ticker, true, edge.side).await {
+        println!("[SIM] {} | {} {} @ {:.0}c skipped: this window already bet {}", ticker, rule, edge.side.as_str().to_uppercase(), edge.price * 100.0, held.to_uppercase());
         return false;
     }
     let now = chrono::Utc::now();
@@ -992,8 +1003,8 @@ async fn mirror_live(ctx: &Arc<Ctx>, sim: bool, ticker: &str, strike: f64, close
 
 /// The live leg of comeback8 and Hermes's comeback (Dec 8, at the owner's direction after the 02:30 UTC window, where
 /// comeback8 made +$340 on paper and nothing live). A comeback buys the trailing side at 10c to 29c, so `mirror_live`'s 60% win-chance tier can never
-/// pass it; it is gated by its own 8c of edge instead. It may also buy against a side another rule holds in the
-/// window: that is the reversal it exists for. It still never buys against its own side (`same_side_as_held` before
+/// pass it; it is gated by its own 8c of edge instead. Since Dec 10 it may no longer buy against a side another rule
+/// holds in the window (`against_window_side` in `enter` and `sim_record`), and it never buys against its own side (`same_side_as_held` before
 /// the call), and keeps the funded check, the daily stop, the ledger and the comeback's stake (base, quarter-Kelly near
 /// the strike, times its sign multiplier). It only sets the window's side when no rule has picked one yet.
 #[allow(clippy::too_many_arguments)]
@@ -3477,6 +3488,10 @@ async fn enter(
         return false;
     }
     if ctx.is_live() && cashed_out(ticker) {
+        return false;
+    }
+    if let Some(held) = against_window_side(ctx, ticker, false, edge.side).await {
+        println!("[SIGNAL] {} | {} {} @ {:.1}c skipped: this window already bet {}", ticker, tag, edge.side.as_str().to_uppercase(), edge.price * 100.0, held.to_uppercase());
         return false;
     }
     let limit = if !ctx.is_live() { edge.price } else if tag == "dip" || tag == "chart" { dip_limit(edge.price) } else if matches!(tag, "comeback" | "comeback8" | "hermes") { comeback_limit(edge.price, edge.cents) } else { ioc_limit(edge.price) };

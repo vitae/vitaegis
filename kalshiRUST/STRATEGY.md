@@ -1047,3 +1047,12 @@ Owner: "reinclude sharp rise". Off since Dec 5 (least profitable of the three li
 the live rule had (25c+ rise in 60 s into 30-49c or 66-82c, checks at 5, 4, 3 and 1 min left, hour trend agrees and
 under 0.4%, price not falling, one trade a window), staked as the live rule would be on the paper balance. It skips
 the tuner's sharp switch so the paper record builds. Real money needs the owner's OK and SHARP_RISE_LIVE true.
+
+## Dec 10 18:40 UTC: one side a window, for every rule
+
+Owner: "my bot shouldn't be able to bet UP and DOWN in the same window, we should pick one and stick with the first
+read signal". In the 18:15-18:30 UTC window the paper account bought pullback YES at 86c (+$2.23) and then comeback8
+NO at 23c (-$5.10): the comeback rules were allowed to buy against a side another rule held (the reversal they were
+built for), and the gap and sharp paper legs never checked the side. Now `enter` (real money) and `sim_record`
+(the $1,000 paper account) refuse any trade against the side of the window's first bot trade on that account. Hand
+bets and the rules' own research records (shadow-) don't set the side.
