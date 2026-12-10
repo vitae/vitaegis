@@ -1028,3 +1028,7 @@ outside venue's price and flow in that second, and the perpetual's mark, oracle,
 in 15-second batches (duplicate seconds skipped), and rows older than 60 days are deleted hourly: about 86,400 rows
 and 15-20 MB a day. Not stored: every raw trade and full order books (hundreds of MB a day for data the per-second
 sums already hold), paid liquidation and CME futures feeds, and Binance/Bybit/OKX (they block US connections).
+
+Dec 10 01:18 UTC, owner: "skipping UTC hours 0 to 17, why? remove this". The early favourite (paper only) no longer
+skips any hour, and the bot ignores the tuner's fav_skip_hours (the Dec 8 hour-of-day study found no hour that held).
+The comeback family's quiet hours (22-01 UTC) are separate and unchanged.

@@ -70,7 +70,9 @@ const TREND_MAX_MOVE: f64 = 0.004;
 const FAV_MIN_PRICE: f64 = 0.95;
 const FAV_MAX_PRICE: f64 = 0.98;
 const FAV_MIN_SECS_LEFT: f64 = 480.0;
-const FAV_SKIP_UTC_HOURS: std::ops::Range<u32> = 12..18;
+/// Dec 10, owner: "skipping UTC hours 0 to 17, why? remove this". No hours are skipped, and the tuner's
+/// fav_skip_hours is ignored (the Dec 8 hour-of-day study found no hour that held out of sample).
+const FAV_SKIP_UTC_HOURS: std::ops::Range<u32> = 0..0;
 /// The favourite trades only on a win rate the tuner measured over at least this many replay trades. Its
 /// lower confidence bound has to beat the resting price plus a taker fee, so with no measurement it does not trade.
 const FAV_MIN_SAMPLE: u64 = 100;
@@ -823,7 +825,7 @@ fn rules_line_safe() -> String {
     };
     let live = |on: bool| if on { "live" } else { "paper" };
     format!(
-        "Pullback (last 10 min), late and sure (93c-95c, 2.0+ engine sigmas) trade for real from a {:.0}% read, pullback's on the larger of its walk and the engine sigma; chart, the early favourite and the fitted rule are paper | Stake {} | Pullback's base stake is {:.1}% of the balance while {:.0}% of its last {} real trades won, flat under {:.0}% | {:.0} entries a window, {:.0} from a {:.0}% read | Every position holds to the close | comeback8 {} | Hermes's rule {} | Comebacks up to {:.0}% of the balance a window | Buy buttons pay up to {:.0}c over the ask",
+        "Pullback (last 10 min), late and sure (93c-95c at 2.0+ engine sigmas, 96c-97c at 2.0+ on the larger of hour and 15-min volatility) trade for real from a {:.0}% read, pullback's on the larger of its walk and the engine sigma; chart, the early favourite and the fitted rule are paper | Stake {} | Pullback's base stake is {:.1}% of the balance while {:.0}% of its last {} real trades won, flat under {:.0}% | {:.0} entries a window, {:.0} from a {:.0}% read | Every position holds to the close | comeback8 {} | Hermes's rule {} | Comebacks up to {:.0}% of the balance a window | Buy buttons pay up to {:.0}c over the ask",
         IDEAS_LIVE_MIN_P * 100.0,
         stake,
         FORM_HOT_SHARE * 100.0,
@@ -1147,7 +1149,7 @@ fn adaptive_from_json(txt: &str, now: i64) -> Adaptive {
     let hours = v["fav_skip_hours"].as_array().map(|a| a.iter().filter_map(|h| h.as_u64()).filter(|h| *h < 24).map(|h| h as u32).collect::<Vec<_>>());
     let fav_p_win = v["fav_p_win_lower"].as_f64().filter(|p| *p > 0.0 && *p < 1.0 && v["fav_n"].as_u64().map_or(false, |n| n >= FAV_MIN_SAMPLE));
     match (fresh, v["fav_enabled"].as_bool(), hours, v["sharp_enabled"].as_bool()) {
-        (true, Some(fav_enabled), Some(fav_skip_hours), Some(sharp_enabled)) => Adaptive { fav_enabled, fav_p_win, fav_skip_hours, sharp_enabled, dip_enabled: v["dip_enabled"].as_bool().unwrap_or(true), chart_enabled: v["chart_enabled"].as_bool().unwrap_or(true), comeback_enabled: v["comeback_enabled"].as_bool().unwrap_or(true) },
+        (true, Some(fav_enabled), Some(_), Some(sharp_enabled)) => Adaptive { fav_enabled, fav_p_win, fav_skip_hours: FAV_SKIP_UTC_HOURS.collect(), sharp_enabled, dip_enabled: v["dip_enabled"].as_bool().unwrap_or(true), chart_enabled: v["chart_enabled"].as_bool().unwrap_or(true), comeback_enabled: v["comeback_enabled"].as_bool().unwrap_or(true) },
         _ => Adaptive::default(),
     }
 }
@@ -4291,7 +4293,7 @@ mod tests {
     fn the_rules_line_says_what_the_constants_say() {
         let line = rules_line();
         assert!(line.contains("Comebacks up to 50% of the balance a window"), "{}", line);
-        assert!(line.starts_with("Pullback (last 10 min), late and sure (93c-95c, 2.0+ engine sigmas) trade for real from a 75% read, pullback's on the larger of its walk and the engine sigma; chart, the early favourite and the fitted rule are paper | Stake x2 from a 75% read, x3 from 85%, up to 50% of the balance a window | Pullback's base stake is 6.5% of the balance while 87% of its last 30 real trades won, flat under 80% | 3 entries a window, 6 from a 85% read"), "{}", line);
+        assert!(line.starts_with("Pullback (last 10 min), late and sure (93c-95c at 2.0+ engine sigmas, 96c-97c at 2.0+ on the larger of hour and 15-min volatility) trade for real from a 75% read, pullback's on the larger of its walk and the engine sigma; chart, the early favourite and the fitted rule are paper | Stake x2 from a 75% read, x3 from 85%, up to 50% of the balance a window | Pullback's base stake is 6.5% of the balance while 87% of its last 30 real trades won, flat under 80% | 3 entries a window, 6 from a 85% read"), "{}", line);
         assert!(line.ends_with("Buy buttons pay up to 3c over the ask | Pullback buys asks up to 90c, down to 120 s left, BTC 0.30% past the strike, 3 more entries a window | RISK: BTC 0.25% past the strike and 6 more entries a window, same stakes"), "{}", line);
     }
 
@@ -4524,15 +4526,11 @@ mod tests {
     }
 
     #[test]
-    fn the_early_favourite_skips_windows_that_open_from_12_to_18_utc() {
+    fn the_early_favourite_skips_no_hours() {
         let open = |h: i64, m: i64| 1_796_256_000 + h * 3600 + m * 60 + 900;
         let skip = Adaptive::default().fav_skip_hours;
-        assert!(fav_hour_ok(open(11, 45), &skip));
-        assert!(!fav_hour_ok(open(12, 0), &skip));
-        assert!(!fav_hour_ok(open(17, 45), &skip));
-        assert!(fav_hour_ok(open(18, 0), &skip));
-        assert!(fav_hour_ok(open(0, 0), &skip));
-        assert!(fav_hour_ok(open(12, 0), &[]));
+        assert!((0..24).all(|h| fav_hour_ok(open(h, 0), &skip)));
+        assert!(!fav_hour_ok(open(12, 0), &[12]));
     }
 
     #[test]
@@ -4627,7 +4625,7 @@ mod tests {
         let now = 1_796_300_000;
         let txt = |ts: i64| format!(r#"{{"generated_ts":{},"fav_enabled":true,"fav_skip_hours":[0,1,12],"sharp_enabled":false}}"#, ts);
         let a = adaptive_from_json(&txt(now - 3600), now);
-        assert_eq!(a, Adaptive { fav_enabled: true, fav_p_win: None, fav_skip_hours: vec![0, 1, 12], sharp_enabled: false, dip_enabled: true, chart_enabled: true, comeback_enabled: true });
+        assert_eq!(a, Adaptive { fav_enabled: true, fav_p_win: None, fav_skip_hours: vec![], sharp_enabled: false, dip_enabled: true, chart_enabled: true, comeback_enabled: true });
         let measured = |n: u64| adaptive_from_json(&txt(now - 3600).replace("}", &format!(",\"fav_p_win_lower\":0.911,\"fav_n\":{}}}", n)), now).fav_p_win;
         assert_eq!(measured(253), Some(0.911));
         assert_eq!(measured(FAV_MIN_SAMPLE - 1), None);
@@ -4641,7 +4639,7 @@ mod tests {
         assert_eq!(adaptive_from_json(&txt(now + 3600), now), Adaptive::default());
         assert_eq!(adaptive_from_json("not json", now), Adaptive::default());
         assert_eq!(adaptive_from_json(r#"{"generated_ts":1796299000,"fav_enabled":false}"#, now), Adaptive::default());
-        assert_eq!(Adaptive::default().fav_skip_hours, vec![12, 13, 14, 15, 16, 17]);
+        assert!(Adaptive::default().fav_skip_hours.is_empty());
     }
 
     #[test]
