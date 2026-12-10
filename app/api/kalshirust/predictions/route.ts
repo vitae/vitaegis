@@ -15,7 +15,13 @@ export async function GET() {
 
   const db = supabaseAdmin();
   if (!db) return NextResponse.json({ error: 'Supabase is not configured' }, { status: 503 });
-  const { data, error } = await db.rpc('kalshirust_predictions', { p_hours: HOURS });
+  const [{ data, error }, config] = await Promise.all([
+    db.rpc('kalshirust_predictions', { p_hours: HOURS }),
+    db.from('kalshirust_config').select('shown_since').eq('id', 1).maybeSingle(),
+  ]);
+  const since = Date.parse(
+    (config.data as { shown_since?: string | null } | null)?.shown_since ?? '',
+  );
   if (error) {
     const missing = error.code === 'PGRST202' || error.code === '42883';
     return NextResponse.json(
@@ -28,9 +34,9 @@ export async function GET() {
     );
   }
   const body = {
-    windows: ((data ?? []) as Parameters<typeof predictionWindowFromRow>[0][]).map(
-      predictionWindowFromRow,
-    ),
+    windows: ((data ?? []) as Parameters<typeof predictionWindowFromRow>[0][])
+      .map(predictionWindowFromRow)
+      .filter((w) => !since || Date.parse(w.closeTime ?? '') > since),
     asOf: new Date().toISOString(),
   };
   cached = { at: Date.now(), body };
