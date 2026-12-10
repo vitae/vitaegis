@@ -214,7 +214,8 @@ const COMEBACK8_MAX_PRICE: f64 = 0.29;
 /// "75% as the standard, and maximize on all big profit opportunities"); false puts each back to paper.
 /// comeback8 back to paper Dec 8 with the first comeback (3 real trades, 1 won, -$4.98); Hermes's rule stays live.
 /// Back on Dec 9 23:10 UTC (owner: "go live with real cash"), in the last 5 minutes only (COMEBACK8_MAX_SECS_LEFT).
-const COMEBACK8_LIVE: bool = true;
+/// Paper only again Dec 10 17:22 UTC (owner: "move comeback8 to paper trades"); the $1,000 paper account still trades it.
+const COMEBACK8_LIVE: bool = false;
 const HERMES_LIVE: bool = true;
 /// Dec 7 study of the comeback's entries over 1,686 windows (train, test and the last 7 days agree on each point).
 /// Asks of 30c to 49c lost on both halves (-$8 then -$82) and are out of both comeback rules: the same money on a
@@ -2974,8 +2975,10 @@ async fn run_window(
                     let mult = comeback_mult(signs);
                     let note = format!("comeback8 | {}", comeback_detail(&edge, p_side, *n, signs, mult));
                     shadow_at(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "comeback8", &format!("paper {}", note), SHADOW_DOLLARS * mult).await;
-                    if COMEBACK8_LIVE && rem <= COMEBACK8_MAX_SECS_LEFT {
-                        comeback_rule_live(ctx, false, "comeback8", &ticker, strike, close_ts, spot, edge, p_side, &note, mult, &mut window_side, &mut comeback_spent).await;
+                    if rem <= COMEBACK8_MAX_SECS_LEFT {
+                        if COMEBACK8_LIVE {
+                            comeback_rule_live(ctx, false, "comeback8", &ticker, strike, close_ts, spot, edge, p_side, &note, mult, &mut window_side, &mut comeback_spent).await;
+                        }
                         comeback_rule_live(ctx, true, "comeback8", &ticker, strike, close_ts, spot, edge, p_side, &note, mult, &mut sim_window_side, &mut sim_comeback_spent).await;
                     }
                     comeback8_side = Some(edge.side);
