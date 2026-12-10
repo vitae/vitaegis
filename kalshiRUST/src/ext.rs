@@ -2,6 +2,8 @@
 //! selling pressure"). Two more exchanges in the index Kalshi settles on (CF Benchmarks BRTI: Kraken, Bitstamp) and
 //! the Hyperliquid BTC perpetual (taker flow, funding, open interest, mark against oracle). No rule reads them; a
 //! feed that cannot connect leaves its fields empty and retries.
+//! Dec 10 (owner on the Pro database: "utilize the most amount of real-time bitcoin chart pattern data"): Gemini (also
+//! in BRTI), Kalshi's own trade tape for the window, and one row per second of everything into `kalshirust_ticks_1s`.
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
@@ -85,6 +87,32 @@ fn on_bitstamp(v: &Value) {
     }
 }
 
+/// Gemini v1 market data: `makerSide` "ask" means the taker bought.
+fn on_gemini(v: &Value) {
+    if v["type"] != "update" {
+        return;
+    }
+    for e in v["events"].as_array().into_iter().flatten() {
+        if let (true, Some(q), Some(maker)) = (e["type"] == "trade", num(&e["amount"]), e["makerSide"].as_str()) {
+            push_trade("gemini", now(), maker == "ask", q, num(&e["price"]));
+        }
+    }
+}
+
+/// Kalshi `trade` on the window's market: `taker_side` "yes" bought YES. Contracts; the price is YES in dollars.
+pub fn on_kalshi_trade(v: &Value) {
+    let m = &v["msg"];
+    if let (Some(q), Some(side)) = (num(&m["count_fp"]).or_else(|| num(&m["count"])), m["taker_side"].as_str()) {
+        let px = num(&m["yes_price_dollars"]).or_else(|| num(&m["yes_price"]).map(|c| c / 100.0));
+        push_trade("kalshi", now(), side == "yes", q, px);
+    }
+}
+
+/// Drops the previous window's Kalshi trades when a new window starts.
+pub fn reset_kalshi() {
+    state().lock().unwrap().venues.remove("kalshi");
+}
+
 /// Hyperliquid `trades` (side "B" taker bought, "A" taker sold) and `activeAssetCtx` (funding, open interest, mark,
 /// oracle).
 fn on_hyperliquid(v: &Value) {
@@ -153,7 +181,7 @@ async fn feed(name: &'static str, url: &'static str, subs: Vec<Value>, on: fn(&V
     }
 }
 
-/// Starts the three feeds; each reconnects on its own.
+/// Starts the four feeds; each reconnects on its own.
 pub fn spawn() {
     tokio::spawn(feed(
         "kraken",
@@ -166,6 +194,12 @@ pub fn spawn() {
         "wss://ws.bitstamp.net",
         vec![json!({ "event": "bts:subscribe", "data": { "channel": "live_trades_btcusd" } })],
         on_bitstamp,
+    ));
+    tokio::spawn(feed(
+        "gemini",
+        "wss://api.gemini.com/v1/marketdata/BTCUSD?trades=true&bids=false&offers=false&heartbeat=true",
+        vec![],
+        on_gemini,
     ));
     tokio::spawn(feed(
         "hyperliquid",
@@ -207,6 +241,37 @@ pub fn add_features(out: &mut serde_json::Map<String, Value>) {
     out.insert("hl_premium".into(), json!(p.mark.zip(p.oracle).filter(|(_, o)| *o > 0.0).map(|(m, o)| m / o - 1.0)));
 }
 
+/// Columns of `kalshirust_ticks_1s`, one row per second (migration 20261210013000).
+pub const TICK_COLUMNS: &[&str] = &[
+    "ts", "ticker", "secs_left", "strike", "yes_bid", "yes_ask", "brti", "cb_px", "cb_net", "cb_vol", "cb_top_imb",
+    "kraken_px", "kraken_net", "kraken_vol", "bitstamp_px", "bitstamp_net", "bitstamp_vol", "gemini_px", "gemini_net",
+    "gemini_vol", "hl_px", "hl_net", "hl_vol", "hl_mark", "hl_oracle", "hl_funding", "hl_oi", "kalshi_px",
+    "kalshi_net", "kalshi_vol",
+];
+
+/// Adds each venue's last price (under 60 s old) and taker flow during second `s`, and the perpetual's state.
+pub fn second_fields(s: i64, out: &mut serde_json::Map<String, Value>) {
+    let st = state().lock().unwrap();
+    for (name, v) in &st.venues {
+        let (n, a) = v.trades.iter().filter(|(t, _)| *t == s).fold((0.0, 0.0), |(n, a), (_, x)| (n + x, a + x.abs()));
+        out.insert(format!("{}_net", name), json!(n));
+        out.insert(format!("{}_vol", name), json!(a));
+        if s - v.last_ts < 60 {
+            out.insert(format!("{}_px", name), json!(v.last_px));
+        }
+    }
+    let p = &st.perp;
+    out.insert("hl_mark".into(), json!(p.mark));
+    out.insert("hl_oracle".into(), json!(p.oracle));
+    out.insert("hl_funding".into(), json!(p.funding));
+    out.insert("hl_oi".into(), json!(p.open_interest));
+}
+
+/// A row with exactly `TICK_COLUMNS` (bulk inserts need the same keys on every row); missing ones are null.
+pub fn tick_row(mut m: serde_json::Map<String, Value>) -> Value {
+    Value::Object(TICK_COLUMNS.iter().map(|c| (c.to_string(), m.remove(*c).unwrap_or(Value::Null))).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -227,5 +292,26 @@ mod tests {
         assert!((m["hl_premium"].as_f64().unwrap() - 10.0 / 48000.0).abs() < 1e-12);
         assert_eq!(m["hl_oi_chg300"], json!(0.0));
         assert_eq!(m["hl_funding"], json!(0.0000125));
+    }
+
+    #[test]
+    fn gemini_kalshi_and_the_one_second_row() {
+        on_gemini(&json!({"type": "update", "events": [{"type": "trade", "price": "48005", "amount": "0.25", "makerSide": "ask"}, {"type": "trade", "price": "48004", "amount": "0.05", "makerSide": "bid"}]}));
+        on_kalshi_trade(&json!({"type": "trade", "msg": {"market_ticker": "KXBTC15M-X", "yes_price_dollars": "0.6200", "count_fp": "40.00", "taker_side": "no"}}));
+        let mut m = serde_json::Map::new();
+        second_fields(now(), &mut m);
+        assert!((m["gemini_net"].as_f64().unwrap() - 0.2).abs() < 1e-9);
+        assert!((m["gemini_vol"].as_f64().unwrap() - 0.3).abs() < 1e-9);
+        assert_eq!(m["kalshi_net"], json!(-40.0));
+        assert_eq!(m["kalshi_px"], json!(0.62));
+        m.insert("not_a_column".into(), json!(1));
+        let row = tick_row(m);
+        let o = row.as_object().unwrap();
+        assert_eq!(o.len(), TICK_COLUMNS.len());
+        assert!(o["ticker"].is_null() && !o.contains_key("not_a_column"));
+        reset_kalshi();
+        let mut m = serde_json::Map::new();
+        second_fields(now(), &mut m);
+        assert!(!m.contains_key("kalshi_net"));
     }
 }

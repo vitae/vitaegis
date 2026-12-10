@@ -47,12 +47,17 @@ impl Supa {
 
     /// Insert many rows in one request and wait for the result.
     pub async fn insert_many(&self, rows: &[Value]) -> Result<(), String> {
+        self.insert_into("kalshirust_events", rows, false).await
+    }
+
+    /// Insert many rows into `table`; with `skip_dupes`, rows whose primary key exists are skipped.
+    pub async fn insert_into(&self, table: &str, rows: &[Value], skip_dupes: bool) -> Result<(), String> {
         if rows.is_empty() {
             return Ok(());
         }
         let r = self
-            .req(reqwest::Method::POST, "kalshirust_events")
-            .header("Prefer", "return=minimal")
+            .req(reqwest::Method::POST, table)
+            .header("Prefer", if skip_dupes { "return=minimal,resolution=ignore-duplicates" } else { "return=minimal" })
             .json(rows)
             .send()
             .await
@@ -62,6 +67,21 @@ impl Supa {
         } else {
             let status = r.status();
             Err(format!("{} {}", status, r.text().await.unwrap_or_default().chars().take(200).collect::<String>()))
+        }
+    }
+
+    /// Delete rows of `table` older than `ts` (RFC 3339).
+    pub async fn delete_before(&self, table: &str, ts: &str) -> Result<(), String> {
+        let r = self
+            .req(reqwest::Method::DELETE, &format!("{}?ts=lt.{}", table, ts.replace('+', "%2B")))
+            .header("Prefer", "return=minimal")
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if r.status().is_success() {
+            Ok(())
+        } else {
+            Err(format!("{}", r.status()))
         }
     }
 

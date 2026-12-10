@@ -185,6 +185,16 @@ impl VolState {
         self.flow.iter().filter(|(t, _)| now - t < secs).fold((0.0, 0.0), |(n, v), (_, x)| (n + x, v + x.abs()))
     }
 
+    /// Taker buys minus taker sells and their total, in BTC, during second `s`.
+    pub fn flow_in(&self, s: i64) -> (f64, f64) {
+        self.flow.iter().filter(|(t, _)| *t == s).fold((0.0, 0.0), |(n, v), (_, x)| (n + x, v + x.abs()))
+    }
+
+    /// The newest Coinbase price seen.
+    pub fn last_price(&self) -> Option<f64> {
+        self.minute_closes.back().map(|(_, p)| *p)
+    }
+
     /// Coinbase top-of-book imbalance, (bid size - ask size) / (bid size + ask size).
     pub fn top_imbalance(&self) -> Option<f64> {
         self.top.filter(|(b, a)| b + a > 0.0).map(|(b, a)| (b - a) / (b + a))

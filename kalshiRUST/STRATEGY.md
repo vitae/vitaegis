@@ -1017,3 +1017,14 @@ fee), comparing the distance to the strike against 15-minute, one-hour and the l
 tier on 15-minute volatility won 116 of 119. Thresholds over 2.0 leave a handful of bets; 1.5 wins about 95%, near
 break-even. Strike crosses so far added about one point of win rate, not built. Under 93c too few bets to judge.
 The top tier's live win chance is set at 0.99 (break-even about 97.2% at 97c); one loss costs about 30 wins.
+
+## Dec 10: one row per second of every feed
+
+Owner, after moving the database to Pro: "utilize the most amount of real-time bitcoin chart pattern data". Logging
+only, no rule reads it. Added Gemini (another BRTI exchange) and Kalshi's own trade tape for the window (contracts
+bought on YES vs NO, `kalshi_*` in `features`). Every second the bot writes one row to `kalshirust_ticks_1s`: the
+window's quote, strike and seconds left, the BRTI print, Coinbase price, taker flow and top-of-book imbalance, each
+outside venue's price and flow in that second, and the perpetual's mark, oracle, funding and open interest. Rows go
+in 15-second batches (duplicate seconds skipped), and rows older than 60 days are deleted hourly: about 86,400 rows
+and 15-20 MB a day. Not stored: every raw trade and full order books (hundreds of MB a day for data the per-second
+sums already hold), paid liquidation and CME futures feeds, and Binance/Bybit/OKX (they block US connections).

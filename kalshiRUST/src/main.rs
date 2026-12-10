@@ -2109,6 +2109,50 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     ext::spawn();
 
+    // One row per second of every feed into kalshirust_ticks_1s, sent in 15 s batches, kept TICKS_KEEP_DAYS; no rule
+    // reads it.
+    if let Some(supa) = ctx.supa.clone() {
+        let c = ctx.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(1));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut rows: Vec<serde_json::Value> = Vec::new();
+            let mut done = chrono::Utc::now().timestamp() - 1;
+            let mut pruned = 0i64;
+            let mut failures = 0u32;
+            loop {
+                tick.tick().await;
+                let now = chrono::Utc::now().timestamp();
+                for s in (done + 1).max(now - 5)..now {
+                    rows.push(tick_second(&c, s));
+                }
+                done = done.max(now - 1);
+                if rows.len() >= TICKS_BATCH {
+                    if rows.len() > 600 {
+                        rows.drain(..rows.len() - 600);
+                    }
+                    match supa.insert_into(TICKS_TABLE, &rows, true).await {
+                        Ok(()) => rows.clear(),
+                        Err(e) => {
+                            failures += 1;
+                            if failures % 20 == 1 {
+                                eprintln!("[!] {} insert ({} rows held): {}", TICKS_TABLE, rows.len(), e);
+                            }
+                        }
+                    }
+                }
+                if now - pruned >= 3600 {
+                    pruned = now;
+                    if let Some(cut) = chrono::DateTime::from_timestamp(now - TICKS_KEEP_DAYS * 86_400, 0) {
+                        if let Err(e) = supa.delete_before(TICKS_TABLE, &cut.to_rfc3339()).await {
+                            eprintln!("[!] {} prune: {}", TICKS_TABLE, e);
+                        }
+                    }
+                }
+            }
+        });
+    }
+
     // Coinbase spot: feeds both the watch channel and the tick-vol estimator.
     let (spot_tx, spot_rx) = tokio::sync::watch::channel(0.0_f64);
     {
@@ -2512,6 +2556,41 @@ impl Book {
 /// predict the close better than Kalshi's price. No rule reads them.
 const FEATURE_DEPTH_CENTS: i64 = 5;
 
+const TICKS_TABLE: &str = "kalshirust_ticks_1s";
+const TICKS_BATCH: usize = 15;
+const TICKS_KEEP_DAYS: i64 = 60;
+
+/// Second `s` of every feed: the window's Kalshi quote, the settlement index print, Coinbase, and the outside venues.
+fn tick_second(ctx: &Ctx, s: i64) -> serde_json::Value {
+    let mut m = serde_json::Map::new();
+    if let Some(t) = chrono::DateTime::from_timestamp(s, 0) {
+        m.insert("ts".into(), json!(t.to_rfc3339()));
+    }
+    {
+        let v = ctx.vol.lock().unwrap();
+        let (n, a) = v.flow_in(s);
+        m.insert("cb_px".into(), json!(v.last_price()));
+        m.insert("cb_net".into(), json!(n));
+        m.insert("cb_vol".into(), json!(a));
+        m.insert("cb_top_imb".into(), json!(v.top_imbalance()));
+    }
+    if let Some(q) = ctx.quote.lock().unwrap().as_ref().filter(|q| q.close_ts > s) {
+        m.insert("ticker".into(), json!(q.ticker));
+        m.insert("secs_left".into(), json!(q.close_ts - s));
+        m.insert("strike".into(), json!(q.strike));
+        m.insert("yes_bid".into(), json!(q.yes_bid));
+        m.insert("yes_ask".into(), json!(q.yes_ask));
+    }
+    {
+        let b = ctx.brti.lock().unwrap();
+        if b.fresh(s + 1) {
+            m.insert("brti".into(), json!(b.raw.last()));
+        }
+    }
+    ext::second_fields(s, &mut m);
+    ext::tick_row(m)
+}
+
 fn market_features(v: &vol::VolState, depth: Option<(f64, f64)>, now: i64) -> serde_json::Value {
     let (net30, vol30) = v.flow(now, 30);
     let (net60, vol60) = v.flow(now, 60);
@@ -2573,6 +2652,10 @@ async fn run_window(
         .await?;
     write
         .send(Message::Text(json!({ "id": 3, "cmd": "subscribe", "params": { "channels": ["orderbook_delta"], "market_tickers": [ticker] } }).to_string()))
+        .await?;
+    ext::reset_kalshi();
+    write
+        .send(Message::Text(json!({ "id": 4, "cmd": "subscribe", "params": { "channels": ["trade"], "market_tickers": [ticker] } }).to_string()))
         .await?;
     let mut book = Book::default();
     let mut book_notes = 0u32;
@@ -2701,6 +2784,10 @@ async fn run_window(
                                         fav_resting = None;
                                         last_fav_attempt = now;
                                     }
+                                }
+                            } else if v["type"].as_str() == Some("trade") {
+                                if v["msg"]["market_ticker"].as_str() == Some(ticker.as_str()) {
+                                    ext::on_kalshi_trade(&v);
                                 }
                             } else if v["type"].as_str() == Some("fill") && v["msg"]["market_ticker"].as_str().map_or(true, |t| t == ticker) {
                                 fav_wake.notify_one();
