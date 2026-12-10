@@ -14,7 +14,7 @@ import {
   type Direction,
   type PredictionWindow,
 } from '@/lib/kalshirust-predictions';
-import { clock, hst, pct, Stat, SubHead } from './ui';
+import { clock, hst, Paper, pct, Stat, SubHead } from './ui';
 
 const REFRESH_MS = 30_000;
 const DAY_MS = 24 * 3600_000;
@@ -204,7 +204,7 @@ export default function Predictions() {
         <p className="mt-3 max-w-4xl text-[11px] leading-relaxed text-white/60">
           The call is the bot&apos;s own chance that BTC closes at or above the strike, read from
           its heartbeat nearest each whole minute from 14 to {CALL_LAST_MIN} minutes left: over 50%
-          is UP, under is DOWN. It is recorded in every window, live, paper or no trade. Nothing
+          is UP, under is DOWN. It is recorded in every window, live, <Paper /> or no trade. Nothing
           after {CALL_LAST_MIN} minutes left is scored, so late, near-certain calls do not pad the
           number. The market favourite is the side Kalshi&apos;s mid price leans to at the same
           moment, the bar the bot has to beat. The chart model calls from BTC&apos;s chart alone,

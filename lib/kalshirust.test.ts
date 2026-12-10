@@ -752,16 +752,16 @@ describe('hostLabel', () => {
   });
 
   it('says the VPS is offline after 45 s without a report, whatever it last said', () => {
-    expect(hostLabel(cfg('running', 'running', 46), NOW)).toBe('VPS offline');
-    expect(hostLabel(cfg('running', 'error: boom', 300), NOW)).toBe('VPS offline');
-    expect(hostLabel(cfg('stopped', null, null), NOW)).toBe('VPS offline');
+    expect(hostLabel(cfg('running', 'running', 46), NOW)).toBe('VPS Offline');
+    expect(hostLabel(cfg('running', 'error: boom', 300), NOW)).toBe('VPS Offline');
+    expect(hostLabel(cfg('stopped', null, null), NOW)).toBe('VPS Offline');
     expect(hostState(cfg('stopped', 'stopped', null), NOW)).toBe('offline');
   });
 
   it('reports the bot’s state once the host agrees with the command', () => {
-    expect(hostLabel(cfg('running', 'running'), NOW)).toBe('Running');
-    expect(hostLabel(cfg('stopped', 'stopped'), NOW)).toBe('Bot stopped');
-    expect(hostLabel(cfg('stopped', null), NOW)).toBe('Bot stopped');
+    expect(hostLabel(cfg('running', 'running'), NOW)).toBe('VPS Running');
+    expect(hostLabel(cfg('stopped', 'stopped'), NOW)).toBe('Bot Stopped');
+    expect(hostLabel(cfg('stopped', null), NOW)).toBe('Bot Stopped');
     expect(hostState(cfg('running', 'running'), NOW)).toBe('running');
   });
 

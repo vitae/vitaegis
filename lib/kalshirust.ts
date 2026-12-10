@@ -560,9 +560,9 @@ export function hostState(config: HostConfig, now = Date.now()): HostState {
 }
 
 const HOST_LABELS: Record<Exclude<HostState, 'error'>, string> = {
-  offline: 'VPS offline',
-  running: 'Running',
-  stopped: 'Bot stopped',
+  offline: 'VPS Offline',
+  running: 'VPS Running',
+  stopped: 'Bot Stopped',
   starting: 'Starting…',
   stopping: 'Stopping…',
 };

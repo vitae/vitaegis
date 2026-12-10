@@ -397,7 +397,7 @@ export default function LiveChart({
           aria-live="polite"
         >
           <p className="text-[11px] uppercase tracking-[0.2em] text-white/60">
-            Chart call, paper test
+            Chart call, <span className="text-vitae-cyan">paper</span> test
           </p>
           {!call ? (
             <p className="mt-1 text-sm text-white/60">

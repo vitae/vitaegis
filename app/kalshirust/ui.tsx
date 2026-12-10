@@ -73,8 +73,8 @@ export function Section({
 }: {
   id: string;
   index: string;
-  title: string;
-  note?: string;
+  title: React.ReactNode;
+  note?: React.ReactNode;
   aside?: React.ReactNode;
   /** On a phone the section starts closed behind its heading; wider screens always show it. */
   fold?: boolean;
@@ -123,6 +123,11 @@ export function Section({
     </section>
   );
 }
+
+/** The word paper, or any paper figure, in the paper account's cyan. */
+export const Paper = ({ children = 'paper' }: { children?: React.ReactNode }) => (
+  <span className="text-vitae-cyan">{children}</span>
+);
 
 export const SubHead = ({ children }: { children: React.ReactNode }) => (
   <h3 className="text-[11px] font-semibold uppercase tracking-[0.2em] text-white/60">{children}</h3>

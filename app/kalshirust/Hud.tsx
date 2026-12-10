@@ -52,14 +52,35 @@ import {
   type Payload,
 } from './Board';
 import LiveChart from './LiveChart';
-import { clock, hst, mmss, pct, Section, SubHead, Td, Th, TickerLink, tone, usd } from './ui';
+import {
+  clock,
+  hst,
+  mmss,
+  Paper,
+  pct,
+  Section,
+  SubHead,
+  Td,
+  Th,
+  TickerLink,
+  tone,
+  usd,
+} from './ui';
 
 const POLL_MS = 1_000;
 const CALLS_MS = 30_000;
 const DAY_MS = 86_400_000;
 const TRADE_ROWS = 30;
 const CYAN = 'text-vitae-cyan';
-const GREEN_VALUE = 'text-vitae-green [text-shadow:0_0_18px_rgba(0,255,0,0.45)]';
+const ACCENT_VALUE = {
+  green: 'text-vitae-green [text-shadow:0_0_18px_rgba(0,255,0,0.45)]',
+  cyan: 'text-vitae-cyan [text-shadow:0_0_18px_rgba(0,255,255,0.5)]',
+};
+const ACCENT_BOX = {
+  green: 'border border-vitae-green/40 shadow-[0_0_40px_rgba(0,255,0,0.12)]',
+  cyan: 'border border-vitae-cyan/30 shadow-[0_0_40px_rgba(0,255,255,0.12)]',
+};
+const ACCENT_LABEL = { green: 'text-vitae-green/90', cyan: 'text-vitae-cyan/80' };
 
 const NAV = [
   { id: 'score', title: 'Score' },
@@ -167,25 +188,40 @@ export default function Hud() {
               <Pill
                 on={!!status}
                 pulse={!!status}
-                label={status ? 'Bot online' : 'Bot offline'}
+                label={status ? 'Bot Online' : 'Bot Offline'}
                 detail={
                   data?.status
                     ? `${Math.max(0, Math.round((now - Date.parse(data.status.created_at)) / 1000))}s`
                     : undefined
                 }
               />
+              <HostPill config={data ? data.config : null} now={now} trades={liveTrades} />
               <Pill
                 on={!!status}
                 tone={status?.live ? 'green' : 'amber'}
-                label={status?.live ? 'LIVE TRADING ON' : 'Paper only'}
-                detail={status?.live ? 'live orders + paper' : 'no real orders'}
+                label={
+                  status?.live ? (
+                    'LIVE TRADING ON'
+                  ) : (
+                    <span className="text-vitae-cyan">Paper Only</span>
+                  )
+                }
+                detail={
+                  status?.live ? (
+                    <>
+                      <span className="text-vitae-green">live</span> +{' '}
+                      <span className="text-vitae-cyan">paper</span>
+                    </>
+                  ) : (
+                    'no real orders'
+                  )
+                }
               />
               <Pill
                 on
-                label="Gap rule"
+                label="Gap Rule"
                 detail={`$${GAP.stakeDollars} when the chart beats the price by ${GAP.minEdge * 100}¢`}
               />
-              <HostPill config={data ? data.config : null} now={now} trades={liveTrades} />
             </div>
           </div>
           <Controls config={config} onChanged={onChanged} />
@@ -259,7 +295,12 @@ export default function Hud() {
               id="trades"
               index="04"
               title="Trades"
-              note="Every bot trade, newest first. Paper trades are cyan; live trades are white. Your own hand bets on Kalshi are left out."
+              note={
+                <>
+                  Every bot trade, newest first. <Paper>Paper trades are cyan</Paper>; live trades
+                  are white. Your own hand bets on Kalshi are left out.
+                </>
+              }
             >
               <TradeList trades={[...paperTrades, ...liveTrades]} now={now} />
             </Section>
@@ -353,7 +394,7 @@ function Score({
     <section id="score" aria-label="Score" className="mt-6 scroll-mt-20 space-y-3">
       <AccountRow
         name="Live"
-        green
+        accent="green"
         trades={liveTrades}
         now={now}
         hero={
@@ -381,11 +422,12 @@ function Score({
       />
       <AccountRow
         name="Paper"
+        accent="cyan"
         trades={paperTrades}
         now={now}
         extra={(r) => (
           <span key="gap">
-            Gap rule{' '}
+            Gap Rule{' '}
             {r.gap.settled
               ? `${pct(r.gap.winRate)} · ${r.gap.wins}–${r.gap.losses}`
               : 'no trades yet'}
@@ -394,7 +436,8 @@ function Score({
         hero={
           <div className="glass-panel relative overflow-hidden rounded-2xl p-5 shadow-[0_0_40px_rgba(0,255,255,0.12)]">
             <p className="text-[11px] uppercase tracking-[0.2em] text-vitae-cyan/80">
-              Paper account · {dollars(PAPER_BANKROLL_CENTS)} from {hst(PAPER_START)}
+              Paper account · {dollars(PAPER_BANKROLL_CENTS)} from{' '}
+              {hst(since && since > PAPER_START ? since : PAPER_START)}
             </p>
             <p
               className={`mt-2 text-4xl font-semibold sm:text-5xl ${CYAN} [text-shadow:0_0_18px_rgba(0,255,255,0.55)]`}
@@ -427,10 +470,10 @@ function AccountRow({
   now,
   hero,
   extra,
-  green = false,
+  accent,
 }: {
   name: 'Live' | 'Paper';
-  green?: boolean;
+  accent?: 'green' | 'cyan';
   trades: Trade[];
   now: number;
   hero: React.ReactNode;
@@ -444,12 +487,12 @@ function AccountRow({
     <div className="grid gap-3 lg:grid-cols-[1.4fr_1fr_1fr]">
       {hero}
       <BigStat
-        green={green}
+        accent={accent}
         label={`Win rate · ${label}`}
         value={pct(all.winRate)}
         valueClass={
-          green
-            ? GREEN_VALUE
+          accent
+            ? ACCENT_VALUE[accent]
             : all.winRate == null
               ? 'text-white/60'
               : all.winRate >= 0.7
@@ -467,10 +510,10 @@ function AccountRow({
         ]}
       />
       <BigStat
-        green={green}
+        accent={accent}
         label={`Profit · ${label}, after fees`}
         value={signedDollars(all.pnlCents)}
-        valueClass={green ? GREEN_VALUE : tone(all.settled ? all.pnlCents : null)}
+        valueClass={accent ? ACCENT_VALUE[accent] : tone(all.settled ? all.pnlCents : null)}
         lines={[
           <span key="day">
             Last 24 h <span className={tone(day.pnlCents)}>{signedDollars(day.pnlCents)}</span>
@@ -503,20 +546,18 @@ function BigStat({
   value,
   valueClass,
   lines,
-  green = false,
+  accent,
 }: {
-  green?: boolean;
+  accent?: 'green' | 'cyan';
   label: string;
   value: string;
   valueClass: string;
   lines: React.ReactNode[];
 }) {
   return (
-    <div
-      className={`glass-panel rounded-2xl p-5 ${green ? 'border border-vitae-green/40 shadow-[0_0_40px_rgba(0,255,0,0.12)]' : ''}`}
-    >
+    <div className={`glass-panel rounded-2xl p-5 ${accent ? ACCENT_BOX[accent] : ''}`}>
       <p
-        className={`text-[11px] uppercase tracking-[0.2em] ${green ? 'text-vitae-green/90' : 'text-white/60'}`}
+        className={`text-[11px] uppercase tracking-[0.2em] ${accent ? ACCENT_LABEL[accent] : 'text-white/60'}`}
       >
         {label}
       </p>
@@ -717,7 +758,7 @@ function GapVerdict({
     headClass = CYAN;
   } else if (gap.buys) {
     headline = `BUY ${upDown(gap.side)} at ${gap.askCents}¢`;
-    detail = `Chart model gives ${upDown(gap.side)} ${pct(gap.side === 'yes' ? gap.chartUp : 1 - gap.chartUp)}; pulled halfway to the market that is ${pct(gap.side === 'yes' ? gap.pUp : 1 - gap.pUp)}, ${gap.edgeCents.toFixed(1)}¢ over the price after the fee (bar ${bar}¢). One $${GAP.stakeDollars} paper bet this window.`;
+    detail = `Chart model gives ${upDown(gap.side)} ${pct(gap.side === 'yes' ? gap.chartUp : 1 - gap.chartUp)}; pulled halfway to the market that is ${pct(gap.side === 'yes' ? gap.pUp : 1 - gap.pUp)}, ${gap.edgeCents.toFixed(1)}¢ over the price after the fee (bar ${bar}¢). One $${GAP.stakeDollars} bet on the paper account this window.`;
     box = 'border-vitae-cyan/60 shadow-[0_0_30px_rgba(0,255,255,0.25)]';
     headClass = `${CYAN} [text-shadow:0_0_14px_rgba(0,255,255,0.6)]`;
   } else {
@@ -735,7 +776,7 @@ function GapVerdict({
   return (
     <div className={`glass-panel flex flex-col justify-between rounded-2xl border p-5 ${box}`}>
       <div>
-        <p className="text-[11px] uppercase tracking-[0.2em] text-white/60">Gap rule right now</p>
+        <p className="text-[11px] uppercase tracking-[0.2em] text-white/60">Gap Rule right now</p>
         <p className={`mt-2 text-3xl font-semibold sm:text-4xl ${headClass}`}>{headline}</p>
         <p className="mt-2 max-w-xl text-sm leading-relaxed text-white/70">{detail}</p>
       </div>
@@ -908,7 +949,7 @@ function Bar({
 type Filter = 'all' | 'paper' | 'live' | 'gap';
 const FILTERS: Record<Filter, string> = {
   all: 'All',
-  gap: 'Gap rule',
+  gap: 'Gap Rule',
   paper: 'Paper',
   live: 'Live',
 };
@@ -936,7 +977,7 @@ function TradeList({ trades, now }: { trades: Trade[]; now: number }) {
             type="button"
             onClick={() => setFilter(f)}
             aria-pressed={filter === f}
-            className={`rounded-md px-3 py-1.5 ${filter === f ? 'bg-white/10 text-vitae-green' : 'text-white/60 hover:text-white'}`}
+            className={`rounded-md px-3 py-1.5 ${f === 'paper' || f === 'gap' ? (filter === f ? 'bg-vitae-cyan/15 text-vitae-cyan' : 'text-vitae-cyan/70 hover:text-vitae-cyan') : filter === f ? 'bg-white/10 text-vitae-green' : 'text-white/60 hover:text-white'}`}
           >
             {FILTERS[f]}
           </button>
@@ -1039,7 +1080,7 @@ function RuleTable({ trades }: { trades: Trade[] }) {
           {rows.map((r) => (
             <tr key={`${r.paper}-${r.rule}`} className="border-t border-white/5">
               <Td className={`font-semibold ${r.paper ? CYAN : 'text-white'}`}>{r.rule}</Td>
-              <Td className="text-white/60">{r.paper ? 'paper' : 'live'}</Td>
+              <Td className={r.paper ? CYAN : 'text-white/60'}>{r.paper ? 'paper' : 'live'}</Td>
               <Td right>
                 {r.trades}
                 {r.open ? <span className="text-white/50"> ({r.open} open)</span> : null}

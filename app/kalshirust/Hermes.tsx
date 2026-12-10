@@ -173,7 +173,9 @@ export default function Hermes({ learning }: { learning: Learning }) {
                     className="border-t border-white/5"
                   >
                     <Td>{s.rule}</Td>
-                    <Td>{s.real ? 'real' : 'paper'}</Td>
+                    <Td className={s.real ? undefined : 'text-vitae-cyan'}>
+                      {s.real ? 'real' : 'paper'}
+                    </Td>
                     <Td right>{s.entries}</Td>
                     <Td right>{s.windows}</Td>
                     <Td right>{pct(s.winRate)}</Td>

@@ -57,6 +57,7 @@ import {
   mmss,
   pct,
   plusMmss,
+  Paper,
   Section,
   signedPct,
   Stat,
@@ -159,7 +160,13 @@ export function ClassicSections({
         id="calls"
         index="07"
         title="Up or down calls"
-        note="The bot's UP or DOWN call every minute from the window's start until 5 minutes are left, in every window whether it trades live, on paper or not at all, and how often each call turned out right."
+        note={
+          <>
+            The bot&apos;s UP or DOWN call every minute from the window&apos;s start until 5 minutes
+            are left, in every window whether it trades live, on <Paper /> or not at all, and how
+            often each call turned out right.
+          </>
+        }
       >
         <Predictions />
       </Section>
@@ -263,7 +270,11 @@ export function ClassicSections({
         id="gold"
         index="15"
         fold
-        title="Gold on paper"
+        title={
+          <>
+            Gold on <Paper />
+          </>
+        }
         note="Kalshi's 15-minute gold market, watched and recorded for combo trading. No gold order is placed."
       >
         <Gold />
@@ -289,9 +300,9 @@ export function Pill({
   tone = 'green',
 }: {
   on: boolean;
-  label: string;
+  label: React.ReactNode;
   /** Muted text after the label. */
-  detail?: string;
+  detail?: React.ReactNode;
   pulse?: boolean;
   tone?: keyof typeof PILL_TONES;
 }) {
@@ -510,7 +521,7 @@ export function Controls({
           bot reads a 75%+ win chance. Up to 6 buys a window, 9 on an 85%+ read; stakes are x2 from
           a 75% read and x3 from 85%. A loss at 90¢ costs about nine wins. Comebacks trade one $5
           bet a window, only at 20¢ or more with BTC within 0.15% of the strike. Live trading stops
-          for good once the run is $100 down; after that only paper trades are recorded.
+          for good once the run is $100 down; after that only <Paper /> trades are recorded.
         </p>
         <p className="mt-2 max-w-xs text-[11px] leading-snug text-white/60">
           RISK: the same stakes with more trades a window. The pullback buys with BTC only 0.25%
@@ -623,7 +634,7 @@ function SnipeList({ rows, now }: { rows: WatchRow[]; now: number }) {
           75%+ win chance and {SNIPE_EDGE_CENTS}¢ of edge after fees, with the BTC trend not against
           it, at low, normal and high volatility, most expected profit first. These are model
           estimates, not guarantees. A projected entry assumes the recent BTC trend continues, which
-          often fails. Paper trades only.
+          often fails. <Paper>Paper</Paper> trades only.
         </p>
       </div>
       <div className="glass-panel mt-4 overflow-hidden rounded-2xl">
@@ -881,7 +892,13 @@ function Trades({
   return (
     <section className="mt-10" aria-labelledby="trades-heading">
       <h2 id="trades-heading" className="text-sm uppercase tracking-[0.2em] text-white/60">
-        {allPaper ? `${TRADE_ROWS} TRADE PAPER RUN` : `${TRADE_ROWS} TRADE RUN`}
+        {allPaper ? (
+          <>
+            {TRADE_ROWS} TRADE <Paper>PAPER</Paper> RUN
+          </>
+        ) : (
+          `${TRADE_ROWS} TRADE RUN`
+        )}
       </h2>
       <div className="mt-3 grid grid-cols-2 gap-2 sm:gap-3 sm:grid-cols-4 lg:grid-cols-8">
         {kalshiNetCents == null ? (
@@ -1060,7 +1077,7 @@ function Trades({
                       <span className="text-white/60">{clockSeconds(Date.parse(t.at))}</span>
                       {!allPaper && (
                         <span
-                          className={`ml-1.5 text-[9px] uppercase tracking-[0.15em] ${t.live ? 'text-vitae-green' : 'text-white/60'}`}
+                          className={`ml-1.5 text-[9px] uppercase tracking-[0.15em] ${t.live ? 'text-vitae-green' : 'text-vitae-cyan'}`}
                         >
                           {t.live ? 'live' : 'paper'}
                         </span>
@@ -1089,11 +1106,13 @@ function Trades({
                     </Td>
                     <EntryCell t={t} ticker={t.ticker} />
                     <Td>
-                      {t.source === 'bot'
-                        ? SLOT_NAMES[t.slot]
-                        : t.source === 'shadow'
-                          ? 'paper trade'
-                          : t.source}
+                      {t.source === 'bot' ? (
+                        SLOT_NAMES[t.slot]
+                      ) : t.source === 'shadow' ? (
+                        <Paper>paper trade</Paper>
+                      ) : (
+                        t.source
+                      )}
                       {t.secondsToClose != null && (
                         <span className="block text-[10px] text-white/60">
                           {mmss(t.secondsToClose)} left
@@ -1317,7 +1336,7 @@ function TradeDetail({ t, now }: { t: Trade; now: number }) {
           label="Money"
           value={t.live ? 'Live' : 'Paper'}
           sub={t.orderId ? `order ${t.orderId.slice(0, 8)}` : (t.mode ?? undefined)}
-          toneClass={t.live ? 'text-vitae-green' : 'text-white'}
+          toneClass={t.live ? 'text-vitae-green' : 'text-vitae-cyan'}
         />
       </dl>
       {t.note && <p className="mt-3 text-xs text-white/60">{t.note}</p>}
