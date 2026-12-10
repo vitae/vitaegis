@@ -1040,13 +1040,14 @@ function TradeList({
         </p>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[860px] text-sm">
+          <table className="w-full min-w-[940px] text-sm">
             <thead className="text-left text-[10px] uppercase tracking-[0.15em] text-white/50">
               <tr>
                 <Th>Bought</Th>
                 <Th>Window</Th>
                 <Th>Rule</Th>
                 <Th>Bet</Th>
+                <Th>Actual</Th>
                 <Th right>Price</Th>
                 <Th right>Stake</Th>
                 <Th right>Expected earnings</Th>
@@ -1075,6 +1076,13 @@ function TradeList({
                     <Td className="font-semibold">
                       {t.side === 'yes' ? '▲ ' : '▼ '}
                       {upDown(t.side)}
+                    </Td>
+                    <Td
+                      className={`font-semibold ${t.result == null ? 'text-white/50' : t.result === t.side ? 'text-vitae-green' : 'text-vitae-red'}`}
+                    >
+                      {t.result == null
+                        ? 'pending'
+                        : `${t.result === 'yes' ? '▲ ' : '▼ '}${upDown(t.result)}`}
                     </Td>
                     <Td right>{t.priceCents != null ? `${t.priceCents}¢` : '—'}</Td>
                     <Td right className={t.live ? '' : CYAN}>
