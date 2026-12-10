@@ -25,6 +25,6 @@ export async function GET(req: NextRequest) {
 
   return NextResponse.json(
     { ticker, points: windowPoints((data ?? []) as Partial<KalshirustEvent>[]) },
-    { headers: { 'Cache-Control': 'no-store' } },
+    { headers: { 'Cache-Control': 'public, s-maxage=5, stale-while-revalidate=30' } },
   );
 }
