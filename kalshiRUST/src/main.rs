@@ -173,6 +173,13 @@ const LEARN_MIN_PRICE: f64 = 0.20;
 const LEARN_MAX_PRICE: f64 = 0.90;
 const LEARN_MIN_EDGE: f64 = 0.05;
 const LEARN_STAKE_DOLLARS: f64 = 10.0;
+/// Dec 10, owner: "buy it at the right moment that gives us the most profit per trade and make multiple trades per
+/// window when it is really sure". After the first buy the learning model buys the same side again only when its edge
+/// beats every earlier buy's by LEARN_REBUY_STEP more (a better moment than the last), at least LEARN_REBUY_GAP_SECS
+/// later, up to LEARN_MAX_BUYS a window. Each buy is $10; the Dec 9 paper loss came from rebuys sized on the balance.
+const LEARN_MAX_BUYS: u32 = 3;
+const LEARN_REBUY_STEP: f64 = 0.03;
+const LEARN_REBUY_GAP_SECS: i64 = 30;
 /// Dec 9 (owner: "hone every rule", "maximizing wins and minimizing losses"), from the $5 paper records Dec 5-9 split
 /// at Dec 8 12:00 UTC: pullback buys with 10+ minutes left lost on both halves (-12% and -6% at 50-69c and 70-84c,
 /// then -57% and -25%; 104 buys, -$91) while 5-10 minutes made +$35 then -$14; comeback8 in the last 5 minutes made money on
@@ -1336,6 +1343,12 @@ fn learn_entry(p_up: f64, yes_bid: f64, yes_ask: f64) -> Option<models::Edge> {
         return None;
     };
     Some(models::Edge { side, price, cents: models::ev_cents(p_up, side, price), p_yes: p_up })
+}
+
+/// The learning model's edge on a buy: its chance for the side less the price and the taker fee.
+fn learn_net_edge(p_up: f64, e: &models::Edge) -> f64 {
+    let p_side = match e.side { Side::Yes => p_up, Side::No => 1.0 - p_up };
+    p_side - e.price - 0.07 * e.price * (1.0 - e.price)
 }
 
 /// What the gap rule buys: the side asking `GAP_MIN_PRICE` to `GAP_MAX_PRICE` that the model rates `GAP_MIN_EDGE` or
@@ -2749,7 +2762,10 @@ async fn run_window(
     let mut gap_done = false;
     let mut learn_samples: Vec<online::Sample> = Vec::new();
     let mut learn_last = 0i64;
-    let mut learn_done = false;
+    let mut learn_buys = 0u32;
+    let mut learn_best = 0.0_f64;
+    let mut learn_side: Option<Side> = None;
+    let mut learn_last_buy = 0i64;
     let mut learn_p: Option<f64> = None;
     let mut quote_samples: VecDeque<(i64, f64, f64)> = VecDeque::new();
     if let Some(s) = &ctx.supa {
@@ -3204,16 +3220,22 @@ async fn run_window(
                     if (LEARN_MIN_SECS_LEFT..=LEARN_MAX_SECS_LEFT).contains(&rem) {
                         learn_samples.push(smp);
                     }
-                    if !learn_done && leg_on(ctx, true) && (LEARN_BET_MIN_SECS_LEFT..=LEARN_BET_MAX_SECS_LEFT).contains(&rem) {
-                        if let Some(edge) = learn_entry(p, bid, ask) {
-                            learn_done = true;
+                    if learn_buys < LEARN_MAX_BUYS && leg_on(ctx, true) && (LEARN_BET_MIN_SECS_LEFT..=LEARN_BET_MAX_SECS_LEFT).contains(&rem) {
+                        let entry = learn_entry(p, bid, ask).map(|e| (e, learn_net_edge(p, &e)));
+                        let better = |e: &models::Edge, net: f64| learn_buys == 0 || (learn_side == Some(e.side) && net >= learn_best + LEARN_REBUY_STEP - 1e-9 && now - learn_last_buy >= LEARN_REBUY_GAP_SECS);
+                        if let Some((edge, net)) = entry.filter(|(e, net)| better(e, *net)) {
                             let (balance, allowed) = sim_state(ctx).await;
                             let p_side = match edge.side { Side::Yes => p, Side::No => 1.0 - p };
                             let summary = ctx.learner.lock().unwrap().summary();
-                            let note = format!("learning model | {:.0}s left | model {:.0}% against an ask of {:.0}c (market mid {:.0}c) | BTC {:+.0} from the strike | {} | sim balance ${:.2}",
-                                rem, p_side * 100.0, edge.price * 100.0, (bid + ask) / 2.0 * 100.0, spot - strike, summary, balance);
+                            let note = format!("learning model buy {} | {:.0}s left | model {:.0}% against an ask of {:.0}c (market mid {:.0}c), {:.1}c over ask and fee | BTC {:+.0} from the strike | {} | sim balance ${:.2}",
+                                learn_buys + 1, rem, p_side * 100.0, edge.price * 100.0, (bid + ask) / 2.0 * 100.0, net * 100.0, spot - strike, summary, balance);
+                            learn_last_buy = now;
                             if allowed {
-                                sim_record(ctx, &ticker, strike, close_ts, spot, edge, LEARN_STAKE_DOLLARS.min(balance), "learn", &note).await;
+                                if sim_record(ctx, &ticker, strike, close_ts, spot, edge, LEARN_STAKE_DOLLARS.min(balance), "learn", &note).await {
+                                    learn_buys += 1;
+                                    learn_best = learn_best.max(net);
+                                    learn_side = Some(edge.side);
+                                }
                             } else {
                                 println!("[SIM] {} | learn {} @ {:.0}c: the simulated account's daily stop is hit", ticker, edge.side.as_str().to_uppercase(), edge.price * 100.0);
                             }
@@ -4714,6 +4736,8 @@ mod tests {
         let e = learn_entry(0.30, 0.39, 0.40).unwrap();
         assert_eq!((e.side, e.price), (Side::No, 0.61));
         assert!(learn_entry(0.99, 0.94, 0.95).is_none(), "95c is out of the band");
+        let e = learn_entry(0.70, 0.59, 0.60).unwrap();
+        assert!((learn_net_edge(0.70, &e) - (0.10 - 0.07 * 0.6 * 0.4)).abs() < 1e-9);
         let e = gap_entry(0.80, 0.59, 0.60).unwrap();
         assert_eq!(e.side, Side::Yes);
         assert!((e.price - 0.60).abs() < 1e-9);

@@ -1091,3 +1091,8 @@ noise of single seconds. `learner.json` holds the weights and its out-of-sample 
 `learn` row every fourth window report windows learned, accuracy and log loss per second against the market's, and the
 three biggest weights. Rule "learn", simulated account only: once a window, 12 to 2 minutes left, a side at 20-90c it
 rates 5c or more over ask plus fee, $10 flat, one side per window. It bets only once learning moves it off the price.
+Same day, owner: "buy it at the right moment that gives us the most profit per trade and make multiple trades per
+window when it is really sure". The learning model may now buy the same side up to three times a window, $10 each:
+the first time its edge over ask plus fee reaches 5c, then again only when its edge beats every earlier buy's by 3c
+more and 30 s or more have passed, so each extra buy is at a better moment than the one before. No balance-sized
+rebuys (the Dec 9 paper loss).
