@@ -947,6 +947,13 @@ function Bar({
 // ---------------------------------------------------------------------------
 
 type Filter = 'all' | 'paper' | 'live' | 'gap';
+/** Each filter's look when on and off: live green, paper cyan, gap rule yellow. */
+const CHIP: Record<Filter, [string, string]> = {
+  all: ['bg-white/10 text-white', 'text-white/60 hover:text-white'],
+  live: ['bg-vitae-green/15 text-vitae-green', 'text-vitae-green/70 hover:text-vitae-green'],
+  paper: ['bg-vitae-cyan/15 text-vitae-cyan', 'text-vitae-cyan/70 hover:text-vitae-cyan'],
+  gap: ['bg-vitae-yellow/15 text-vitae-yellow', 'text-vitae-yellow/70 hover:text-vitae-yellow'],
+};
 const FILTERS: Record<Filter, string> = {
   all: 'All',
   gap: 'Gap Rule',
@@ -971,13 +978,13 @@ function TradeList({ trades, now }: { trades: Trade[]; now: number }) {
   return (
     <div className="glass-panel overflow-hidden rounded-2xl">
       <div className="flex flex-wrap gap-1 border-b border-white/10 p-3 text-[11px] uppercase tracking-[0.18em]">
-        {(['all', 'gap', 'paper', 'live'] as Filter[]).map((f) => (
+        {(['all', 'live', 'paper', 'gap'] as Filter[]).map((f) => (
           <button
             key={f}
             type="button"
             onClick={() => setFilter(f)}
             aria-pressed={filter === f}
-            className={`rounded-md px-3 py-1.5 ${f === 'paper' || f === 'gap' ? (filter === f ? 'bg-vitae-cyan/15 text-vitae-cyan' : 'text-vitae-cyan/70 hover:text-vitae-cyan') : filter === f ? 'bg-white/10 text-vitae-green' : 'text-white/60 hover:text-white'}`}
+            className={`rounded-md px-3 py-1.5 ${CHIP[f][filter === f ? 0 : 1]}`}
           >
             {FILTERS[f]}
           </button>
