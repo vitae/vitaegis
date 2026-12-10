@@ -852,9 +852,9 @@ fn rules_line_safe() -> String {
 /// own paper record; the HUD shows them in cyan. SIM_BANKROLL_DOLLARS=0 turns it off.
 const SIM_BANKROLL_DEFAULT: f64 = 1000.0;
 const SIM_DAILY_LOSS_LIMIT_DEFAULT: f64 = 300.0;
-/// The simulated account restarts at $1,000 from here (Dec 10 04:15 UTC; owner: "restart the bot and my HUD from scratch").
+/// The simulated account restarts at $1,000 from here (Dec 10 17:45 UTC; owner: "restart bot and restart the hud").
 /// Older sim trades stay in the records but no longer count toward its balance, stop or form.
-const SIM_START_TS: i64 = 1_796_876_100;
+const SIM_START_TS: i64 = 1_796_924_700;
 
 fn is_sim(t: &paper::Trade) -> bool {
     t.client_order_id.starts_with("sim-") && t.placed_ts >= SIM_START_TS
