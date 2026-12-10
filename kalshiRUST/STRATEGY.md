@@ -1039,3 +1039,11 @@ Owner: "move comeback8 to paper trades". Since going live at Dec 9 23:15 UTC com
 (-$4.80 and -$3.82); it wins about 28% of the time by design, against the goal of maximum wins and minimum losses.
 COMEBACK8_LIVE is false: no real comeback8 orders. The $1,000 paper account still trades it in the last 5 minutes,
 so its record keeps building. Real money stays on pullback (last 10 min), sure, late and Hermes's rule.
+
+## Dec 10 17:49 UTC: sharp rise back, paper only
+
+Owner: "reinclude sharp rise". Off since Dec 5 (least profitable of the three live rules then: 48 replay trades,
+70.8% wins, about $0.55 a day). With SHARP_RISE_LIVE false it now trades the $1,000 paper account with every check
+the live rule had (25c+ rise in 60 s into 30-49c or 66-82c, checks at 5, 4, 3 and 1 min left, hour trend agrees and
+under 0.4%, price not falling, one trade a window), staked as the live rule would be on the paper balance. It skips
+the tuner's sharp switch so the paper record builds. Real money needs the owner's OK and SHARP_RISE_LIVE true.

@@ -45,6 +45,7 @@ const SHARP_RULES: &[(f64, f64, f64)] = &[(0.25, 0.30, 0.49), (0.25, 0.66, 0.82)
 const SHARP_CHECKS_SECS_LEFT: &[f64] = &[300.0, 240.0, 180.0, 60.0];
 /// The sharp-rise rule was taken out of live trading by the owner on Dec 5 as the least profitable of three:
 /// 48 replay trades, 70.8% wins, about $0.55 a day, all of it from the second half of the test.
+/// Back Dec 10 17:49 UTC on the $1,000 paper account only (owner: "reinclude sharp rise"), with every check the live rule had.
 const SHARP_RISE_LIVE: bool = false;
 /// Dec 8, the owner: "only keep rules above 65%". Of the rules with real trades, dip (0 of 1), chart (0 of 1), comeback
 /// (0 of 3) and comeback8 (1 of 3) are under it. The other three were already paper; this takes the dip rule out of
@@ -3130,13 +3131,14 @@ async fn run_window(
         }
 
         // ---- sharp-rise slot ----------------------------------------------------------
-        if SHARP_RISE_LIVE && mode.sharp_slot && adaptive.sharp_enabled && sharp_next < SHARP_CHECKS_SECS_LEFT.len() && rem <= SHARP_CHECKS_SECS_LEFT[sharp_next] {
+        let sharp_sim = !SHARP_RISE_LIVE;
+        if mode.sharp_slot && (sharp_sim || adaptive.sharp_enabled) && sharp_next < SHARP_CHECKS_SECS_LEFT.len() && rem <= SHARP_CHECKS_SECS_LEFT[sharp_next] {
             let on_time = rem >= SHARP_CHECKS_SECS_LEFT[sharp_next] - SHARP_SLACK_SECS as f64;
             sharp_next += 1;
             let trend = ctx.strikes.lock().unwrap().hour_trend(close_ts, strike);
             match (yes_bid, yes_ask, sharp_move(&mid_samples, now)) {
                 (Some(bid), Some(ask), Some(moved)) if on_time => match sharp_entry(moved, bid, ask) {
-                    Some(edge) if window_side.map_or(false, |w| w != edge.side.as_str()) => {
+                    Some(edge) if (if sharp_sim { sim_window_side } else { window_side }).map_or(false, |w| w != edge.side.as_str()) => {
                         println!("[SHARP] {} | {:.0}s left | {} @ {:.1}c is against the trade already made, skipped", ticker, rem, edge.side.as_str().to_uppercase(), edge.price * 100.0);
                     }
                     Some(edge) if !trend.map_or(false, |t| trend_agrees(t, edge.side)) => match trend {
@@ -3148,6 +3150,16 @@ async fn run_window(
                     }
                     Some(edge) if side_is_falling(&mid_samples, edge.side, now) => {
                         println!("[FALLING] {} | {} @ {:.1}c has a falling price, no trade", ticker, edge.side.as_str().to_uppercase(), edge.price * 100.0);
+                    }
+                    Some(edge) if sharp_sim => {
+                        let p_win = match edge.side { Side::Yes => edge.p_yes, Side::No => 1.0 - edge.p_yes };
+                        let (balance, allowed) = sim_state(ctx).await;
+                        let dollars = live_stake(settle_size(&mode, p_win, edge.price, balance, false), true, ctx.stake_fraction, balance);
+                        let note = format!("sharp-rise slot | {:.0}s left | YES mid {:+.1}c in {} s | {} | assumed edge {:.2}c | sim balance ${:.2}", rem, moved * 100.0, SHARP_LOOKBACK_SECS, trend_label(trend), SHARP_EDGE * 100.0, balance);
+                        if leg_on(ctx, true) && allowed && sim_record(ctx, &ticker, strike, close_ts, spot, edge, dollars, "sharp", &note).await {
+                            sim_window_side.get_or_insert(edge.side.as_str());
+                            sharp_next = SHARP_CHECKS_SECS_LEFT.len();
+                        }
                     }
                     Some(edge) => {
                         let p_win = match edge.side { Side::Yes => edge.p_yes, Side::No => 1.0 - edge.p_yes };
