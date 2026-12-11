@@ -2,7 +2,7 @@
 
 // Every 15-minute window, newest first, in one scrolling table. A window the bot traded is
 // magenta, with one line per trade: when it bought, which way, what it paid and what it made.
-// Paper trades (the $1,000 simulated account the bot trades beside the real one) are cyan.
+// Paper trades (the $10,000 simulated account the bot trades beside the real one) are cyan.
 
 import { record, ruleOf } from '@/lib/kalshirust-scoreboard';
 import { useMemo, useState } from 'react';
@@ -115,7 +115,7 @@ function TotalBox({ pnlCents, paper }: { pnlCents: number; paper?: boolean }) {
       className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${look}`}
       title={
         paper
-          ? 'what this window’s paper trades made together on the $1,000 paper account, not real money'
+          ? 'what this window’s paper trades made together on the $10,000 paper account, not real money'
           : 'this window’s trades together, after fees'
       }
     >
@@ -510,7 +510,7 @@ export default function Ledger({
                         className={`${cell} ${line} text-right font-semibold ${paper ? 'text-sm text-vitae-cyan' : `text-base ${tone(t.pnlCents)}`}`}
                         title={
                           paper
-                            ? 'the paper trade on the $1,000 paper account, not real money'
+                            ? 'the paper trade on the $10,000 paper account, not real money'
                             : undefined
                         }
                       >

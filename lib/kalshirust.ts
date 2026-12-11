@@ -468,7 +468,7 @@ export function onRecord<T extends Pick<KalshirustEvent, 'kind' | 'created_at'>>
 export const TRADE_TARGET_CENTS = { normalCents: 20, riskCents: 300 };
 export const SNIPE_EDGE_CENTS = 3;
 /** The bot's simulated account, traded beside the real one on the same rules (SIM_BANKROLL_DOLLARS on the VPS). */
-export const PAPER_BANKROLL_CENTS = 100000;
+export const PAPER_BANKROLL_CENTS = 1000000;
 /** Client order ids of the simulated account's trades: the live rules' stakes, sized on PAPER_BANKROLL_CENTS. */
 export const PAPER_ORDER_PREFIX = 'sim-';
 
@@ -479,7 +479,7 @@ export interface PaperAccount {
   balanceCents: number;
 }
 
-/** The simulated account restarted at $1,000 here (SIM_START_TS on the VPS); older paper trades no longer count. */
+/** The simulated account restarted at $10,000 here (SIM_START_TS on the VPS); older paper trades no longer count. */
 export const PAPER_START = '2026-12-11T23:45:00Z';
 
 /** The simulated account from its trades, newest first as `summarize` returns them. */

@@ -1156,3 +1156,9 @@ past the strike, scored per contract after the fee in three periods (Nov 2-19, N
 - Late: 15 of 15 real wins. Unchanged.
 - Gap (paper): no cut was positive in every period (see Dec 9). Unchanged.
 - learn belongs to the predictions thread; Hermes and sharp rise were narrowed earlier today.
+
+## Dec 11 23:25 UTC: paper account $10,000, $100 a paper buy
+
+Owner: "Change our paper bets from $5 to $100 each time and change our balance from 1000 to 10,000". SIM_BANKROLL_DEFAULT
+10,000, SIM_STAKE_DOLLARS 100 for every paper-account buy (every rule, every stake tier, gap's and learn's fixed stakes
+too), sim daily stop 3,000. HUD PAPER_BANKROLL_CENTS 1,000,000. Real-money stakes and the rules' research records unchanged.

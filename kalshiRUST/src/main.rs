@@ -887,9 +887,12 @@ fn rules_line_safe() -> String {
 /// daily stop at SIM_DAILY_LOSS_LIMIT_DEFAULT (the live $30 scaled to the larger account). Its trades are paper (source
 /// "shadow", client order id "sim-", title "(sim: rule)"), so they never reach the live ledger, the stops or a rule's
 /// own paper record; the HUD shows them in cyan. SIM_BANKROLL_DOLLARS=0 turns it off.
-const SIM_BANKROLL_DEFAULT: f64 = 1000.0;
-const SIM_DAILY_LOSS_LIMIT_DEFAULT: f64 = 300.0;
-/// The simulated account restarts at $1,000 from here (Dec 11 23:45 UTC; owner: "Restart the bot and the hud after optimizing the rules").
+/// Dec 11 23:21 UTC, the owner: "Change our paper bets from $5 to $100 each time and change our balance from 1000 to
+/// 10,000". Every paper-account buy is SIM_STAKE_DOLLARS whatever rule or stake tier asked; the daily stop scales with it.
+const SIM_BANKROLL_DEFAULT: f64 = 10_000.0;
+const SIM_DAILY_LOSS_LIMIT_DEFAULT: f64 = 3_000.0;
+const SIM_STAKE_DOLLARS: f64 = 100.0;
+/// The simulated account restarts at $10,000 from here (Dec 11 23:45 UTC; owner: "Restart the bot and the hud after optimizing the rules").
 /// Older sim trades stay in the records but no longer count toward its balance, stop or form.
 const SIM_START_TS: i64 = 1_797_032_700;
 
@@ -937,7 +940,8 @@ async fn against_window_side(ctx: &Ctx, ticker: &str, sim: bool, side: Side) -> 
 
 /// Record a simulated-account trade of `dollars` at the edge's price. True when one was recorded.
 #[allow(clippy::too_many_arguments)]
-async fn sim_record(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, spot: f64, edge: models::Edge, dollars: f64, rule: &str, note: &str) -> bool {
+async fn sim_record(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, spot: f64, edge: models::Edge, _rule_dollars: f64, rule: &str, note: &str) -> bool {
+    let dollars = SIM_STAKE_DOLLARS;
     let count = (dollars / edge.price).floor() as u32;
     if count < 1 || !(0.01..=0.99).contains(&edge.price) {
         return false;
