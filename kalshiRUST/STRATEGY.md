@@ -1142,3 +1142,17 @@ Owner: "fix sim hermes and sim sharp-rise slot so they perform better with more 
   147 research buys Dec 7-11: kept 17 of 55 won, +$164 (+77% then -12% of the stake by half); cut 15 of 92, -$253
   (-15% then -65%). 25c+ and under 200 s left each lost in both halves. Hermes's research record and its real-money
   leg are unchanged. Since the 05:00 UTC reset its paper trades were 2 of 10, -$4.51; 6 of its 8 losses fail the new check.
+
+## Dec 11 23:20 UTC: pullback needs 1 engine sigma; the other rules checked
+
+Owner: "Optimize all of our rules based on the gathered data so we are more accurate with predicting up or down".
+Market replay of the leader at 10, 7, 5, 3 and 1.5 min left on every window Nov 2 to Dec 11, by price and engine sigmas
+past the strike, scored per contract after the fee in three periods (Nov 2-19, Nov 20-Dec 4, Dec 5-11):
+
+- 80-87c under 1 sigma lost in all three (-1 to -8c); 1 to 1.5 sigmas made +3, +9, +14c. 60-79c under 0.6 sigmas lost
+  in all three. Pullback (real and paper legs) now needs PULLBACK_MIN_ENGINE_Z = 1.0; its research record keeps every
+  entry. Its own buys agreed: under 0.6 sigmas -26% of the stake, 0.6-1 -4%, 1+ +16% (96% won).
+- Sure as built holds up: 93-95c at 1.5+ sigmas and 96-98c at 2+ were positive in every period. Unchanged.
+- Late: 15 of 15 real wins. Unchanged.
+- Gap (paper): no cut was positive in every period (see Dec 9). Unchanged.
+- learn belongs to the predictions thread; Hermes and sharp rise were narrowed earlier today.

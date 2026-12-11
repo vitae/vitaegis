@@ -863,7 +863,7 @@ fn rules_line_safe() -> String {
     };
     let live = |on: bool| if on { "live" } else { "paper" };
     format!(
-        "Pullback (last 10 min), late and sure (93c-95c at 2.0+ engine sigmas, 96c-97c at 2.0+ on the larger of hour and 15-min volatility) trade for real from a {:.0}% read, pullback's on the larger of its walk and the engine sigma; chart, the early favourite and the fitted rule are paper | Stake {} | Pullback's base stake is {:.1}% of the balance while {:.0}% of its last {} real trades won, flat under {:.0}% | {:.0} entries a window, {:.0} from a {:.0}% read | Every position holds to the close | comeback8 {} | Hermes's rule {} | Comebacks up to {:.0}% of the balance a window | Buy buttons pay up to {:.0}c over the ask",
+        "Pullback (last 10 min, 1+ engine sigma past the strike), late and sure (93c-95c at 2.0+ engine sigmas, 96c-97c at 2.0+ on the larger of hour and 15-min volatility) trade for real from a {:.0}% read, pullback's on the larger of its walk and the engine sigma; chart, the early favourite and the fitted rule are paper | Stake {} | Pullback's base stake is {:.1}% of the balance while {:.0}% of its last {} real trades won, flat under {:.0}% | {:.0} entries a window, {:.0} from a {:.0}% read | Every position holds to the close | comeback8 {} | Hermes's rule {} | Comebacks up to {:.0}% of the balance a window | Buy buttons pay up to {:.0}c over the ask",
         IDEAS_LIVE_MIN_P * 100.0,
         stake,
         FORM_HOT_SHARE * 100.0,
@@ -889,9 +889,9 @@ fn rules_line_safe() -> String {
 /// own paper record; the HUD shows them in cyan. SIM_BANKROLL_DOLLARS=0 turns it off.
 const SIM_BANKROLL_DEFAULT: f64 = 1000.0;
 const SIM_DAILY_LOSS_LIMIT_DEFAULT: f64 = 300.0;
-/// The simulated account restarts at $1,000 from here (Dec 11 05:00 UTC; owner: "clear all the hud entries and start from scratch at 7:00 pm").
+/// The simulated account restarts at $1,000 from here (Dec 11 23:45 UTC; owner: "Restart the bot and the hud after optimizing the rules").
 /// Older sim trades stay in the records but no longer count toward its balance, stop or form.
-const SIM_START_TS: i64 = 1_796_965_200;
+const SIM_START_TS: i64 = 1_797_032_700;
 
 fn is_sim(t: &paper::Trade) -> bool {
     t.client_order_id.starts_with("sim-") && t.placed_ts >= SIM_START_TS
@@ -1277,6 +1277,18 @@ fn dip_far_enough(side: Side, spot: f64, strike: f64, secs_left: f64, sigma_15m:
 fn engine_z(spot: f64, strike: f64, secs_left: f64, sigma_15m: Option<f64>) -> Option<f64> {
     let s = cautious_sigma(None, sigma_15m)?;
     (spot > 0.0 && strike > 0.0 && secs_left > 0.0).then(|| (spot / strike).ln().abs() / (s * secs_left.sqrt()))
+}
+
+/// Dec 11 (owner: "optimize all of our rules based on the gathered data so we are more accurate with predicting up or
+/// down"): pullback trades, real and paper, need BTC PULLBACK_MIN_ENGINE_Z engine sigmas past the strike. Market replay of
+/// the leader at 10, 7, 5, 3 and 1.5 min left, Nov 2 to Dec 11: at 80-87c the leader under 1 sigma lost after the fee in
+/// all three periods (-1 to -8c a contract), from 1 to 1.5 sigmas it made +3c, +9c, +14c; at 60-79c under 0.6 sigmas it
+/// lost in every period too. Pullback's own 164 later buys agree: under 0.6 sigmas -26% of the stake, 0.6-1 -4%, 1+ +16%
+/// (96% won). Its research record keeps every entry.
+const PULLBACK_MIN_ENGINE_Z: f64 = 1.0;
+
+fn pullback_far_enough(secs_left: f64, z: Option<f64>) -> bool {
+    secs_left <= PULLBACK_MAX_SECS_LEFT && z.map_or(false, |z| z >= PULLBACK_MIN_ENGINE_Z)
 }
 
 /// Dec 8, the owner: "recognize pattern signals that lead to losses and skip that trade". The first comeback rule's
@@ -3275,7 +3287,7 @@ async fn run_window(
                 st.2 += 1;
                 let detail = format!("{:.0}s left | bought at {:.0}c | {} | BTC {:+.3}% from the strike | walk {} | EV {} | entry {} this window", rem, price * 100.0, why, (spot / strike - 1.0) * 100.0, p_side.map_or("n/a".to_string(), |p| format!("{:.0}%", p * 100.0)), ev.map_or("n/a".to_string(), |e| format!("{:+.1}c", e)), st.2);
                 shadow(ctx, &ticker, strike, close_ts, spot, side, price, p_side, rule, &format!("paper {} | {}", rule, detail)).await;
-                if !(rule == "pullback" && rem > PULLBACK_MAX_SECS_LEFT) {
+                if !(rule == "pullback" && !pullback_far_enough(rem, engine_z(spot, strike, rem, ctx.vol.lock().unwrap().sigma_15m()))) {
                     mirror_live(ctx, false, &ticker, strike, close_ts, spot, side, price, p_side, rule, &format!("{} | {}", rule, detail), 1.0, &mut window_side, &mut live_spent).await;
                     mirror_live(ctx, true, &ticker, strike, close_ts, spot, side, price, p_side, rule, &format!("{} | {}", rule, detail), 1.0, &mut sim_window_side, &mut sim_spent).await;
                 }
@@ -4599,7 +4611,7 @@ mod tests {
     fn the_rules_line_says_what_the_constants_say() {
         let line = rules_line();
         assert!(line.contains("Comebacks up to 50% of the balance a window"), "{}", line);
-        assert!(line.starts_with("Pullback (last 10 min), late and sure (93c-95c at 2.0+ engine sigmas, 96c-97c at 2.0+ on the larger of hour and 15-min volatility) trade for real from a 75% read, pullback's on the larger of its walk and the engine sigma; chart, the early favourite and the fitted rule are paper | Stake x2 from a 75% read, x3 from 85%, up to 50% of the balance a window | Pullback's base stake is 6.5% of the balance while 87% of its last 30 real trades won, flat under 80% | 3 entries a window, 6 from a 85% read"), "{}", line);
+        assert!(line.starts_with("Pullback (last 10 min, 1+ engine sigma past the strike), late and sure (93c-95c at 2.0+ engine sigmas, 96c-97c at 2.0+ on the larger of hour and 15-min volatility) trade for real from a 75% read, pullback's on the larger of its walk and the engine sigma; chart, the early favourite and the fitted rule are paper | Stake x2 from a 75% read, x3 from 85%, up to 50% of the balance a window | Pullback's base stake is 6.5% of the balance while 87% of its last 30 real trades won, flat under 80% | 3 entries a window, 6 from a 85% read"), "{}", line);
         assert!(line.ends_with("Buy buttons pay up to 3c over the ask | Pullback buys asks up to 90c, down to 120 s left, BTC 0.30% past the strike, 3 more entries a window | RISK: BTC 0.25% past the strike and 6 more entries a window, same stakes"), "{}", line);
     }
 
@@ -5187,6 +5199,14 @@ mod tests {
         assert!(leader(0.87, 0.88, 50_130.0, 50_000.0, 150.0, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT, LEADER_MIN_LEAD).is_none(), "SAFE does not");
         assert!(idea_due_at(Some(985), 25.0, 0.70, Some(5.0), 1_000, None, PULLBACK_EXTRA_ENTRIES) && !idea_due_at(Some(985), 29.4, 0.70, Some(5.0), 1_000, None, PULLBACK_EXTRA_ENTRIES), "six entries under an 85% read");
         assert_eq!((risk.settle_min_pwin, risk.settle_trades, risk.early_engine, risk.sharp_slot), (safe.settle_min_pwin, safe.settle_trades, safe.early_engine, safe.sharp_slot));
+    }
+
+    #[test]
+    fn pullback_needs_one_engine_sigma_and_the_last_ten_minutes() {
+        assert!(pullback_far_enough(300.0, Some(1.0)));
+        assert!(!pullback_far_enough(300.0, Some(0.99)), "under 1 sigma lost in every period");
+        assert!(!pullback_far_enough(300.0, None), "no sigma, no trade");
+        assert!(!pullback_far_enough(PULLBACK_MAX_SECS_LEFT + 1.0, Some(2.0)));
     }
 
     #[test]
