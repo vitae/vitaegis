@@ -45,7 +45,10 @@ const SETTLE_SECOND_MIN_KNOWN: usize = 15;
 /// the status heartbeats won 20 of 54 there (-$41 at $5) and lost in each of the three periods (Nov 2-19, Nov 20-Dec 4,
 /// Dec 5-10); both of the paper account's Dec 10 sharp-rise losses were in it (47c, 41c). The 66-82c band won 171 of 213
 /// (+$70) and made money in every period, near the strike too (z under 0.3: 43 of 55, +$20), so no distance floor was added.
-const SHARP_RULES: &[(f64, f64, f64)] = &[(0.25, 0.66, 0.82)];
+/// Dec 11 (owner: "fix sim hermes and sim sharp-rise slot so they perform better with more profit and less losses"): 66-72c
+/// only. Same replay: 66-72c won 65 of 78 (83%, +$73 at $5) and made money in every period and at every check; 73-82c won
+/// 115 of 146 (79%) for +$4, flat or losing Nov 20-Dec 10. Half the trades, a third of the losses, the same profit.
+const SHARP_RULES: &[(f64, f64, f64)] = &[(0.25, 0.66, 0.72)];
 const SHARP_CHECKS_SECS_LEFT: &[f64] = &[300.0, 240.0, 180.0, 60.0];
 /// The sharp-rise rule was taken out of live trading by the owner on Dec 5 as the least profitable of three:
 /// 48 replay trades, 70.8% wins, about $0.55 a day, all of it from the second half of the test.
@@ -1087,6 +1090,18 @@ async fn comeback_rule_live(ctx: &Arc<Ctx>, sim: bool, rule: &'static str, ticke
             *window_side = Some(edge.side.as_str());
         }
     }
+}
+
+/// Dec 11 (owner: "fix sim hermes ... more profit and less losses"): the paper account's Hermes buys only at 24c or less
+/// with HERMES_SIM_MIN_SECS_LEFT or more left. Hermes's 147 research buys Dec 7-11: those won 17 of 55 (+$164) and were
+/// ahead of the rest in both halves (+77% / -12% of the stake against -15% / -65%); the rest won 15 of 92 (-$253). 25c+
+/// lost in both halves (-49%, -75%), and so did under 200 s left (-6%, -67%). The research record and the real-money leg
+/// are unchanged.
+const HERMES_SIM_MAX_PRICE: f64 = 0.24;
+const HERMES_SIM_MIN_SECS_LEFT: f64 = 200.0;
+
+fn hermes_sim_ok(price: f64, secs_left: f64) -> bool {
+    price <= HERMES_SIM_MAX_PRICE + 1e-9 && secs_left >= HERMES_SIM_MIN_SECS_LEFT
 }
 
 /// The dollars a comeback entry uses before the strong-turn multiplier: `base` (the mode's stake), or live, the larger
@@ -3219,7 +3234,9 @@ async fn run_window(
                         shadow_at(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "hermes", &note, SHADOW_DOLLARS * mult).await;
                         if HERMES_LIVE {
                             comeback_rule_live(ctx, false, "hermes", &ticker, strike, close_ts, spot, edge, p_side, note.trim_start_matches("paper "), mult, &mut window_side, &mut comeback_spent).await;
-                            comeback_rule_live(ctx, true, "hermes", &ticker, strike, close_ts, spot, edge, p_side, note.trim_start_matches("paper "), mult, &mut sim_window_side, &mut sim_comeback_spent).await;
+                            if hermes_sim_ok(edge.price, rem) {
+                                comeback_rule_live(ctx, true, "hermes", &ticker, strike, close_ts, spot, edge, p_side, note.trim_start_matches("paper "), mult, &mut sim_window_side, &mut sim_comeback_spent).await;
+                            }
                         }
                     }
                 }
@@ -5035,7 +5052,7 @@ mod tests {
         assert!(sharp_entry(0.25, 0.64, 0.65).is_none());
         assert!(sharp_entry(0.25, 0.65, 0.66).is_some());
         assert!(sharp_entry(-0.25, 0.60, 0.61).is_none(), "NO at 40c is in the dropped band");
-        assert!(sharp_entry(-0.25, 0.25, 0.26).is_some());
+        assert!(sharp_entry(-0.25, 0.30, 0.31).is_some());
     }
 
     #[test]
@@ -5085,16 +5102,16 @@ mod tests {
     }
 
     #[test]
-    fn sharp_slot_needs_a_rise_of_25c_into_66_to_82c() {
+    fn sharp_slot_needs_a_rise_of_25c_into_66_to_72c() {
         assert!(sharp_entry(0.24, 0.74, 0.75).is_none());
-        assert!(sharp_entry(0.25, 0.74, 0.75).is_some());
-        assert!(sharp_entry(-0.25, 0.25, 0.26).is_some());
+        assert!(sharp_entry(0.25, 0.71, 0.72).is_some());
+        assert!(sharp_entry(0.25, 0.72, 0.73).is_none(), "73c and up are out since Dec 11");
+        assert!(sharp_entry(-0.25, 0.28, 0.29).is_some());
         assert!(sharp_entry(0.25, 0.29, 0.30).is_none(), "the 30-49c band is out");
         assert!(sharp_entry(0.25, 0.48, 0.49).is_none());
         assert!(sharp_entry(0.25, 0.65, 0.66).is_some());
         assert!(sharp_entry(0.25, 0.64, 0.65).is_none());
-        assert!(sharp_entry(0.25, 0.81, 0.82).is_some());
-        assert!(sharp_entry(0.30, 0.82, 0.83).is_none());
+        assert!(sharp_entry(0.25, 0.81, 0.82).is_none());
         assert!(sharp_entry(-0.30, 0.10, 0.11).is_none());
     }
 
@@ -5170,6 +5187,13 @@ mod tests {
         assert!(leader(0.87, 0.88, 50_130.0, 50_000.0, 150.0, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT, LEADER_MIN_LEAD).is_none(), "SAFE does not");
         assert!(idea_due_at(Some(985), 25.0, 0.70, Some(5.0), 1_000, None, PULLBACK_EXTRA_ENTRIES) && !idea_due_at(Some(985), 29.4, 0.70, Some(5.0), 1_000, None, PULLBACK_EXTRA_ENTRIES), "six entries under an 85% read");
         assert_eq!((risk.settle_min_pwin, risk.settle_trades, risk.early_engine, risk.sharp_slot), (safe.settle_min_pwin, safe.settle_trades, safe.early_engine, safe.sharp_slot));
+    }
+
+    #[test]
+    fn the_paper_hermes_buys_only_cheap_and_early_enough() {
+        assert!(hermes_sim_ok(0.24, 200.0) && hermes_sim_ok(0.15, 600.0));
+        assert!(!hermes_sim_ok(0.25, 300.0), "25c and up lost in both halves");
+        assert!(!hermes_sim_ok(0.20, 199.0), "under 200 s left lost in both halves");
     }
 
     #[test]

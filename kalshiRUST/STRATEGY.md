@@ -1130,3 +1130,15 @@ Owner: "keep sharp rise but improve it and remove comeback8 altogether".
   a superset of what the bot takes). 30-49c: 20 of 54 won, -$41 at $5, losing in Nov 2-19, Nov 20-Dec 4 and Dec 5-10.
   66-82c: 171 of 213 (80%), +$70, positive in all three periods. Both Dec 10 paper losses were 47c and 41c. The 30-49c
   band is dropped. A distance floor was tested and not added: 66-82c entries within 0.3 sigmas won 43 of 55 (+$20).
+
+## Dec 11 23:00 UTC: paper Hermes and sharp rise narrowed
+
+Owner: "fix sim hermes and sim sharp-rise slot so they perform better with more profit and less losses".
+
+- Sharp rise (paper only) is down to 66-72c. Same heartbeat replay as Dec 10: 66-72c won 65 of 78 (83%, +$73 at $5),
+  positive in every period (Nov 2-19, Nov 20-Dec 4, Dec 5-10) and at every check. 73-82c won 115 of 146 (79%), +$4,
+  flat or losing after Nov 19. The band was picked on the same data it was scored on, so expect less.
+- Hermes on the $1,000 paper account now buys only at 24c or less with 200 s or more left (`hermes_sim_ok`). From its
+  147 research buys Dec 7-11: kept 17 of 55 won, +$164 (+77% then -12% of the stake by half); cut 15 of 92, -$253
+  (-15% then -65%). 25c+ and under 200 s left each lost in both halves. Hermes's research record and its real-money
+  leg are unchanged. Since the 05:00 UTC reset its paper trades were 2 of 10, -$4.51; 6 of its 8 losses fail the new check.
