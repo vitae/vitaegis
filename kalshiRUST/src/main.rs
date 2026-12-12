@@ -938,12 +938,27 @@ async fn against_window_side(ctx: &Ctx, ticker: &str, sim: bool, side: Side) -> 
     b.window_side(ticker, sim).filter(|w| *w != side.as_str()).map(str::to_string)
 }
 
+/// Dec 12, owner "Yes" to skipping paper entries within $25 of the strike with more than 5 minutes left, then "Apply
+/// those rules to Live as well": there the price is right only about 59% of the time (Dec 10-12, 182 windows) and
+/// nothing we log predicts it better. Checked in sim_record, enter and rest_fav; hand orders from the HUD are not.
+const NEAR_STRIKE_DOLLARS: f64 = 25.0;
+const NEAR_STRIKE_SECS_LEFT: i64 = 300;
+
+fn near_strike_skip(spot: f64, strike: f64, secs_left: i64) -> bool {
+    spot > 0.0 && strike > 0.0 && (spot - strike).abs() < NEAR_STRIKE_DOLLARS && secs_left > NEAR_STRIKE_SECS_LEFT
+}
+
 /// Record a simulated-account trade of `dollars` at the edge's price. True when one was recorded.
 #[allow(clippy::too_many_arguments)]
 async fn sim_record(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, spot: f64, edge: models::Edge, _rule_dollars: f64, rule: &str, note: &str) -> bool {
     let dollars = SIM_STAKE_DOLLARS;
     let count = (dollars / edge.price).floor() as u32;
     if count < 1 || !(0.01..=0.99).contains(&edge.price) {
+        return false;
+    }
+    let secs_left = close_ts - chrono::Utc::now().timestamp();
+    if near_strike_skip(spot, strike, secs_left) {
+        println!("[SIM] {} | {} {} @ {:.0}c skipped: BTC ${:.0} from the strike with {}s left", ticker, rule, edge.side.as_str().to_uppercase(), edge.price * 100.0, (spot - strike).abs(), secs_left);
         return false;
     }
     if let Some(held) = against_window_side(ctx, ticker, true, edge.side).await {
@@ -3791,6 +3806,10 @@ async fn enter(
     if ctx.is_live() && cashed_out(ticker) {
         return false;
     }
+    if near_strike_skip(spot, strike, close_ts - now) {
+        println!("[SIGNAL] {} | {} {} @ {:.1}c skipped: BTC ${:.0} from the strike with {}s left", ticker, tag, edge.side.as_str().to_uppercase(), edge.price * 100.0, (spot - strike).abs(), close_ts - now);
+        return false;
+    }
     if let Some(held) = against_window_side(ctx, ticker, false, edge.side).await {
         println!("[SIGNAL] {} | {} {} @ {:.1}c skipped: this window already bet {}", ticker, tag, edge.side.as_str().to_uppercase(), edge.price * 100.0, held.to_uppercase());
         return false;
@@ -4308,6 +4327,10 @@ async fn rest_fav(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, spot
         return false;
     }
     let placed_ts = chrono::Utc::now().timestamp();
+    if near_strike_skip(spot, strike, close_ts - placed_ts) {
+        println!("[SIGNAL] {} | fav bid skipped: BTC ${:.0} from the strike with {}s left", ticker, (spot - strike).abs(), close_ts - placed_ts);
+        return false;
+    }
     let count = (dollars / edge.price).floor() as u32;
     let client_order_id = format!("fav-{}-{}", ticker, chrono::Utc::now().timestamp_millis());
     println!("[SIGNAL] {} | rest a bid for {} x{} @ {:.1}c (${:.2}) | edge {:+.2}c | {} | {}", ticker, edge.side.as_str().to_uppercase(), count, edge.price * 100.0, count as f64 * edge.price, edge.cents, note, ctx.mode_label());
@@ -4945,6 +4968,10 @@ mod tests {
 
     #[test]
     fn the_gap_rule_buys_a_favourite_8c_under_the_model_pulled_halfway_to_the_market() {
+        assert!(near_strike_skip(50_010.0, 50_000.0, 301));
+        assert!(!near_strike_skip(50_010.0, 50_000.0, 300));
+        assert!(!near_strike_skip(50_025.0, 50_000.0, 600));
+        assert!(near_strike_skip(49_976.0, 50_000.0, 600));
         let e = learn_entry(0.70, 0.59, 0.60).unwrap();
         assert_eq!((e.side, e.price), (Side::Yes, 0.60));
         assert!(learn_entry(0.66, 0.59, 0.60).is_none(), "6c over the ask is under 5c after the fee");

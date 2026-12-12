@@ -1173,3 +1173,11 @@ now buys only there (and with 200 s+ left). Real-money Hermes and its research r
 to 02:45 UTC with the restart.
 
 Dec 12 03:04 UTC: the owner chose "Same rule for real money", so real-money Hermes also buys only at 15-19c and 0.3-0.6 sigmas with 200 s+ left.
+
+## Dec 12: no entries near the strike with time left
+
+Owner "Yes" to skipping paper entries within $25 of the strike with more than 5 minutes left, then "Apply those rules
+to Live as well". Dec 10-12 (182 windows, 30 s marks): within $25 of the strike Kalshi's price called the side right
+59% of the time and the learning model 56%; none of the logged order-flow data predicted it better. Checked in
+`sim_record` (paper), `enter` and `rest_fav` (real money); hand orders from the HUD are not touched. Over the last
+10 days no real-money bot trade was placed in that zone (11 hand orders were, all lost, -$50.57).
