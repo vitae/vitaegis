@@ -892,9 +892,9 @@ fn rules_line_safe() -> String {
 const SIM_BANKROLL_DEFAULT: f64 = 10_000.0;
 const SIM_DAILY_LOSS_LIMIT_DEFAULT: f64 = 3_000.0;
 const SIM_STAKE_DOLLARS: f64 = 100.0;
-/// The simulated account restarts at $10,000 from here (Dec 11 23:45 UTC; owner: "Restart the bot and the hud after optimizing the rules").
+/// The simulated account restarts at $10,000 from here (Dec 12 02:45 UTC; owner: "Restart the bot and the hud").
 /// Older sim trades stay in the records but no longer count toward its balance, stop or form.
-const SIM_START_TS: i64 = 1_797_032_700;
+const SIM_START_TS: i64 = 1_797_043_500;
 
 fn is_sim(t: &paper::Trade) -> bool {
     t.client_order_id.starts_with("sim-") && t.placed_ts >= SIM_START_TS
@@ -1101,11 +1101,22 @@ async fn comeback_rule_live(ctx: &Arc<Ctx>, sim: bool, rule: &'static str, ticke
 /// ahead of the rest in both halves (+77% / -12% of the stake against -15% / -65%); the rest won 15 of 92 (-$253). 25c+
 /// lost in both halves (-49%, -75%), and so did under 200 s left (-6%, -67%). The research record and the real-money leg
 /// are unchanged.
-const HERMES_SIM_MAX_PRICE: f64 = 0.24;
+/// Dec 12 (owner: "test the Hermes on paper and adjust and optimize it"): Hermes's own "chart gives it" estimate is not
+/// calibrated. Over 173 settled Hermes buys it said 32% on average and 22% won; at 40%+ it said, 19% won. Market replay of the
+/// trailing side at 10c to 29c with 3 to 6 minutes left (Nov 2 to Dec 11, three periods) found one cell ahead after the fee
+/// in every period: 15c to 19c with BTC 0.3 to 0.6 engine sigmas from the strike (+2.6c, +5.0c, +7.2c a contract). Hermes's
+/// own buys there won 8 of 20 (+96% of the stake); everywhere else 27 of 149 (-26% to -77%). The paper account's Hermes buys
+/// only there now.
+const HERMES_SIM_MIN_PRICE: f64 = 0.15;
+const HERMES_SIM_MAX_PRICE: f64 = 0.19;
 const HERMES_SIM_MIN_SECS_LEFT: f64 = 200.0;
+const HERMES_SIM_MIN_Z: f64 = 0.3;
+const HERMES_SIM_MAX_Z: f64 = 0.6;
 
-fn hermes_sim_ok(price: f64, secs_left: f64) -> bool {
-    price <= HERMES_SIM_MAX_PRICE + 1e-9 && secs_left >= HERMES_SIM_MIN_SECS_LEFT
+fn hermes_sim_ok(price: f64, secs_left: f64, z: Option<f64>) -> bool {
+    (HERMES_SIM_MIN_PRICE - 1e-9..=HERMES_SIM_MAX_PRICE + 1e-9).contains(&price)
+        && secs_left >= HERMES_SIM_MIN_SECS_LEFT
+        && z.map_or(false, |z| (HERMES_SIM_MIN_Z..HERMES_SIM_MAX_Z).contains(&z))
 }
 
 /// The dollars a comeback entry uses before the strong-turn multiplier: `base` (the mode's stake), or live, the larger
@@ -3250,7 +3261,7 @@ async fn run_window(
                         shadow_at(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "hermes", &note, SHADOW_DOLLARS * mult).await;
                         if HERMES_LIVE {
                             comeback_rule_live(ctx, false, "hermes", &ticker, strike, close_ts, spot, edge, p_side, note.trim_start_matches("paper "), mult, &mut window_side, &mut comeback_spent).await;
-                            if hermes_sim_ok(edge.price, rem) {
+                            if hermes_sim_ok(edge.price, rem, engine_z(spot, strike, rem, ctx.vol.lock().unwrap().sigma_15m())) {
                                 comeback_rule_live(ctx, true, "hermes", &ticker, strike, close_ts, spot, edge, p_side, note.trim_start_matches("paper "), mult, &mut sim_window_side, &mut sim_comeback_spent).await;
                             }
                         }
@@ -5215,9 +5226,10 @@ mod tests {
 
     #[test]
     fn the_paper_hermes_buys_only_cheap_and_early_enough() {
-        assert!(hermes_sim_ok(0.24, 200.0) && hermes_sim_ok(0.15, 600.0));
-        assert!(!hermes_sim_ok(0.25, 300.0), "25c and up lost in both halves");
-        assert!(!hermes_sim_ok(0.20, 199.0), "under 200 s left lost in both halves");
+        assert!(hermes_sim_ok(0.15, 200.0, Some(0.3)) && hermes_sim_ok(0.19, 600.0, Some(0.59)));
+        assert!(!hermes_sim_ok(0.20, 300.0, Some(0.4)) && !hermes_sim_ok(0.14, 300.0, Some(0.4)), "15c to 19c only");
+        assert!(!hermes_sim_ok(0.17, 300.0, Some(0.29)) && !hermes_sim_ok(0.17, 300.0, Some(0.6)) && !hermes_sim_ok(0.17, 300.0, None), "0.3 to 0.6 sigmas");
+        assert!(!hermes_sim_ok(0.17, 199.0, Some(0.4)), "under 200 s left lost in both halves");
     }
 
     #[test]

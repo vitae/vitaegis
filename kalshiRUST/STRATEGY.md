@@ -1162,3 +1162,12 @@ past the strike, scored per contract after the fee in three periods (Nov 2-19, N
 Owner: "Change our paper bets from $5 to $100 each time and change our balance from 1000 to 10,000". SIM_BANKROLL_DEFAULT
 10,000, SIM_STAKE_DOLLARS 100 for every paper-account buy (every rule, every stake tier, gap's and learn's fixed stakes
 too), sim daily stop 3,000. HUD PAPER_BANKROLL_CENTS 1,000,000. Real-money stakes and the rules' research records unchanged.
+
+## Dec 12 02:35 UTC: paper Hermes only at 15-19c, 0.3-0.6 sigmas
+
+Owner: "test the Hermes on paper and adjust and optimize it". Hermes's "chart gives it" estimate was not calibrated: 173
+settled buys, 32% estimated, 22% won; the 40%+ estimates won 19%. Market replay of the trailing side at 10-29c with 3-6
+min left found one cell ahead after the fee in all three periods: 15-19c at 0.3-0.6 engine sigmas (+2.6, +5.0, +7.2c a
+contract). Hermes's own buys there: 8 of 20 won (+96% of the stake); the rest 27 of 149. The paper account's Hermes
+now buys only there (and with 200 s+ left). Real-money Hermes and its research record are unchanged. Paper/HUD reset
+to 02:45 UTC with the restart.
