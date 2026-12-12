@@ -23,10 +23,14 @@ export const GAP = {
 
 const takerFee = (p: number) => 0.07 * p * (1 - p);
 
-/** The rule a trade came from: the bot's note up to its first " |", without "paper " or " rule". */
+/** The rule a trade came from: the bot's note up to its first " |", without "paper " or " rule"; the learning model's
+ * paper buys show as "sim 1", "sim 2" and "sim 3" (owner, Dec 12). */
 export function ruleOf(t: Pick<Trade, 'note' | 'slot'>): string {
   const head = (t.note ?? '').split(' |')[0].trim().toLowerCase();
-  const rule = head.replace(/^paper\s+/, '').replace(/\s+rule$/, '');
+  const rule = head
+    .replace(/^paper\s+/, '')
+    .replace(/\s+rule$/, '')
+    .replace(/^sim learning model buy (\d+)$/, 'sim $1');
   return rule || t.slot;
 }
 
