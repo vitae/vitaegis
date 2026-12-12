@@ -8,6 +8,7 @@ import {
   record,
   ruleBoard,
   ruleOf,
+  winProfitCents,
 } from './kalshirust-scoreboard';
 
 const trade = (over: Partial<Trade>): Trade =>
@@ -110,5 +111,13 @@ describe('headToHead', () => {
       disagreed: 2,
       chartWonDisagreements: 2,
     });
+  });
+});
+
+describe('winProfitCents', () => {
+  it('is the payout if the bet wins, less stake and fee', () => {
+    expect(winProfitCents({ count: 156, costCents: 10140, feeCents: 249 })).toBe(5211);
+    expect(winProfitCents({ count: 5, costCents: 450, feeCents: 4 })).toBe(46);
+    expect(winProfitCents({ count: null, costCents: 0, feeCents: 0 })).toBeNull();
   });
 });

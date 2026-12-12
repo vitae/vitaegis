@@ -34,6 +34,12 @@ export function ruleOf(t: Pick<Trade, 'note' | 'slot'>): string {
   return rule || t.slot;
 }
 
+/** What a bet makes if its side wins: $1 a contract, less the stake and Kalshi's fee. Null without a count. */
+export function winProfitCents(t: Pick<Trade, 'count' | 'costCents' | 'feeCents'>): number | null {
+  if (!t.count) return null;
+  return t.count * 100 - (t.costCents ?? 0) - (t.feeCents ?? 0);
+}
+
 export interface TradeRecord {
   trades: number;
   open: number;

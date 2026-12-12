@@ -34,6 +34,7 @@ import {
   record,
   ruleBoard,
   ruleOf,
+  winProfitCents,
   within,
   type GapRead,
   type HeadToHead,
@@ -394,8 +395,8 @@ function Score({
   const liveOpen = liveTrades
     .filter((t) => t.settledAt == null)
     .reduce((a, t) => a + (t.costCents ?? 0) + (t.feeCents ?? 0), 0);
-  const liveExpect = expectedOpen(liveTrades, status);
-  const paperExpect = expectedOpen(paperTrades, status);
+  const liveExpect = expectedOpen(liveTrades);
+  const paperExpect = expectedOpen(paperTrades);
 
   return (
     <section id="score" aria-label="Score" className="mt-6 scroll-mt-20 space-y-3">
@@ -418,7 +419,7 @@ function Score({
               {liveOpen > 0 && liveExpect != null ? (
                 <span className="text-vitae-green">
                   {' '}
-                  · expected earnings {signedDollars(liveExpect)}
+                  · expected earnings {signedDollars(liveExpect)} if all win
                 </span>
               ) : null}
             </p>
@@ -464,7 +465,7 @@ function Score({
               {paperAll.open > 0 && paperExpect != null ? (
                 <span className="text-vitae-cyan">
                   {' '}
-                  · expected earnings {signedDollars(paperExpect)}
+                  · expected earnings {signedDollars(paperExpect)} if all win
                 </span>
               ) : null}
             </p>
@@ -476,21 +477,10 @@ function Score({
   );
 }
 
-function expectedOf(t: Trade, status: Summary['status']): number | null {
-  if (!t.side || !t.count) return null;
-  const mid =
-    t.ticker === status?.ticker && status?.yes_bid_cents != null && status.yes_ask_cents != null
-      ? (status.yes_bid_cents + status.yes_ask_cents) / 200
-      : null;
-  const chance =
-    mid != null ? (t.side === 'yes' ? mid : 1 - mid) : (t.pWin ?? (t.priceCents ?? 0) / 100);
-  return Math.round(chance * t.count * 100 - (t.costCents ?? 0) - (t.feeCents ?? 0));
-}
-
-function expectedOpen(trades: Trade[], status: Summary['status']): number | null {
+function expectedOpen(trades: Trade[]): number | null {
   const open = trades.filter((t) => t.settledAt == null && t.side && t.count);
   if (open.length === 0) return null;
-  return open.reduce((sum, t) => sum + (expectedOf(t, status) ?? 0), 0);
+  return open.reduce((sum, t) => sum + (winProfitCents(t) ?? 0), 0);
 }
 
 function AccountRow({
@@ -1049,7 +1039,7 @@ function TradeList({
                 <Th>Actual</Th>
                 <Th right>Price</Th>
                 <Th right>Stake</Th>
-                <Th right>Expected earnings</Th>
+                <Th right>Expected earnings (if it wins)</Th>
                 <Th right>Result</Th>
                 <Th right>P&amp;L</Th>
               </tr>
@@ -1117,7 +1107,7 @@ function TradeList({
                     </Td>
                     <Td right className={t.live ? 'text-vitae-green' : CYAN}>
                       {(() => {
-                        const e = expectedOf(t, status);
+                        const e = winProfitCents(t);
                         return e == null ? '—' : signedDollars(e);
                       })()}
                     </Td>
