@@ -1,7 +1,7 @@
 'use client';
 
 // Bitcoin from Coinbase, tick by tick, laid over Kalshi's 15-minute windows: each window's strike,
-// its result, the market's UP price beneath, and a magenta marker wherever the bot bought.
+// its result, the market's UP price beneath, and a marker at every buy: bot real money green, paper cyan, hand bets magenta.
 
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
@@ -20,6 +20,7 @@ import { useCoinbaseTicker } from '../kalshi/useFeeds';
 import kalshiStyles from '../kalshi/kalshi.module.css';
 
 const CYAN = '#00ffff';
+const GREEN = '#00ff00';
 import BuyPanel from './BuyPanel';
 import { useKalshiBook } from './useKalshiBook';
 import {
@@ -661,7 +662,7 @@ export default function LiveChart({
               const tip = upSide ? my - 16 : my + 16;
               const base = upSide ? my - 4 : my + 4;
               const paid = t.priceCents == null ? null : upSide ? t.priceCents : 100 - t.priceCents;
-              const color = t.live ? MAGENTA : CYAN;
+              const color = t.source === 'manual' ? MAGENTA : t.live ? GREEN : CYAN;
               return (
                 <g key={t.id}>
                   <line
@@ -780,7 +781,7 @@ export default function LiveChart({
 
         {view && hover != null && hovered?.sample && (
           <div
-            className={`pointer-events-none absolute top-10 w-52 rounded-lg border bg-black/90 px-3 py-2 text-xs backdrop-blur ${hovered.trade ? (hovered.trade.live ? 'border-vitae-magenta' : 'border-vitae-cyan') : 'border-white/15'}`}
+            className={`pointer-events-none absolute top-10 w-52 rounded-lg border bg-black/90 px-3 py-2 text-xs backdrop-blur ${hovered.trade ? (hovered.trade.source === 'manual' ? 'border-vitae-magenta' : hovered.trade.live ? 'border-vitae-green' : 'border-vitae-cyan') : 'border-white/15'}`}
             style={{
               left: `min(max(${(view.x(hover) / W) * 100}% + 12px, 0%), calc(100% - 13.5rem))`,
             }}
@@ -815,9 +816,13 @@ export default function LiveChart({
             )}
             {hovered.trade && (
               <p
-                className={`mt-1.5 border-t pt-1.5 ${hovered.trade.live ? 'border-vitae-magenta/40 text-vitae-magenta' : 'border-vitae-cyan/40 text-vitae-cyan'}`}
+                className={`mt-1.5 border-t pt-1.5 ${hovered.trade.source === 'manual' ? 'border-vitae-magenta/40 text-vitae-magenta' : hovered.trade.live ? 'border-vitae-green/40 text-vitae-green' : 'border-vitae-cyan/40 text-vitae-cyan'}`}
               >
-                {hovered.trade.live ? 'Real money: bought' : 'Paper: bought'}{' '}
+                {hovered.trade.source === 'manual'
+                  ? 'Your hand bet: bought'
+                  : hovered.trade.live
+                    ? 'Real money: bought'
+                    : 'Paper: bought'}{' '}
                 {sideLabel(hovered.trade.side, hovered.trade.ticker)} at{' '}
                 {cents(hovered.trade.priceCents)} ×{hovered.trade.count ?? '—'} ·{' '}
                 {clockSeconds(Date.parse(hovered.trade.at))}
@@ -862,10 +867,16 @@ export default function LiveChart({
           Strike of each window: above it UP wins
         </li>
         <li>
+          <span className="mr-1.5 text-vitae-green" aria-hidden>
+            ▲▼
+          </span>
+          Bot real money buy, UP or DOWN, with the time
+        </li>
+        <li>
           <span className="mr-1.5 text-vitae-magenta" aria-hidden>
             ▲▼
           </span>
-          Real money buy, UP or DOWN, with the time
+          <span className="text-vitae-magenta">Your hand bet</span>, UP or DOWN, with the time
         </li>
         <li>
           <span className="mr-1.5 text-vitae-cyan" aria-hidden>

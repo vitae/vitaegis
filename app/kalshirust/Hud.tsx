@@ -166,6 +166,10 @@ export default function Hud() {
     () => (data?.trades ?? []).filter((t) => t.live && t.source !== 'manual'),
     [data],
   );
+  const handTrades = useMemo(
+    () => (data?.trades ?? []).filter((t) => t.source === 'manual'),
+    [data],
+  );
   const ledger = useMemo(
     () => (data ? ledgerRows(data.windows.rows, [...liveTrades, ...paperTrades]) : []),
     [data, liveTrades, paperTrades],
@@ -299,13 +303,15 @@ export default function Hud() {
               title="Trades"
               note={
                 <>
-                  Every bot trade, newest first. <Paper>Paper trades are cyan</Paper>; live trades
-                  are white. Your own hand bets on Kalshi are left out.
+                  Every trade, newest first. <Paper>Paper trades are cyan</Paper>;{' '}
+                  <span className="text-vitae-green">the bot&apos;s live trades are green</span>;{' '}
+                  <span className="text-vitae-magenta">your own hand bets are magenta</span> and
+                  stay out of the bot&apos;s totals.
                 </>
               }
             >
               <TradeList
-                trades={[...paperTrades, ...liveTrades]}
+                trades={[...paperTrades, ...liveTrades, ...handTrades]}
                 ledger={ledger}
                 status={status}
                 now={now}
@@ -965,12 +971,16 @@ function Bar({
 // 04 Trades and 05 Rules
 // ---------------------------------------------------------------------------
 
-type Filter = 'all' | 'paper' | 'live' | 'gap';
-/** Each filter's look when on and off: live green, paper cyan, gap rule yellow. */
+type Filter = 'all' | 'paper' | 'live' | 'hand' | 'gap';
+/** Each filter's look when on and off: live green, paper cyan, hand bets magenta, gap rule yellow. */
 const CHIP: Record<Filter, [string, string]> = {
   all: ['bg-white/10 text-white', 'text-white/60 hover:text-white'],
   live: ['bg-vitae-green/15 text-vitae-green', 'text-vitae-green/70 hover:text-vitae-green'],
   paper: ['bg-vitae-cyan/15 text-vitae-cyan', 'text-vitae-cyan/70 hover:text-vitae-cyan'],
+  hand: [
+    'bg-vitae-magenta/15 text-vitae-magenta',
+    'text-vitae-magenta/70 hover:text-vitae-magenta',
+  ],
   gap: ['bg-vitae-yellow/15 text-vitae-yellow', 'text-vitae-yellow/70 hover:text-vitae-yellow'],
 };
 const FILTERS: Record<Filter, string> = {
@@ -978,6 +988,7 @@ const FILTERS: Record<Filter, string> = {
   gap: 'Gap Rule',
   paper: 'Paper',
   live: 'Live',
+  hand: 'Hand bets',
 };
 
 function TradeList({
@@ -998,17 +1009,19 @@ function TradeList({
       filter === 'paper'
         ? !t.live
         : filter === 'live'
-          ? t.live
-          : filter === 'gap'
-            ? ruleOf(t) === 'gap'
-            : true,
+          ? t.live && t.source !== 'manual'
+          : filter === 'hand'
+            ? t.source === 'manual'
+            : filter === 'gap'
+              ? ruleOf(t) === 'gap'
+              : true,
     )
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
     .slice(0, TRADE_ROWS);
   return (
     <div className="glass-panel overflow-hidden rounded-2xl">
       <div className="flex flex-wrap gap-1 border-b border-white/10 p-3 text-[11px] uppercase tracking-[0.18em]">
-        {(['all', 'live', 'paper', 'gap'] as Filter[]).map((f) => (
+        {(['all', 'live', 'paper', 'hand', 'gap'] as Filter[]).map((f) => (
           <button
             key={f}
             type="button"
@@ -1047,6 +1060,8 @@ function TradeList({
             <tbody>
               {rows.map((t) => {
                 const won = t.pnlCents != null ? t.pnlCents > 0 : null;
+                const hand = t.source === 'manual';
+                const color = hand ? 'text-vitae-magenta' : t.live ? 'text-vitae-green' : CYAN;
                 const left = t.closeTime
                   ? Math.round((Date.parse(t.closeTime) - now) / 1000)
                   : null;
@@ -1056,10 +1071,10 @@ function TradeList({
                     <Td>
                       <TickerLink ticker={t.ticker} />
                     </Td>
-                    <Td className={t.live ? 'text-white' : CYAN}>
-                      {ruleOf(t)}
+                    <Td className={color}>
+                      {hand ? 'hand bet' : ruleOf(t)}
                       <span className="ml-2 text-[10px] uppercase tracking-[0.15em] opacity-60">
-                        {t.live ? 'live' : 'paper'}
+                        {hand ? 'yours' : t.live ? 'live' : 'paper'}
                       </span>
                     </Td>
                     {(() => {
@@ -1102,10 +1117,10 @@ function TradeList({
                         : `${t.result === 'yes' ? '▲ ' : '▼ '}${upDown(t.result)}`}
                     </Td>
                     <Td right>{t.priceCents != null ? `${t.priceCents}¢` : '—'}</Td>
-                    <Td right className={t.live ? '' : CYAN}>
+                    <Td right className={color}>
                       {dollars((t.costCents ?? 0) + (t.feeCents ?? 0))}
                     </Td>
-                    <Td right className={t.live ? 'text-vitae-green' : CYAN}>
+                    <Td right className={color}>
                       {(() => {
                         const e = winProfitCents(t);
                         return e == null ? '—' : signedDollars(e);
