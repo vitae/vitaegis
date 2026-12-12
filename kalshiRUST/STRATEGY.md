@@ -1181,3 +1181,12 @@ to Live as well". Dec 10-12 (182 windows, 30 s marks): within $25 of the strike 
 59% of the time and the learning model 56%; none of the logged order-flow data predicted it better. Checked in
 `sim_record` (paper), `enter` and `rest_fav` (real money); hand orders from the HUD are not touched. Over the last
 10 days no real-money bot trade was placed in that zone (11 hand orders were, all lost, -$50.57).
+
+## Dec 12: paper rule "final", the last 45 seconds
+
+Owner chose "Yes, paper only". Kalshi settles on the average of the last 60 one-second BRTI prints, so with 30 s left
+half of it is known: over 188 windows (Dec 10-12) the settlement engine's projection was off by a median $1.10 at 30 s
+and $0.10 at 10 s, against $8 at one minute and $45 at ten. In the 21 windows that settled within $10 of the strike
+its side won 90% at 30-45 s left and 100% at 10 s, Kalshi's favourite 81%. Rule "final", simulated account only,
+once a window, 10 to 45 s left: buy the side the projection is on when it is $2 or more past the strike, that side
+asks 90c or less, and the engine's chance beats ask plus fee by 5c. Small sample; real fills at the end are the test.

@@ -184,6 +184,16 @@ const LEARN_STAKE_DOLLARS: f64 = 10.0;
 /// window when it is really sure". After the first buy the learning model buys the same side again only when its edge
 /// beats every earlier buy's by LEARN_REBUY_STEP more (a better moment than the last), at least LEARN_REBUY_GAP_SECS
 /// later, up to LEARN_MAX_BUYS a window. Each buy is $10; the Dec 9 paper loss came from rebuys sized on the balance.
+/// Paper rule "final" (Dec 12): in the last FINAL_MAX_SECS_LEFT to FINAL_MIN_SECS_LEFT seconds the settlement
+/// engine knows most of the 60 one-second prints Kalshi averages. Dec 10-12, in the 21 windows that settled within $10
+/// of the strike, its side won 90% at 30-45 s left and 100% at 10 s against Kalshi's favourite's 81%. It buys the side
+/// the engine projects, once a window, when that side asks FINAL_MAX_PRICE or less, the projection is FINAL_MIN_DOLLARS
+/// or more past the strike, and the engine's chance beats the ask and fee by FINAL_MIN_EDGE. Simulated account only.
+const FINAL_MIN_SECS_LEFT: f64 = 10.0;
+const FINAL_MAX_SECS_LEFT: f64 = 45.0;
+const FINAL_MAX_PRICE: f64 = 0.90;
+const FINAL_MIN_DOLLARS: f64 = 2.0;
+const FINAL_MIN_EDGE: f64 = 0.05;
 const LEARN_MAX_BUYS: u32 = 3;
 const LEARN_REBUY_STEP: f64 = 0.03;
 const LEARN_REBUY_GAP_SECS: i64 = 30;
@@ -1424,6 +1434,18 @@ fn learn_entry(p_up: f64, yes_bid: f64, yes_ask: f64) -> Option<models::Edge> {
         return None;
     };
     Some(models::Edge { side, price, cents: models::ev_cents(p_up, side, price), p_yes: p_up })
+}
+
+/// What the final rule buys: the side the settlement estimate `mean` is on, at its ask, when the edge holds.
+fn final_entry(mean: f64, p_yes: f64, strike: f64, yes_bid: f64, yes_ask: f64) -> Option<models::Edge> {
+    if (mean - strike).abs() < FINAL_MIN_DOLLARS {
+        return None;
+    }
+    let (side, price, p_side) = if mean >= strike { (Side::Yes, yes_ask, p_yes) } else { (Side::No, 1.0 - yes_bid, 1.0 - p_yes) };
+    if !(0.05..=FINAL_MAX_PRICE + 1e-9).contains(&price) || p_side - price - 0.07 * price * (1.0 - price) < FINAL_MIN_EDGE - 1e-9 {
+        return None;
+    }
+    Some(models::Edge { side, price, cents: models::ev_cents(p_yes, side, price), p_yes })
 }
 
 /// The learning model's edge on a buy: its chance for the side less the price and the taker fee.
@@ -2944,6 +2966,7 @@ async fn run_window(
     let mut learn_samples: Vec<online::Sample> = Vec::new();
     let mut learn_last = 0i64;
     let mut learn_buys = 0u32;
+    let mut final_done = false;
     let mut learn_best = 0.0_f64;
     let mut learn_side: Option<Side> = None;
     let mut learn_last_buy = 0i64;
@@ -3541,6 +3564,14 @@ async fn run_window(
                     if rem <= mark as f64 {
                         calib.push((rem as i64, est.mean, est.sd, est.p_yes, a_p));
                         calib_marks.remove(0);
+                    }
+                }
+                if !final_done && leg_on(ctx, true) && (FINAL_MIN_SECS_LEFT..=FINAL_MAX_SECS_LEFT).contains(&rem) {
+                    if let Some(fe) = yes_bid.zip(yes_ask).and_then(|(bid, ask)| final_entry(est.mean, est.p_yes, strike, bid, ask)) {
+                        final_done = true;
+                        let note = format!("final rule | {:.0}s left | settlement projected {:.2} ({:+.2} from the strike, known {}/60 prints) | engine {:.1}% against an ask of {:.0}c",
+                            rem, est.mean, est.mean - strike, est.known_prints, match fe.side { Side::Yes => est.p_yes, Side::No => 1.0 - est.p_yes } * 100.0, fe.price * 100.0);
+                        sim_record(ctx, &ticker, strike, close_ts, spot, fe, SIM_STAKE_DOLLARS, "final", &note).await;
                     }
                 }
                 let edge = best_edge(est.p_yes, yes_ask, no_ask).filter(|e| e.price >= 0.05 && e.price <= mode.max_price);
@@ -4968,6 +4999,13 @@ mod tests {
 
     #[test]
     fn the_gap_rule_buys_a_favourite_8c_under_the_model_pulled_halfway_to_the_market() {
+        let e = final_entry(50_004.0, 0.97, 50_000.0, 0.80, 0.82).unwrap();
+        assert_eq!((e.side, e.price), (Side::Yes, 0.82));
+        let e = final_entry(49_990.0, 0.02, 50_000.0, 0.15, 0.17).unwrap();
+        assert_eq!((e.side, e.price), (Side::No, 0.85));
+        assert!(final_entry(50_001.0, 0.90, 50_000.0, 0.60, 0.62).is_none(), "under $2 past the strike");
+        assert!(final_entry(50_010.0, 0.99, 50_000.0, 0.93, 0.95).is_none(), "95c is over the cap");
+        assert!(final_entry(50_005.0, 0.85, 50_000.0, 0.80, 0.82).is_none(), "3c is under the edge");
         assert!(near_strike_skip(50_010.0, 50_000.0, 301));
         assert!(!near_strike_skip(50_010.0, 50_000.0, 300));
         assert!(!near_strike_skip(50_025.0, 50_000.0, 600));
