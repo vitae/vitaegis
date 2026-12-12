@@ -1171,3 +1171,5 @@ min left found one cell ahead after the fee in all three periods: 15-19c at 0.3-
 contract). Hermes's own buys there: 8 of 20 won (+96% of the stake); the rest 27 of 149. The paper account's Hermes
 now buys only there (and with 200 s+ left). Real-money Hermes and its research record are unchanged. Paper/HUD reset
 to 02:45 UTC with the restart.
+
+Dec 12 03:04 UTC: the owner chose "Same rule for real money", so real-money Hermes also buys only at 15-19c and 0.3-0.6 sigmas with 200 s+ left.

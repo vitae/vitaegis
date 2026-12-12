@@ -1106,7 +1106,7 @@ async fn comeback_rule_live(ctx: &Arc<Ctx>, sim: bool, rule: &'static str, ticke
 /// trailing side at 10c to 29c with 3 to 6 minutes left (Nov 2 to Dec 11, three periods) found one cell ahead after the fee
 /// in every period: 15c to 19c with BTC 0.3 to 0.6 engine sigmas from the strike (+2.6c, +5.0c, +7.2c a contract). Hermes's
 /// own buys there won 8 of 20 (+96% of the stake); everywhere else 27 of 149 (-26% to -77%). The paper account's Hermes buys
-/// only there now.
+/// only there now, and from Dec 12 03:04 UTC the real-money leg too (owner chose "Same rule for real money").
 const HERMES_SIM_MIN_PRICE: f64 = 0.15;
 const HERMES_SIM_MAX_PRICE: f64 = 0.19;
 const HERMES_SIM_MIN_SECS_LEFT: f64 = 200.0;
@@ -3260,8 +3260,8 @@ async fn run_window(
                         let note = format!("paper hermes | tune {} | {:.0}s left | chart gives it {:.0}% against an ask of {:.0}c | BTC {:+.3}% from the strike, turned {:+.3}% in the last minute | sigma {:.3}% a minute | entry {} this side{}", t.version, rem, p_side * 100.0, edge.price * 100.0, (spot / strike - 1.0) * 100.0, turn.unwrap_or(0.0) * 100.0, sigma.unwrap_or(0.0) * 60f64.sqrt() * 100.0, n, if strong && mult > 1.0 { format!(" | strong turn, stake x{:.1}", mult) } else { String::new() });
                         shadow_at(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "hermes", &note, SHADOW_DOLLARS * mult).await;
                         if HERMES_LIVE {
-                            comeback_rule_live(ctx, false, "hermes", &ticker, strike, close_ts, spot, edge, p_side, note.trim_start_matches("paper "), mult, &mut window_side, &mut comeback_spent).await;
                             if hermes_sim_ok(edge.price, rem, engine_z(spot, strike, rem, ctx.vol.lock().unwrap().sigma_15m())) {
+                                comeback_rule_live(ctx, false, "hermes", &ticker, strike, close_ts, spot, edge, p_side, note.trim_start_matches("paper "), mult, &mut window_side, &mut comeback_spent).await;
                                 comeback_rule_live(ctx, true, "hermes", &ticker, strike, close_ts, spot, edge, p_side, note.trim_start_matches("paper "), mult, &mut sim_window_side, &mut sim_comeback_spent).await;
                             }
                         }
