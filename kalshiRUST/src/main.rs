@@ -226,7 +226,9 @@ fn rebuy_entry(p_up: f64, side: Side, ask: f64, paid: f64, low: f64) -> Option<m
 /// Dec 13 10:55 UTC (owner: "if these sorts of bets are the ones that keep losing, remove them"): no learning-model buy,
 /// paper or real, with BTC under LEARN_MIN_ENGINE_Z engine sigmas from the strike. Paper first buys Dec 11-13: under 0.3
 /// won 25 of 38 (66%, +7% on stake); 0.3 or more won 29 of 32 (91%, +20%). The 10:18 UTC Dec 13 loss was 0.24.
-const LEARN_MIN_ENGINE_Z: f64 = 0.3;
+/// Dec 13 20:11 UTC, owner chose "Raise line to 0.45 sigma" (card): learn buys Dec 11-13 at 0.30-0.45 won 22 of 30 (+$17 at
+/// $100), 0.45+ won 31 of 35 (+$426). Losses 12 -> 4, about the same profit, half the bets.
+const LEARN_MIN_ENGINE_Z: f64 = 0.45;
 
 fn learn_far(spot: f64, strike: f64, z: Option<f64>) -> bool {
     spot > 0.0 && strike > 0.0 && (spot - strike).abs() >= LEARN_MIN_STRIKE_DOLLARS && z.map_or(false, |z| z >= LEARN_MIN_ENGINE_Z)
@@ -5155,8 +5157,8 @@ mod tests {
         assert!(learn_entry(0.99, 0.94, 0.95).is_none(), "95c is out of the band");
         let e = learn_entry(0.70, 0.59, 0.60).unwrap();
         assert!((learn_net_edge(0.70, &e) - (0.10 - 0.07 * 0.6 * 0.4)).abs() < 1e-9);
-        assert!(learn_far(50_030.0, 50_000.0, Some(0.3)) && learn_far(49_960.0, 50_000.0, Some(1.0)));
-        assert!(!learn_far(50_100.0, 50_000.0, Some(0.29)) && !learn_far(50_100.0, 50_000.0, None));
+        assert!(learn_far(50_030.0, 50_000.0, Some(0.45)) && learn_far(49_960.0, 50_000.0, Some(1.0)));
+        assert!(!learn_far(50_100.0, 50_000.0, Some(0.44)) && !learn_far(50_100.0, 50_000.0, None));
         assert!(rebuy_entry(0.52, Side::Yes, 0.42, 0.60, 0.40).is_some(), "18c under the buy, 2c off the low, 8c of edge");
         assert!(rebuy_entry(0.52, Side::Yes, 0.50, 0.60, 0.40).is_none(), "only 10c under the buy");
         assert!(rebuy_entry(0.52, Side::Yes, 0.42, 0.60, 0.42).is_none(), "still at its low");

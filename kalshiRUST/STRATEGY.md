@@ -1251,3 +1251,8 @@ own bets and keep their $5, $10 and $20 sizes.
 Owner 10:55 UTC: "if these sorts of bets are the ones that keep losing, remove them". Paper first buys Dec 11-13: under 0.3
 engine sigmas won 25/38 (66%, +7% on stake); 0.3+ won 29/32 (91%, +20%). LEARN_MIN_ENGINE_Z 0.3 on every learn buy, paper
 and real (rebuy unchanged). Trigger: 10:18 UTC paper buy at 65c, BTC +$30 (0.24 sigma), lost $101.89. Small sample.
+
+## Dec 13 20:11 UTC: learning model line raised to 0.45 sigma
+Owner asked what causes the losses ("minimize losses at all costs"). All 10 paper losses since 08:15 UTC were learn buys at
+63-77c, 0.3-0.7 sigma. Learn Dec 11-13 at 0.30-0.45: 22/30 (+$17 at $100); 0.45-0.6: 15/17 (+$164); 0.6+: 16/18 (+$262).
+Owner chose 0.45 on a card (losses 12 -> 4, +$426 vs +$443). Paper and real. Mostly one day of data.
