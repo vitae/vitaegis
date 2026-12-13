@@ -989,6 +989,10 @@ const NEAR_STRIKE_SECS_LEFT: i64 = 300;
 
 /// Dec 13: favourites asking 60-69c with 3 to 7 minutes left lost after fees in each of Nov 2-19, Nov 20-Dec 6 and
 /// Dec 7-13 (-6.3c, -3.9c, -0.4c a dollar, 1,095 windows), so no entry there.
+/// Dec 13, owner "yes" to the news calendar on paper: the simulated account sits out a window when a US high-impact
+/// release (Fed, inflation, jobs) lands in it or up to NEWS_SKIP_BEFORE_SECS before it opens. Real money unchanged.
+const NEWS_SKIP_BEFORE_SECS: i64 = 120;
+
 fn mid_band_skip(price: f64, secs_left: i64) -> bool {
     (0.595..0.695).contains(&price) && (180..=420).contains(&secs_left)
 }
@@ -1008,6 +1012,11 @@ async fn sim_record(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, sp
     let secs_left = close_ts - chrono::Utc::now().timestamp();
     if near_strike_skip(spot, strike, secs_left) {
         println!("[SIM] {} | {} {} @ {:.0}c skipped: BTC ${:.0} from the strike with {}s left", ticker, rule, edge.side.as_str().to_uppercase(), edge.price * 100.0, (spot - strike).abs(), secs_left);
+        return false;
+    }
+    if let Some((at, title)) = ext::high_news_between(close_ts - 900 - NEWS_SKIP_BEFORE_SECS, close_ts) {
+        println!("[SIM] {} | {} {} @ {:.0}c skipped: {} at {} falls in this window", ticker, rule, edge.side.as_str().to_uppercase(), edge.price * 100.0, title,
+            chrono::DateTime::from_timestamp(at, 0).map(|d| d.format("%H:%M UTC").to_string()).unwrap_or_default());
         return false;
     }
     if mid_band_skip(edge.price, secs_left) {

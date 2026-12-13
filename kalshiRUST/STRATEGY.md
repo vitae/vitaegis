@@ -1231,3 +1231,11 @@ time and price cell is positive in all three periods more often than chance. 60-
 each period (-6.3c, -3.9c, -0.4c a dollar, 1,095 windows). `mid_band_skip` in sim_record, enter and rest_fav.
 Same day, owner: "remove the last 45 seconds rule". The paper rule "final" is gone (it had not traded since Dec 12
 21:00 UTC).
+
+## Dec 13: news calendar and Deribit volatility (paper trial)
+
+Owner "yes" to adding a free economic calendar and Deribit implied volatility on paper. `ext.rs` reads Deribit's BTC
+DVOL (30-day implied volatility, annualised) once a minute and the weekly calendar's US high-impact releases (Fed,
+inflation, jobs) every 30 minutes. Logged as `dvol` and `news_next_secs` on heartbeats and in `kalshirust_ticks_1s`.
+Paper account only: `sim_record` sits out a window when a release lands in it or within 2 minutes before it opens.
+Real-money entries do not read either. To be tested against Kalshi's price with the other feeds.

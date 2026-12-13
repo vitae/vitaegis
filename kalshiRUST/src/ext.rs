@@ -59,6 +59,81 @@ struct State {
     /// Coinbase top of book after the last update (bid, bid size, ask, ask size), and order flow imbalance per second.
     top: Option<(i64, f64, i64, f64)>,
     ofi: VecDeque<(i64, f64)>,
+    /// Deribit's BTC implied volatility index (annualised, as a fraction) and when it was read.
+    dvol: Option<(f64, i64)>,
+    /// US high-impact economic releases (unix seconds, title), from the weekly calendar.
+    news: Vec<(i64, String)>,
+}
+
+/// Deribit DVOL `get_volatility_index_data` candles: [ms, open, high, low, close]; the newest close. Deribit quotes
+/// it in percent (about 50); a value under 3 is taken as already a fraction.
+fn dvol_from(v: &Value) -> Option<f64> {
+    let c = v["result"]["data"].as_array()?.iter().filter_map(|r| r[4].as_f64()).last()?;
+    Some(if c > 3.0 { c / 100.0 } else { c })
+}
+
+/// The weekly calendar's US events marked "High" impact, as (unix seconds, title).
+fn news_from(v: &Value) -> Vec<(i64, String)> {
+    let mut out: Vec<(i64, String)> = v
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|e| e["country"] == "USD" && e["impact"] == "High")
+        .filter_map(|e| Some((chrono::DateTime::parse_from_rfc3339(e["date"].as_str()?).ok()?.timestamp(), e["title"].as_str().unwrap_or("").to_string())))
+        .collect();
+    out.sort();
+    out
+}
+
+/// The first US high-impact release between `from` and `to` (unix seconds), if any.
+pub fn high_news_between(from: i64, to: i64) -> Option<(i64, String)> {
+    state().lock().unwrap().news.iter().find(|(t, _)| *t >= from && *t <= to).cloned()
+}
+
+async fn poll_dvol(client: reqwest::Client) {
+    let mut fails = 0u32;
+    loop {
+        let end = now() * 1000;
+        let url = format!("https://www.deribit.com/api/v2/public/get_volatility_index_data?currency=BTC&start_timestamp={}&end_timestamp={}&resolution=60", end - 600_000, end);
+        let read = match client.get(&url).send().await {
+            Ok(r) => r.json::<Value>().await.ok().as_ref().and_then(dvol_from),
+            Err(_) => None,
+        };
+        match read {
+            Some(d) => {
+                if state().lock().unwrap().dvol.replace((d, now())).is_none() {
+                    println!("[EXT] deribit DVOL {:.1}%", d * 100.0);
+                }
+            }
+            None => {
+                fails += 1;
+                if fails == 1 || fails % 60 == 0 {
+                    eprintln!("[EXT] deribit DVOL read failed ({} so far)", fails);
+                }
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+    }
+}
+
+async fn poll_news(client: reqwest::Client) {
+    loop {
+        match client.get("https://nfs.faireconomy.media/ff_calendar_thisweek.json").send().await {
+            Ok(r) => match r.json::<Value>().await {
+                Ok(v) => {
+                    let n = news_from(&v);
+                    let mut s = state().lock().unwrap();
+                    if s.news.is_empty() || !n.is_empty() {
+                        println!("[EXT] news calendar: {} US high-impact releases this week", n.len());
+                        s.news = n;
+                    }
+                }
+                Err(e) => eprintln!("[EXT] news calendar unreadable: {}", e),
+            },
+            Err(e) => eprintln!("[EXT] news calendar failed: {}", e),
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1800)).await;
+    }
 }
 
 /// Levels kept per side of the Kraken and Bitstamp books.
@@ -376,6 +451,9 @@ async fn feed(name: &'static str, url: &'static str, subs: Vec<Value>, on: fn(&V
 
 /// Starts the five feeds; each reconnects on its own.
 pub fn spawn() {
+    let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(15)).build().unwrap_or_default();
+    tokio::spawn(poll_dvol(client.clone()));
+    tokio::spawn(poll_news(client));
     tokio::spawn(feed(
         "coinbase book",
         "wss://ws-feed.exchange.coinbase.com",
@@ -460,6 +538,13 @@ pub fn add_features(out: &mut serde_json::Map<String, Value>) {
             }
         }
     }
+    if let Some((d, at)) = s.dvol.filter(|(_, at)| t - at < 600) {
+        let _ = at;
+        out.insert("dvol".into(), json!(d));
+    }
+    if let Some((nt, _)) = s.news.iter().find(|(nt, _)| *nt >= t - 3600) {
+        out.insert("news_next_secs".into(), json!(nt - t));
+    }
     let p = &s.perp;
     out.insert("hl_funding".into(), json!(p.funding));
     out.insert("hl_oi".into(), json!(p.open_interest));
@@ -477,7 +562,7 @@ pub const TICK_COLUMNS: &[&str] = &[
     "cb_spread", "cb_bid10", "cb_ask10", "cb_bid25", "cb_ask25", "cb_bid50", "cb_ask50", "cb_ofi", "kraken_bid10",
     "kraken_ask10", "kraken_bid25", "kraken_ask25", "kraken_bid50", "kraken_ask50", "bitstamp_bid10", "bitstamp_ask10",
     "bitstamp_bid25", "bitstamp_ask25", "bitstamp_bid50", "bitstamp_ask50", "k_yes_top", "k_no_top", "k_yes_depth5",
-    "k_no_depth5", "eth_px", "eth_net", "eth_vol",
+    "k_no_depth5", "eth_px", "eth_net", "eth_vol", "dvol", "news_next_secs",
 ];
 
 /// Adds each venue's last price (under 60 s old) and taker flow during second `s`, and the perpetual's state.
@@ -514,6 +599,12 @@ pub fn second_fields(s: i64, out: &mut serde_json::Map<String, Value>) {
                 out.insert(format!("{}_ask{}", name, bps), json!(d[i].1));
             }
         }
+    }
+    if let Some((d, _)) = st.dvol.filter(|(_, at)| s - at < 600) {
+        out.insert("dvol".into(), json!(d));
+    }
+    if let Some((nt, _)) = st.news.iter().find(|(nt, _)| *nt >= s - 3600) {
+        out.insert("news_next_secs".into(), json!(nt - s));
     }
     let p = &st.perp;
     out.insert("hl_mark".into(), json!(p.mark));
@@ -582,6 +673,25 @@ mod tests {
         assert_eq!(m["cb_hi"], json!(50000.02));
         assert_eq!(m["cb_max_trade"], json!(0.3));
         assert_eq!(m["cb_bid10"], json!(1.0));
+    }
+
+    #[test]
+    fn dvol_and_news_calendar() {
+        let v = json!({"result": {"data": [[1, 50.0, 51.0, 49.0, 50.5], [2, 50.5, 52.0, 50.0, 51.2]], "continuation": null}});
+        assert!((dvol_from(&v).unwrap() - 0.512).abs() < 1e-9);
+        let v = json!([
+            {"title": "CPI m/m", "country": "USD", "date": "2026-12-10T08:30:00-05:00", "impact": "High"},
+            {"title": "German ZEW", "country": "EUR", "date": "2026-12-09T05:00:00-05:00", "impact": "High"},
+            {"title": "Crude Oil Inventories", "country": "USD", "date": "2026-12-10T10:30:00-05:00", "impact": "Medium"},
+            {"title": "FOMC Statement", "country": "USD", "date": "2026-12-09T14:00:00-05:00", "impact": "High"}
+        ]);
+        let n = news_from(&v);
+        assert_eq!(n.len(), 2);
+        assert_eq!(n[0].1, "FOMC Statement");
+        assert_eq!(n[1].0, chrono::DateTime::parse_from_rfc3339("2026-12-10T13:30:00Z").unwrap().timestamp());
+        state().lock().unwrap().news = n.clone();
+        assert_eq!(high_news_between(n[1].0 - 60, n[1].0 + 60).map(|x| x.1), Some("CPI m/m".to_string()));
+        assert!(high_news_between(n[1].0 + 1, n[1].0 + 600).is_none());
     }
 
     #[test]
