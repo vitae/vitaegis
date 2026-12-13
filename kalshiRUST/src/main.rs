@@ -899,7 +899,7 @@ fn rules_line_safe() -> String {
     };
     let live = |on: bool| if on { "live" } else { "paper" };
     format!(
-        "Pullback (last 10 min, 1+ engine sigma past the strike), late and sure (93c-95c at 2.0+ engine sigmas, 96c-97c at 2.0+ on the larger of hour and 15-min volatility) trade for real from a {:.0}% read, pullback's on the larger of its walk and the engine sigma; chart, the early favourite and the fitted rule are paper | Stake {} | Pullback's base stake is {:.1}% of the balance while {:.0}% of its last {} real trades won, flat under {:.0}% | {:.0} entries a window, {:.0} from a {:.0}% read | Every position holds to the close | comeback8 {} | Hermes's rule {} | Comebacks up to {:.0}% of the balance a window | Buy buttons pay up to {:.0}c over the ask",
+        "Pullback (last 10 min, 1+ engine sigma past the strike) and sure (93c-95c at 2.0+ engine sigmas, 96c-97c at 2.0+ on the larger of hour and 15-min volatility) trade for real from a {:.0}% read, pullback's on the larger of its walk and the engine sigma; chart, the early favourite, the fitted rule and late are paper | Stake {} | Pullback's base stake is {:.1}% of the balance while {:.0}% of its last {} real trades won, flat under {:.0}% | {:.0} entries a window, {:.0} from a {:.0}% read | Every position holds to the close | comeback8 {} | Hermes's rule {} | Comebacks up to {:.0}% of the balance a window | Buy buttons pay up to {:.0}c over the ask",
         IDEAS_LIVE_MIN_P * 100.0,
         stake,
         FORM_HOT_SHARE * 100.0,
@@ -1352,6 +1352,12 @@ fn engine_z(spot: f64, strike: f64, secs_left: f64, sigma_15m: Option<f64>) -> O
 /// lost in every period too. Pullback's own 164 later buys agree: under 0.6 sigmas -26% of the stake, 0.6-1 -4%, 1+ +16%
 /// (96% won). Its research record keeps every entry.
 const PULLBACK_MIN_ENGINE_Z: f64 = 1.0;
+
+/// Dec 13 (owner: "the late real money bet that lost, analyze that and keep it paper until it wins at least 75%"): late
+/// trades the paper account only. Its Dec 12 22:56 UTC real buy read 99% on its walk sigma (2.5+ sigmas, stake x3) while
+/// Kalshi asked 73c; BTC fell $61 in the last 3 minutes and it lost $15.07. Its 15 real wins were all at 85c or more.
+/// Back to real money once its paper-account trades from the Dec 13 restart number 20+ with 75%+ won (owner's bar).
+const LATE_LIVE: bool = false;
 
 fn pullback_far_enough(secs_left: f64, z: Option<f64>) -> bool {
     secs_left <= PULLBACK_MAX_SECS_LEFT && z.map_or(false, |z| z >= PULLBACK_MIN_ENGINE_Z)
@@ -3371,7 +3377,9 @@ async fn run_window(
                 let detail = format!("{:.0}s left | bought at {:.0}c | {} | BTC {:+.3}% from the strike | walk {} | EV {} | entry {} this window", rem, price * 100.0, why, (spot / strike - 1.0) * 100.0, p_side.map_or("n/a".to_string(), |p| format!("{:.0}%", p * 100.0)), ev.map_or("n/a".to_string(), |e| format!("{:+.1}c", e)), st.2);
                 shadow(ctx, &ticker, strike, close_ts, spot, side, price, p_side, rule, &format!("paper {} | {}", rule, detail)).await;
                 if !(rule == "pullback" && !pullback_far_enough(rem, engine_z(spot, strike, rem, ctx.vol.lock().unwrap().sigma_15m()))) {
-                    mirror_live(ctx, false, &ticker, strike, close_ts, spot, side, price, p_side, rule, &format!("{} | {}", rule, detail), 1.0, &mut window_side, &mut live_spent).await;
+                    if rule != "late" || LATE_LIVE {
+                        mirror_live(ctx, false, &ticker, strike, close_ts, spot, side, price, p_side, rule, &format!("{} | {}", rule, detail), 1.0, &mut window_side, &mut live_spent).await;
+                    }
                     mirror_live(ctx, true, &ticker, strike, close_ts, spot, side, price, p_side, rule, &format!("{} | {}", rule, detail), 1.0, &mut sim_window_side, &mut sim_spent).await;
                 }
             }
@@ -4749,7 +4757,7 @@ mod tests {
     fn the_rules_line_says_what_the_constants_say() {
         let line = rules_line();
         assert!(line.contains("Comebacks up to 50% of the balance a window"), "{}", line);
-        assert!(line.starts_with("Pullback (last 10 min, 1+ engine sigma past the strike), late and sure (93c-95c at 2.0+ engine sigmas, 96c-97c at 2.0+ on the larger of hour and 15-min volatility) trade for real from a 75% read, pullback's on the larger of its walk and the engine sigma; chart, the early favourite and the fitted rule are paper | Stake x2 from a 75% read, x3 from 85%, up to 50% of the balance a window | Pullback's base stake is 6.5% of the balance while 87% of its last 30 real trades won, flat under 80% | 3 entries a window, 6 from a 85% read"), "{}", line);
+        assert!(line.starts_with("Pullback (last 10 min, 1+ engine sigma past the strike) and sure (93c-95c at 2.0+ engine sigmas, 96c-97c at 2.0+ on the larger of hour and 15-min volatility) trade for real from a 75% read, pullback's on the larger of its walk and the engine sigma; chart, the early favourite, the fitted rule and late are paper | Stake x2 from a 75% read, x3 from 85%, up to 50% of the balance a window | Pullback's base stake is 6.5% of the balance while 87% of its last 30 real trades won, flat under 80% | 3 entries a window, 6 from a 85% read"), "{}", line);
         assert!(line.ends_with("Buy buttons pay up to 3c over the ask | Pullback buys asks up to 90c, down to 120 s left, BTC 0.30% past the strike, 3 more entries a window | RISK: BTC 0.25% past the strike and 6 more entries a window, same stakes"), "{}", line);
     }
 

@@ -1190,3 +1190,15 @@ and $0.10 at 10 s, against $8 at one minute and $45 at ten. In the 21 windows th
 its side won 90% at 30-45 s left and 100% at 10 s, Kalshi's favourite 81%. Rule "final", simulated account only,
 once a window, 10 to 45 s left: buy the side the projection is on when it is $2 or more past the strike, that side
 asks 90c or less, and the engine's chance beats ask plus fee by 5c. Small sample; real fills at the end are the test.
+
+## Dec 13 02:40 UTC: main synced with the running build; late paper only
+
+The VPS had run a main.rs that was not on GitHub since Dec 12 22:17 UTC (built from the owner's PC copy): real-money
+learn at $5 (one filled buy a window, 2-12 min left, 20-90c, 5c+ model edge, BTC $30+ from the strike), the $30
+strike filter on paper learn too, and a once-a-window $5 real "rebuy" of the held side after a 15c drop and 2c bounce
+(exempt from the near-strike skip). That file is now committed as is. Owner Dec 13 02:26 UTC: "they were all wins,
+keep it live" (learn: 10 of 10 real, +$12.07).
+
+Late: owner "keep it paper until it wins at least 75%". LATE_LIVE false. Its Dec 12 22:56 UTC real buy at 73-74c read
+99% on its walk sigma while the market said 73%; BTC fell $61 in 3 minutes (-$15.07). Bar: 20+ paper-account late
+trades from the next restart with 75%+ won.
