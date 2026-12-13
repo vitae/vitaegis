@@ -55,8 +55,9 @@ const SHARP_CHECKS_SECS_LEFT: &[f64] = &[300.0, 240.0, 180.0, 60.0];
 /// Back Dec 10 17:49 UTC on the $1,000 paper account only (owner: "reinclude sharp rise"), with every check the live rule had.
 const SHARP_RISE_LIVE: bool = false;
 /// Dec 13 03:44 UTC (owner: "whenever a paper bet is made, make a live bet at the same time"): each paper sharp-rise buy
-/// also places a real $20 order (LIVE_STAKE_DOLLARS) on the same side, if the real account's window side allows it.
-const SHARP_REAL: bool = true;
+/// also places a real $20 order (LIVE_STAKE_DOLLARS) on the same side, if the real account's window side allows it. Off
+/// until the owner answers on Late and Hermes and types yes.
+const SHARP_REAL: bool = false;
 /// Dec 8, the owner: "only keep rules above 65%". Of the rules with real trades, dip (0 of 1), chart (0 of 1), comeback
 /// (0 of 3) and comeback8 (1 of 3) are under it. The other three were already paper; this takes the dip rule out of
 /// real money too, whatever the tuner's switch says.
@@ -202,8 +203,9 @@ const LEARN_LIVE_TRIES: u32 = 3;
 /// LEARN_REBUY_STEP more edge, LEARN_REBUY_GAP_SECS later) and the gap rule's one buy a window, each $20 flat
 /// (LIVE_STAKE_DOLLARS). These count apart from the mode's bets a window. Paper record since Dec 9 23:15 UTC: learn buy 1
 /// 36 of 46 (+21% on stake), buy 2 2 of 3, gap 6 of 8 (+32%); gap lost $959 on Dec 9 before it was cut to one buy a window.
-/// Dec 13 03:44 UTC, the owner: "whenever a paper bet is made, make a live bet at the same time": all three buys.
-const LEARN_LIVE_MAX_BUYS: u32 = 3;
+/// Dec 13 03:44 UTC, the owner: "whenever a paper bet is made, make a live bet at the same time": all three buys (3), held
+/// at 2 until the owner answers on Late and Hermes and types yes.
+const LEARN_LIVE_MAX_BUYS: u32 = 2;
 const GAP_LIVE: bool = true;
 
 /// Dec 12, owner: "if the bot buys up, above the strike target and the price falls below the strike target and increases
@@ -935,7 +937,7 @@ const SIM_DAILY_LOSS_LIMIT_DEFAULT: f64 = 3_000.0;
 const SIM_STAKE_DOLLARS: f64 = 100.0;
 /// The simulated account restarts at $10,000 from here (Dec 12 03:45 UTC; owner: "restart bot and hud").
 /// Older sim trades stay in the records but no longer count toward its balance, stop or form.
-const SIM_START_TS: i64 = 1_797_047_100;
+const SIM_START_TS: i64 = 1_797_135_300;
 
 fn is_sim(t: &paper::Trade) -> bool {
     t.client_order_id.starts_with("sim-") && t.placed_ts >= SIM_START_TS
