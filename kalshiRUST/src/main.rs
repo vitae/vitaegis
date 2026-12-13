@@ -167,7 +167,7 @@ const GAP_MAX_SECS_LEFT: f64 = 720.0;
 const GAP_MIN_STRIKE_DOLLARS: f64 = 50.0;
 const GAP_MARKET_WEIGHT: f64 = 0.5;
 const GAP_STAKE_DOLLARS: f64 = 10.0;
-/// The self-learning model (src/online.rs), simulated account only: it learns from every second 14 to 1 minutes
+/// The self-learning model (src/online.rs), simulated account and, since Dec 12, the real one: it learns from every second 14 to 1 minutes
 /// before the close and bets once a window, 12 to 2 minutes left, on a side asking 20c to 90c that it rates 5c or more
 /// over the ask and the fee, $10 flat. It starts as Kalshi's price, so it bets only once its learned weights move it off
 /// the price.
@@ -197,6 +197,32 @@ const FINAL_MIN_EDGE: f64 = 0.05;
 const LEARN_MAX_BUYS: u32 = 3;
 const LEARN_REBUY_STEP: f64 = 0.03;
 const LEARN_REBUY_GAP_SECS: i64 = 30;
+/// Dec 12, owner: "allow it to execute live trades", $5 a buy, and no buy while BTC is within $30 of the strike (the 13
+/// paper buys that close, Dec 11-12, lost $144 together; 31 paper buys in all, so the cut is the owner's choice and not
+/// a proven edge). The live leg keeps the funded check, the ledger, the stops and the mode's bets a window, and tries a
+/// window at most LEARN_LIVE_TRIES times, LEARN_REBUY_GAP_SECS apart, until one order fills.
+const LEARN_MIN_STRIKE_DOLLARS: f64 = 30.0;
+const LEARN_LIVE_STAKE_DOLLARS: f64 = 5.0;
+const LEARN_LIVE_TRIES: u32 = 3;
+
+/// Dec 12, owner: "if the bot buys up, above the strike target and the price falls below the strike target and increases
+/// our gains greatly, buy again at the best price for the highest profit since we already bet up". Once a window, on the
+/// real account, the bot buys the side it already holds again when that side asks REBUY_MIN_DROP or more under what it
+/// paid, has come REBUY_BOUNCE off its low since (so it is not bought while still falling), and the learning model still
+/// rates it LEARN_MIN_EDGE over the ask and fee. It is the one live entry allowed inside the near-strike zone, since
+/// the fall puts BTC there; the funded check, the ledger and the stops still apply. $5, never the other side.
+const REBUY_MIN_DROP: f64 = 0.15;
+const REBUY_BOUNCE: f64 = 0.02;
+
+fn rebuy_entry(p_up: f64, side: Side, ask: f64, paid: f64, low: f64) -> Option<models::Edge> {
+    let e = models::Edge { side, price: ask, cents: models::ev_cents(p_up, side, ask), p_yes: p_up };
+    let ok = ask >= LEARN_MIN_PRICE - 1e-9 && ask <= LEARN_MAX_PRICE + 1e-9 && ask <= paid - REBUY_MIN_DROP + 1e-9 && ask >= low + REBUY_BOUNCE - 1e-9 && learn_net_edge(p_up, &e) >= LEARN_MIN_EDGE - 1e-9;
+    ok.then_some(e)
+}
+
+fn learn_far(spot: f64, strike: f64) -> bool {
+    spot > 0.0 && strike > 0.0 && (spot - strike).abs() >= LEARN_MIN_STRIKE_DOLLARS
+}
 /// Dec 9 (owner: "hone every rule", "maximizing wins and minimizing losses"), from the $5 paper records Dec 5-9 split
 /// at Dec 8 12:00 UTC: pullback buys with 10+ minutes left lost on both halves (-12% and -6% at 50-69c and 70-84c,
 /// then -57% and -25%; 104 buys, -$91) while 5-10 minutes made +$35 then -$14; comeback8 in the last 5 minutes made money on
@@ -2970,6 +2996,10 @@ async fn run_window(
     let mut learn_best = 0.0_f64;
     let mut learn_side: Option<Side> = None;
     let mut learn_last_buy = 0i64;
+    let mut learn_live_tries = 0u32;
+    let mut learn_live_last = 0i64;
+    let mut rebuy_done = false;
+    let mut rebuy_low: Option<f64> = None;
     let mut learn_p: Option<f64> = None;
     let mut quote_samples: VecDeque<(i64, f64, f64)> = VecDeque::new();
     if let Some(s) = &ctx.supa {
@@ -3421,7 +3451,7 @@ async fn run_window(
             }
         }
 
-        // ---- learning model (simulated account only) -------------------------------------
+        // ---- learning model (simulated account, and the real one at $5 a window) ---------
         if now != learn_last {
             learn_last = now;
             if let (Some(bid), Some(ask)) = (yes_bid, yes_ask) {
@@ -3433,7 +3463,7 @@ async fn run_window(
                         learn_samples.push(smp);
                     }
                     if learn_buys < LEARN_MAX_BUYS && leg_on(ctx, true) && (LEARN_BET_MIN_SECS_LEFT..=LEARN_BET_MAX_SECS_LEFT).contains(&rem) {
-                        let entry = learn_entry(p, bid, ask).map(|e| (e, learn_net_edge(p, &e)));
+                        let entry = learn_entry(p, bid, ask).filter(|_| learn_far(spot, strike)).map(|e| (e, learn_net_edge(p, &e)));
                         let better = |e: &models::Edge, net: f64| learn_buys == 0 || (learn_side == Some(e.side) && net >= learn_best + LEARN_REBUY_STEP - 1e-9 && now - learn_last_buy >= LEARN_REBUY_GAP_SECS);
                         if let Some((edge, net)) = entry.filter(|(e, net)| better(e, *net)) {
                             let (balance, allowed) = sim_state(ctx).await;
@@ -3450,6 +3480,45 @@ async fn run_window(
                                 }
                             } else {
                                 println!("[SIM] {} | learn {} @ {:.0}c: the simulated account's daily stop is hit", ticker, edge.side.as_str().to_uppercase(), edge.price * 100.0);
+                            }
+                        }
+                    }
+                    if learn_live_tries < LEARN_LIVE_TRIES && now - learn_live_last >= LEARN_REBUY_GAP_SECS && leg_on(ctx, false) && (LEARN_BET_MIN_SECS_LEFT..=LEARN_BET_MAX_SECS_LEFT).contains(&rem) {
+                        if let Some(edge) = learn_entry(p, bid, ask).filter(|_| learn_far(spot, strike)) {
+                            let net = learn_net_edge(p, &edge);
+                            let balance = *ctx.balance.lock().unwrap();
+                            let dollars = live_stake(LEARN_LIVE_STAKE_DOLLARS.min(mode.max_order_dollars), true, ctx.stake_fraction, balance);
+                            let allowed = { let b = ctx.book.lock().await; b.can_record("bot") && b.open_on(&ticker) < mode.bets_per_window && !b.daily_stopped(ctx.daily_loss_limit) };
+                            if (dollars / edge.price).floor() >= 1.0 && allowed {
+                                let p_side = match edge.side { Side::Yes => p, Side::No => 1.0 - p };
+                                let note = format!("learning model | {:.0}s left | model {:.0}% against an ask of {:.0}c (market mid {:.0}c), {:.1}c over ask and fee | BTC {:+.0} from the strike",
+                                    rem, p_side * 100.0, edge.price * 100.0, (bid + ask) / 2.0 * 100.0, net * 100.0, spot - strike);
+                                learn_live_tries += 1;
+                                learn_live_last = now;
+                                if enter(ctx, &ticker, strike, close_ts, spot, p, p, 0.0, edge, dollars, "BTC 15 min (learn)", "learn", &note).await {
+                                    window_side = Some(edge.side.as_str());
+                                    learn_live_tries = LEARN_LIVE_TRIES;
+                                }
+                            }
+                        }
+                    }
+                    if !rebuy_done && leg_on(ctx, false) && (LEARN_BET_MIN_SECS_LEFT..=LEARN_BET_MAX_SECS_LEFT).contains(&rem) {
+                        let held = { let b = ctx.book.lock().await; b.trades.iter().find(|t| t.live() && t.source == "bot" && t.ticker == ticker && t.result.is_none()).map(|t| (t.side.clone(), t.price)) };
+                        if let Some((held_side, paid)) = held {
+                            let (side, ask_now) = if held_side == "yes" { (Side::Yes, ask) } else { (Side::No, 1.0 - bid) };
+                            let low = rebuy_low.map_or(ask_now, |l| l.min(ask_now));
+                            rebuy_low = Some(low);
+                            if let Some(edge) = rebuy_entry(p, side, ask_now, paid, low) {
+                                let balance = *ctx.balance.lock().unwrap();
+                                let dollars = live_stake(LEARN_LIVE_STAKE_DOLLARS.min(mode.max_order_dollars), true, ctx.stake_fraction, balance);
+                                let allowed = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
+                                if (dollars / edge.price).floor() >= 1.0 && allowed {
+                                    let p_side = match side { Side::Yes => p, Side::No => 1.0 - p };
+                                    let note = format!("rebuy | {:.0}s left | paid {:.0}c, low {:.0}c, now {:.0}c | model {:.0}%, {:.1}c over ask and fee | BTC {:+.0} from the strike",
+                                        rem, paid * 100.0, low * 100.0, ask_now * 100.0, p_side * 100.0, learn_net_edge(p, &edge) * 100.0, spot - strike);
+                                    rebuy_done = true;
+                                    enter(ctx, &ticker, strike, close_ts, spot, p, p, 0.0, edge, dollars, "BTC 15 min (rebuy)", "rebuy", &note).await;
+                                }
                             }
                         }
                     }
@@ -3837,7 +3906,7 @@ async fn enter(
     if ctx.is_live() && cashed_out(ticker) {
         return false;
     }
-    if near_strike_skip(spot, strike, close_ts - now) {
+    if tag != "rebuy" && near_strike_skip(spot, strike, close_ts - now) {
         println!("[SIGNAL] {} | {} {} @ {:.1}c skipped: BTC ${:.0} from the strike with {}s left", ticker, tag, edge.side.as_str().to_uppercase(), edge.price * 100.0, (spot - strike).abs(), close_ts - now);
         return false;
     }
@@ -5018,6 +5087,13 @@ mod tests {
         assert!(learn_entry(0.99, 0.94, 0.95).is_none(), "95c is out of the band");
         let e = learn_entry(0.70, 0.59, 0.60).unwrap();
         assert!((learn_net_edge(0.70, &e) - (0.10 - 0.07 * 0.6 * 0.4)).abs() < 1e-9);
+        assert!(learn_far(50_030.0, 50_000.0) && learn_far(49_960.0, 50_000.0));
+        assert!(rebuy_entry(0.52, Side::Yes, 0.42, 0.60, 0.40).is_some(), "18c under the buy, 2c off the low, 8c of edge");
+        assert!(rebuy_entry(0.52, Side::Yes, 0.50, 0.60, 0.40).is_none(), "only 10c under the buy");
+        assert!(rebuy_entry(0.52, Side::Yes, 0.42, 0.60, 0.42).is_none(), "still at its low");
+        assert!(rebuy_entry(0.44, Side::Yes, 0.42, 0.60, 0.40).is_none(), "the model no longer rates it");
+        assert!(rebuy_entry(0.48, Side::No, 0.42, 0.60, 0.40).is_some() && rebuy_entry(0.30, Side::Yes, 0.15, 0.60, 0.10).is_none());
+        assert!(!learn_far(50_029.0, 50_000.0) && !learn_far(49_985.0, 50_000.0) && !learn_far(0.0, 50_000.0));
         let e = gap_entry(0.80, 0.59, 0.60).unwrap();
         assert_eq!(e.side, Side::Yes);
         assert!((e.price - 0.60).abs() < 1e-9);
