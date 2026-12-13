@@ -1202,3 +1202,10 @@ keep it live" (learn: 10 of 10 real, +$12.07).
 Late: owner "keep it paper until it wins at least 75%". LATE_LIVE false. Its Dec 12 22:56 UTC real buy at 73-74c read
 99% on its walk sigma while the market said 73%; BTC fell $61 in 3 minutes (-$15.07). Bar: 20+ paper-account late
 trades from the next restart with 75%+ won.
+
+## Dec 13 03:10 UTC: real-money bets $20 flat
+
+Owner: "raise my bets to $20". `enter` sizes every real-money bot order at LIVE_STAKE_DOLLARS = 20, capped at the
+balance, for every rule (learn and rebuy, pullback, sure, Hermes); the x2/x3 tiers and the 15%-of-balance share no
+longer change a real order. The window caps still count the smaller pre-flat stakes, so a busy window can hold more than
+before: learn 1 + rebuy 1 + pullback 3 (6 from an 85% read) + sure 1 + Hermes 1. Paper stays at $100 flat.

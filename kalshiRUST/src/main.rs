@@ -1359,6 +1359,14 @@ const PULLBACK_MIN_ENGINE_Z: f64 = 1.0;
 /// Back to real money once its paper-account trades from the Dec 13 restart number 20+ with 75%+ won (owner's bar).
 const LATE_LIVE: bool = false;
 
+/// Dec 13 03:06 UTC, the owner: "raise my bets to $20". Every real-money bot order is LIVE_STAKE_DOLLARS, whatever the rule
+/// or stake tier asked (no x2/x3, no balance share), and never more than the balance. Paper stays at SIM_STAKE_DOLLARS.
+const LIVE_STAKE_DOLLARS: f64 = 20.0;
+
+fn live_flat_stake(balance: f64) -> f64 {
+    LIVE_STAKE_DOLLARS.min(balance.max(0.0))
+}
+
 fn pullback_far_enough(secs_left: f64, z: Option<f64>) -> bool {
     secs_left <= PULLBACK_MAX_SECS_LEFT && z.map_or(false, |z| z >= PULLBACK_MIN_ENGINE_Z)
 }
@@ -3922,6 +3930,7 @@ async fn enter(
         println!("[SIGNAL] {} | {} {} @ {:.1}c skipped: this window already bet {}", ticker, tag, edge.side.as_str().to_uppercase(), edge.price * 100.0, held.to_uppercase());
         return false;
     }
+    let dollars = if ctx.is_live() { live_flat_stake(*ctx.balance.lock().unwrap()) } else { dollars };
     let limit = if !ctx.is_live() { edge.price } else if tag == "dip" || tag == "chart" { dip_limit(edge.price) } else if matches!(tag, "comeback" | "comeback8" | "hermes") { comeback_limit(edge.price, edge.cents) } else { ioc_limit(edge.price) };
     let mut count = (dollars / limit).floor() as u32;
     let mut price = edge.price;
@@ -5363,6 +5372,13 @@ mod tests {
         assert!(leader(0.87, 0.88, 50_130.0, 50_000.0, 150.0, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT, LEADER_MIN_LEAD).is_none(), "SAFE does not");
         assert!(idea_due_at(Some(985), 25.0, 0.70, Some(5.0), 1_000, None, PULLBACK_EXTRA_ENTRIES) && !idea_due_at(Some(985), 29.4, 0.70, Some(5.0), 1_000, None, PULLBACK_EXTRA_ENTRIES), "six entries under an 85% read");
         assert_eq!((risk.settle_min_pwin, risk.settle_trades, risk.early_engine, risk.sharp_slot), (safe.settle_min_pwin, safe.settle_trades, safe.early_engine, safe.sharp_slot));
+    }
+
+    #[test]
+    fn every_real_order_is_twenty_dollars_up_to_the_balance() {
+        assert!((live_flat_stake(100.0) - 20.0).abs() < 1e-9);
+        assert!((live_flat_stake(12.5) - 12.5).abs() < 1e-9);
+        assert!(live_flat_stake(-1.0).abs() < 1e-9);
     }
 
     #[test]
