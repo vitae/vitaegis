@@ -1216,3 +1216,12 @@ Records since Dec 9 23:15 UTC: learn real 11/11 +$12.63, paper 46 at 76% +$502; 
 sure real 1/1, paper 8/8, research 8/8. Real money: learn (+ its rebuy), pullback, sure at $20 flat (LIVE_STAKE_DOLLARS).
 Hermes real leg off (HERMES_REAL false: paper 18% -$110, research 19% -$259). Late stays paper until 20+ paper trades at 75%.
 Sharp rise, gap, final stay paper (too few trades). $100 total stop unchanged, no daily stop.
+
+## Dec 13: no 60-69c favourites with 3-7 minutes left
+
+Owner chose "Yes, paper and real money". Favourite bought at the ask, Nov 2-Dec 13 (events + archive), at 12, 10, 8,
+6 and 4 minutes left in 5c bands, three periods: early favourite buys lose 1-4c a dollar after fees on average and no
+time and price cell is positive in all three periods more often than chance. 60-69c with 3 to 7 minutes left lost in
+each period (-6.3c, -3.9c, -0.4c a dollar, 1,095 windows). `mid_band_skip` in sim_record, enter and rest_fav.
+Same day, owner: "remove the last 45 seconds rule". The paper rule "final" is gone (it had not traded since Dec 12
+21:00 UTC).
