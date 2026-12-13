@@ -26,26 +26,80 @@ interface Study {
 }
 
 const GLOSSARY: [string, string][] = [
-  ['Swing point', 'Three candles where the middle one has the lowest low (or highest high). All four teachers start here: price cannot turn without one.'],
-  ['C1, C2, C3, C4', 'Candle 1 is the range that gets swept, candle 2 is the swing candle, candle 3 the first candle after it, candle 4 the continuation if the turn was real.'],
-  ['C2 closure', 'Candle 2 runs past candle 1’s high or low, then closes back inside candle 1’s range. Read as a turn.'],
-  ['C3 closure', 'No C2 closure, so wait: candle 3 must close beyond candle 2’s opening price before the turn counts, and candle 4 is traded.'],
-  ['C2 reversal into expansion', 'A swing candle with a small wick that turns and runs in the same candle, so reversal and expansion print together.'],
-  ['CISD (change in state of delivery)', 'A close through the opening price of the run of candles that made the high or low. The lower-timeframe proof that a turn happened.'],
-  ['Gap (fair value gap, FVG)', 'Three candles where the wicks of the first and third do not overlap. Read as institutional push, and the place a continuation should launch from.'],
-  ['IRL / ERL', 'Internal range liquidity (gaps inside a range) and external range liquidity (the range’s highs and lows). Price is framed as moving from one to the other.'],
+  [
+    'Swing point',
+    'Three candles where the middle one has the lowest low (or highest high). All four teachers start here: price cannot turn without one.',
+  ],
+  [
+    'C1, C2, C3, C4',
+    'Candle 1 is the range that gets swept, candle 2 is the swing candle, candle 3 the first candle after it, candle 4 the continuation if the turn was real.',
+  ],
+  [
+    'C2 closure',
+    'Candle 2 runs past candle 1’s high or low, then closes back inside candle 1’s range. Read as a turn.',
+  ],
+  [
+    'C3 closure',
+    'No C2 closure, so wait: candle 3 must close beyond candle 2’s opening price before the turn counts, and candle 4 is traded.',
+  ],
+  [
+    'C2 reversal into expansion',
+    'A swing candle with a small wick that turns and runs in the same candle, so reversal and expansion print together.',
+  ],
+  [
+    'CISD (change in state of delivery)',
+    'A close through the opening price of the run of candles that made the high or low. The lower-timeframe proof that a turn happened.',
+  ],
+  [
+    'Gap (fair value gap, FVG)',
+    'Three candles where the wicks of the first and third do not overlap. Read as institutional push, and the place a continuation should launch from.',
+  ],
+  [
+    'IRL / ERL',
+    'Internal range liquidity (gaps inside a range) and external range liquidity (the range’s highs and lows). Price is framed as moving from one to the other.',
+  ],
   ['Key level', 'Only swings and gaps. A swing that forms anywhere else is not trusted.'],
-  ['Draw on liquidity', 'The far side of the range price is expected to reach. A continuation lives until the draw is hit.'],
-  ['Equilibrium (EQ)', 'The 50% line of the previous candle’s range. A continuation should not retrace past it.'],
-  ['Protraction / expansion', 'The two phases inside a candle: protraction builds the wick against the move, expansion builds the body with it.'],
-  ['OHLC / OLHC', 'The order a candle prints. A bearish day opens, makes its high, then its low, then closes (OHLC). A bullish one opens, lows, highs, closes (OLHC).'],
-  ['SMT', 'Divergence between correlated markets at a key level: one makes a new high or low, the other does not.'],
-  ['PSP (precision swing point)', 'The same candle closes bullish on one correlated market and bearish on another at the level. A divergence in closes.'],
+  [
+    'Draw on liquidity',
+    'The far side of the range price is expected to reach. A continuation lives until the draw is hit.',
+  ],
+  [
+    'Equilibrium (EQ)',
+    'The 50% line of the previous candle’s range. A continuation should not retrace past it.',
+  ],
+  [
+    'Protraction / expansion',
+    'The two phases inside a candle: protraction builds the wick against the move, expansion builds the body with it.',
+  ],
+  [
+    'OHLC / OLHC',
+    'The order a candle prints. A bearish day opens, makes its high, then its low, then closes (OHLC). A bullish one opens, lows, highs, closes (OLHC).',
+  ],
+  [
+    'SMT',
+    'Divergence between correlated markets at a key level: one makes a new high or low, the other does not.',
+  ],
+  [
+    'PSP (precision swing point)',
+    'The same candle closes bullish on one correlated market and bearish on another at the level. A divergence in closes.',
+  ],
   ['Two-stage', 'Two divergences at the same turn, for example an SMT and then a PSP.'],
-  ['Strength switch / asset sync', 'The market that looked stronger turns weaker so the lagging market can catch up to a high or low the leader already took.'],
-  ['Failure swing', 'A high or low that price turned from without first sweeping liquidity beyond it. A red flag for trading a turn.'],
-  ['V-shape signature', 'On the lower timeframe, a real turn runs into the level and straight back out with gaps. Chop at the level is not a turn.'],
-  ['T-spot', 'TTrades’ zone inside the higher-timeframe candle where its wick is expected to form.'],
+  [
+    'Strength switch / asset sync',
+    'The market that looked stronger turns weaker so the lagging market can catch up to a high or low the leader already took.',
+  ],
+  [
+    'Failure swing',
+    'A high or low that price turned from without first sweeping liquidity beyond it. A red flag for trading a turn.',
+  ],
+  [
+    'V-shape signature',
+    'On the lower timeframe, a real turn runs into the level and straight back out with gaps. Chop at the level is not a turn.',
+  ],
+  [
+    'T-spot',
+    'TTrades’ zone inside the higher-timeframe candle where its wick is expected to form.',
+  ],
 ];
 
 const STUDIES: Study[] = [
@@ -331,43 +385,113 @@ const STUDIES: Study[] = [
       'Sponsor segments in the episode were skipped.',
     ],
   },
+  {
+    id: 'creamer',
+    name: 'Chris Creamer: order-flow day trading (Robbins Cup)',
+    sources: [
+      {
+        title:
+          'Trading WORLD CHAMPION Reveals the Orderflow Strategy That Won the Robbins Cup (Step-by-Step)',
+        creator: 'IQCapital, with Chris Creamer',
+        url: 'https://www.youtube.com/watch?v=PL7LKUsCgIQ',
+        length: '58:00',
+        published: 'Aug 11, 2026',
+      },
+    ],
+    core: 'The setup is only the last 5–10% of a trade. The market is an auction: in balance both sides build positions calmly, and when one side gets aggressive the other is forced to defend, add or exit. He trades the moment that forced push fails and leaves its traders trapped on the wrong side. He won the July micro day-trading division with +100%, trading only the first 90 minutes of the New York open on 5-minute MNQ candles.',
+    steps: {
+      title: 'His four steps, in order',
+      steps: [
+        'Environment, before the open. Higher-timeframe structure (value building up, down or sideways across the week) and the options gamma regime. Positive gamma: dealers sell rips and buy dips, so volatility is damped and breakouts fail. Negative gamma: dealers buy rips and sell dips, so moves are bigger and faster. Green does not mean long and red does not mean short. He also marks the call wall, put wall and gamma flip.',
+        'Location. Trade with the structure and only from discount (below value area in an up-structure, never buying premium). Discount is the 0.705 / 0.788 / 0.886 Fibonacci zone of the last swing, and it must sit outside the value area. He wants a swing or sweep inside the pullback first, and prefers zones price passed through quickly on low volume. Below the 0.886 without buyers taking over, the idea is dead.',
+        'Confirmation from order flow. Absorption: heavy aggressive selling (negative delta, volume and point of control in the lower wick) with no price result. Absorption alone is not a reversal. He waits for the candle to flip bullish with buy imbalances of 400%+ on the ask, then for the next candle to pull back and the sellers to fail a second time, higher up. He enters on that second failure.',
+        'Management. Stop just beyond the failed sellers. Buyers must get back into value; if they push and stay below it, move to breakeven or cut. Targets are swing points, clusters of resting orders at round numbers, or the point of control, trailing the stop behind buyer aggression. His typical result is 1.5–2R at a 60–65% win rate, profit factor about 1.8.',
+      ],
+    },
+    blocks: [
+      {
+        title: 'When he does not trade',
+        points: [
+          'Under 20,000 MNQ contracts per 5-minute candle: participation is dying, usually into lunch.',
+          'Slow grinds on falling volume, news due just before price reaches the zone, a zone inside value, or price already below the 0.886.',
+          'Selective participation is a trader’s biggest edge. He uses order flow mostly to filter trades out: many days have zero, one or two trades.',
+        ],
+      },
+      {
+        title: 'Discipline: fix the back end',
+        points: [
+          'Grade sessions A, B or C by execution, not P&L. Consistency comes from removing C sessions, the bad losses, not from finding more A setups.',
+          'A good loss is the plan executed exactly (no hesitation, no chasing, not early) that still lost: variance. A bad loss is a bent rule, like buying discount just because it is discount. A bad trade that wins is still bad, because it trains the habit.',
+          '“Don’t overtrade” is not a rule. A rule is a specific action at your own breaking point, found in your trade data: a P&L figure, a number of losses, or overconfidence after wins.',
+          'His own rules: a hard stop about 90 minutes after the open, stop after two losses in a row (at three he is 50/50 to start making bad decisions), and shut down after any rule-breaking mistake.',
+          'When he tilted, the cause was never the big losing trade but something earlier in the sequence. Find it and build a rule there.',
+          'His turning point, after losing his savings and going into debt: one micro contract on a prop account for a month, judging only execution. Size down until it is almost insulting.',
+          'Pick one strategy that suits your personality and stay with it. Hopping between YouTube setups leaves you with rules that contradict each other.',
+        ],
+      },
+    ],
+    mapping: [
+      'Environment maps to our volatility regime: 15-minute against 60-minute sigma, and the Deribit implied-volatility index logged since Dec 13. His positive-gamma chop is the back-and-forth at the strike where most of our losses sit.',
+      'Location maps to price: never paying premium in an up-structure is the same lesson as Bitcoin Trends #7 (do not buy the 15-minute extreme) and the 60–69c skip.',
+      'Confirmation can be measured: the bot logs Coinbase, Kraken, Bitstamp and Gemini buy and sell volume and the Coinbase book every second, so heavy aggressive selling with no new low, then a second, higher failure, can be defined exactly.',
+      'His 20,000-contract gate suggests a minimum-volume skip: no entries when BTC trading volume over the last 5 minutes is in its quietest band.',
+      'Two losses in a row then stop is a rule the paper account could be scored against, and a human rule for manual bets (magenta).',
+    ],
+    caveats: [
+      'A one-month competition win and his own stated numbers (60–65% win rate, about 1.8 profit factor); no audited record is shown. The video is produced by a prop firm that sells challenges.',
+      'Built for MNQ futures with options-market gamma data. Bitcoin has its own options market (Deribit), but naive GEX for BTC was not discussed.',
+    ],
+  },
 ];
 
 const SYNTHESIS: { step: string; teachers: string; window: string }[] = [
   {
     step: 'Bias from a closure',
-    teachers: 'TTrades and GxT: a higher-timeframe candle that sweeps the previous candle and closes back inside (C2) sets a one-sided bias. No closure, no bias, no trade.',
-    window: 'Read the last hourly candle (and the last 15-minute window) at the window’s open. A sweep-and-close-back sets the side to favour.',
+    teachers:
+      'TTrades and GxT: a higher-timeframe candle that sweeps the previous candle and closes back inside (C2) sets a one-sided bias. No closure, no bias, no trade.',
+    window:
+      'Read the last hourly candle (and the last 15-minute window) at the window’s open. A sweep-and-close-back sets the side to favour.',
   },
   {
     step: 'Only at a key level',
     teachers: 'All three: swings form at old highs and lows or at gaps, never at random prices.',
-    window: 'The levels that matter to a window: the previous window’s high and low, the hour’s high and low, and 1–5-minute gaps near the strike.',
+    window:
+      'The levels that matter to a window: the previous window’s high and low, the hour’s high and low, and 1–5-minute gaps near the strike.',
   },
   {
     step: 'Respect equilibrium',
-    teachers: 'TTrades, Afyz, GxT: a continuation candle forms its wick in the half of the previous candle nearest the move.',
-    window: 'An UP window should hold the upper half of the previous window’s range; trading below that 50% line early is the warning.',
+    teachers:
+      'TTrades, Afyz, GxT: a continuation candle forms its wick in the half of the previous candle nearest the move.',
+    window:
+      'An UP window should hold the upper half of the previous window’s range; trading below that 50% line early is the warning.',
   },
   {
     step: 'Confirm with divergence, fewer each step',
-    teachers: 'Afyz’s n minus 1: two divergences at the turn, one at the continuation gap, none on the entry chart. GxT: SMT fill, PSP or both at the gap.',
-    window: 'BTC against ETH at the window’s key level, judged on the 15-minute and hourly candles, not the 1-minute.',
+    teachers:
+      'Afyz’s n minus 1: two divergences at the turn, one at the continuation gap, none on the entry chart. GxT: SMT fill, PSP or both at the gap.',
+    window:
+      'BTC against ETH at the window’s key level, judged on the 15-minute and hourly candles, not the 1-minute.',
   },
   {
     step: 'See the V, not the chop',
-    teachers: 'Afyz and GxT: a real turn is a V out of the level with gaps; consolidation at the level gets swept first.',
-    window: 'BTC grinding back and forth at the strike is the chop. The near-strike skip already keeps the bot out of most of it.',
+    teachers:
+      'Afyz and GxT: a real turn is a V out of the level with gaps; consolidation at the level gets swept first.',
+    window:
+      'BTC grinding back and forth at the strike is the chop. The near-strike skip already keeps the bot out of most of it.',
   },
   {
     step: 'Mind time inside the candle',
-    teachers: 'TTrades’ open-high-low-close and Afyz’s protraction in time: the wick should come early, the body needs time.',
-    window: 'Minutes left matter as much as distance from the strike: a deep move against the side with 2 minutes left leaves no time for the body.',
+    teachers:
+      'TTrades’ open-high-low-close and Afyz’s protraction in time: the wick should come early, the body needs time.',
+    window:
+      'Minutes left matter as much as distance from the strike: a deep move against the side with 2 minutes left leaves no time for the body.',
   },
   {
     step: 'Perform the plan, triage the loss',
-    teachers: 'Howell: perform, do not chase wins; ask method, psychology or probability after each loss.',
-    window: 'Judge rules on 20+ trades, not one window, and keep manual bets apart from the bot’s record.',
+    teachers:
+      'Howell: perform, do not chase wins; ask method, psychology or probability after each loss.',
+    window:
+      'Judge rules on 20+ trades, not one window, and keep manual bets apart from the bot’s record.',
   },
 ];
 
@@ -474,7 +598,7 @@ export default function Studies() {
     <div className="space-y-6">
       <div className="glass-panel rounded-2xl p-4 text-sm leading-relaxed text-white/75 sm:p-5">
         <p>
-          Four YouTube lessons, each read in full from its captions on Dec 13, 2026, and restated
+          Five YouTube lessons, each read in full from its captions on Dec 13, 2026, and restated
           here in our own words with credit and a link to the creator. Where a point is the
           creator&apos;s claim it is written as theirs; the boxes headed{' '}
           <span className="font-semibold text-white">Our reading</span> are our own inference about
@@ -514,9 +638,7 @@ export default function Studies() {
       ))}
 
       <div className="glass-panel rounded-2xl p-4 sm:p-6">
-        <h3 className="text-base font-semibold text-white sm:text-lg">
-          One sequence, four voices
-        </h3>
+        <h3 className="text-base font-semibold text-white sm:text-lg">One sequence, four voices</h3>
         <p className="mt-2 max-w-4xl text-sm leading-relaxed text-white/70">
           Afyz says outright that his type 1 continuation, the MMXM internal-to-external model and
           GxT&apos;s universal sequence are the same idea. Read side by side, TTrades&apos; fractal
@@ -569,8 +691,8 @@ export default function Studies() {
           Ideas to test on paper
         </h3>
         <p className="mt-2 max-w-4xl text-sm leading-relaxed text-white/70">
-          Proposed, not running. Each would be replayed on the past record first and only then
-          tried on the <Paper /> account. None touches real money.
+          Proposed, not running. Each would be replayed on the past record first and only then tried
+          on the <Paper /> account. None touches real money.
         </p>
         <ol className="mt-4 grid gap-4 md:grid-cols-3">
           {TRIALS.map((t, i) => (

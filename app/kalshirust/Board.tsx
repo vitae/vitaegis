@@ -286,7 +286,7 @@ export function ClassicSections({
         index="16"
         fold
         title="Trading video studies"
-        note="Four YouTube lessons on market structure and trading psychology, studied in detail: TTrades' fractal model, Afyz's continuation logic, the GxT universal sequence and Rande Howell on the trading mind, each mapped to 15-minute Bitcoin windows."
+        note="Five YouTube lessons on market structure, order flow and trading psychology, studied in detail: TTrades' fractal model, Afyz's continuation logic, the GxT universal sequence, Rande Howell on the trading mind and Chris Creamer's order-flow day trading, each mapped to 15-minute Bitcoin windows."
       >
         <Studies />
       </Section>
