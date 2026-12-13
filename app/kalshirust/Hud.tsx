@@ -305,7 +305,7 @@ export default function Hud() {
                 <>
                   Every trade, newest first. <Paper>Paper trades are cyan</Paper>;{' '}
                   <span className="text-vitae-green">the bot&apos;s live trades are green</span>;{' '}
-                  <span className="text-vitae-magenta">your own hand bets are magenta</span> and
+                  <span className="text-vitae-magenta">your own manual bets are magenta</span> and
                   stay out of the bot&apos;s totals.
                 </>
               }
@@ -988,7 +988,7 @@ const FILTERS: Record<Filter, string> = {
   gap: 'Gap Rule',
   paper: 'Paper',
   live: 'Live',
-  hand: 'Hand bets',
+  hand: 'Manual',
 };
 
 function TradeList({
@@ -1072,9 +1072,9 @@ function TradeList({
                       <TickerLink ticker={t.ticker} />
                     </Td>
                     <Td className={color}>
-                      {hand ? 'hand bet' : ruleOf(t)}
+                      {hand ? 'Manual' : ruleOf(t)}
                       <span className="ml-2 text-[10px] uppercase tracking-[0.15em] opacity-60">
-                        {hand ? 'yours' : t.live ? 'live' : 'paper'}
+                        {hand ? '' : t.live ? 'live' : 'paper'}
                       </span>
                     </Td>
                     {(() => {

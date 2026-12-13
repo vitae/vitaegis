@@ -819,7 +819,7 @@ export default function LiveChart({
                 className={`mt-1.5 border-t pt-1.5 ${hovered.trade.source === 'manual' ? 'border-vitae-magenta/40 text-vitae-magenta' : hovered.trade.live ? 'border-vitae-green/40 text-vitae-green' : 'border-vitae-cyan/40 text-vitae-cyan'}`}
               >
                 {hovered.trade.source === 'manual'
-                  ? 'Your hand bet: bought'
+                  ? 'Manual: bought'
                   : hovered.trade.live
                     ? 'Real money: bought'
                     : 'Paper: bought'}{' '}
@@ -876,7 +876,7 @@ export default function LiveChart({
           <span className="mr-1.5 text-vitae-magenta" aria-hidden>
             ▲▼
           </span>
-          <span className="text-vitae-magenta">Your hand bet</span>, UP or DOWN, with the time
+          <span className="text-vitae-magenta">Manual</span> buy, UP or DOWN, with the time
         </li>
         <li>
           <span className="mr-1.5 text-vitae-cyan" aria-hidden>
