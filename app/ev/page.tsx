@@ -20,7 +20,7 @@ import {
 
 const title = 'Electro-Voice Festival Rig | VITAEGIS';
 const description =
-  'One Electro-Voice ETX-18SP sub, two ETX-12P tops and an Anker SOLIX S5000: specs, price quote and where to buy on Oʻahu.';
+  'One Electro-Voice ETX-18SP sub, two ETX-15P tops and an Anker SOLIX S5000: specs, price quote and where to buy on Oʻahu.';
 
 export const metadata: Metadata = {
   title,
@@ -69,38 +69,38 @@ const UNITS: RigUnit[] = [
   {
     id: 'tops',
     role: 'Tops',
-    name: 'Electro-Voice ETX-12P',
+    name: 'Electro-Voice ETX-15P',
     qty: 2,
-    line: 'Powered 12-inch two-way tops, one per side on stands.',
+    line: 'Powered 15-inch two-way tops, one per side on stands.',
     image:
-      'https://assets.electrovoicedynacord.com/transform/bd6dc869-b8ab-413f-b4d5-f730eb32cc1b/EV_ETX-12P_Front_Hero_Left?io=transform:fit,width:1000&format=webp&quality=70',
-    alt: 'Electro-Voice ETX-12P powered loudspeaker, front quarter view',
+      'https://assets.electrovoicedynacord.com/transform/1267e1a0-6a48-4c2b-a952-76f54311cfec/EV_ETX-15P_Front_Hero_Left?io=transform:fit,width:1000&format=webp&quality=70',
+    alt: 'Electro-Voice ETX-15P powered loudspeaker, front quarter view',
     stats: [
-      ['Range', '43 Hz – 20 kHz'],
+      ['Range', '40 Hz – 20 kHz'],
       ['Max SPL', '135 dB'],
-      ['Weight', '52 lb each'],
+      ['Weight', '61.1 lb each'],
     ],
     specs: [
       ['Type', '2-way powered loudspeaker'],
-      ['Frequency range (−10 dB)', '43 Hz – 20 kHz'],
-      ['Frequency response (−3 dB)', '55 Hz – 20 kHz'],
+      ['Frequency range (−10 dB)', '40 Hz – 20 kHz'],
+      ['Frequency response (−3 dB)', '48 Hz – 20 kHz'],
       ['Coverage', '90° × 60°'],
       ['Maximum SPL', '135 dB peak'],
-      ['Low driver', 'SMX2120 12" woofer'],
+      ['Low driver', 'SMX2150 15" woofer'],
       ['High driver', 'DH3-B 1.25" titanium compression driver'],
-      ['Crossover', '1.6 kHz'],
+      ['Crossover', '1.5 kHz'],
       ['Amplifier', 'Class-D, 2,000 W, FIR-Drive DSP'],
       ['Inputs', '2 × XLR/TRS combo'],
       ['Outputs', '1 × XLR link'],
       ['Power draw', '1.6 A at 100 V, at 1/8 power'],
-      ['Rigging', '8 × M10 suspension points'],
-      ['Dimensions (H × W × D)', '24 × 15 × 16 in (613 × 381 × 400 mm)'],
-      ['Net weight', '52.0 lb (23.6 kg)'],
-      ['Cabinet', '18 mm plywood with EVCoat'],
+      ['Mounting', '8 × M10 suspension points, 35 mm pole socket'],
+      ['Dimensions (H × W × D)', '27.2 × 17.0 × 17.6 in (691 × 431 × 447 mm)'],
+      ['Net weight', '61.1 lb (27.7 kg)'],
+      ['Cabinet', '18 mm 13-ply birch plywood with EVCoat'],
     ],
     source: {
-      label: 'Electro-Voice ETX-12P',
-      href: 'https://www.electrovoice.com/products/etx-12p',
+      label: 'Electro-Voice ETX-15P',
+      href: 'https://www.electrovoice.com/products/etx-15p',
     },
   },
   POWER_UNIT,
@@ -108,11 +108,11 @@ const UNITS: RigUnit[] = [
 
 const QUOTE: RigLine[] = [
   { item: 'Electro-Voice ETX-18SP sub', qty: 1, each: 2099, seller: 'Sweetwater price' },
-  { item: 'Electro-Voice ETX-12P top', qty: 2, each: 1599, seller: 'Musician’s Friend' },
+  { item: 'Electro-Voice ETX-15P top', qty: 2, each: 1699, seller: 'Guitar Center' },
 ];
 
 const TOTAL = lineTotal(QUOTE);
-const RIG_WEIGHT = 114.2 + 2 * 52;
+const RIG_WEIGHT = 114.2 + 2 * 61.1;
 const DRAW = 3 * 160;
 const HOURS = Math.floor((CAPACITY_WH * INVERTER_FACTOR) / DRAW);
 const HOURS_EXPANDED = Math.floor((EXPANDED_WH * INVERTER_FACTOR) / DRAW);
@@ -127,8 +127,8 @@ const SELLERS: RigSeller[] = [
       '(808) 454-0020',
       'The only Guitar Center in Hawaiʻi. It sells both models; call first to confirm stock.',
     ],
-    href: 'https://www.guitarcenter.com/Electro-Voice/ETX-18SP-18-Powered-Subwoofer.gc',
-    cta: 'ETX-18SP listing',
+    href: 'https://www.guitarcenter.com/Electro-Voice/ETX-15P-15-2-Way-Powered-Loudspeaker-1393256930574.gc',
+    cta: 'ETX-15P listing',
   },
   {
     name: 'Musician’s Friend',
@@ -137,8 +137,8 @@ const SELLERS: RigSeller[] = [
       'Carries both Electro-Voice models.',
       'Free ground shipping covers the 48 contiguous states only, so expect freight to Oʻahu.',
     ],
-    href: 'https://www.musiciansfriend.com/pro-audio/electro-voice-etx-12p-12-two-way-powered-loudspeaker',
-    cta: 'ETX-12P listing',
+    href: 'https://www.musiciansfriend.com/pro-audio/electro-voice-etx-18sp-18-powered-subwoofer',
+    cta: 'ETX-18SP listing',
   },
   ANKER_SELLER,
 ];
@@ -147,7 +147,7 @@ export default function EvPage() {
   return (
     <RigPage
       title="EV"
-      tagline="One 18-inch sub reaching 28 Hz, two 12-inch tops and a solar battery. An Electro-Voice ETX rig that fits in one truck."
+      tagline="One 18-inch sub reaching 28 Hz, two 15-inch tops and a solar battery. An Electro-Voice ETX rig that fits in one truck."
       checked={CHECKED}
       totals={[
         ['Speakers', usd(TOTAL, false)],
