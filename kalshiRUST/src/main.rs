@@ -284,6 +284,10 @@ const COMEBACK8_LIVE: bool = false;
 /// paper wins (21%, -$67) over 14 days and 0 of 7 on the paper account Dec 10, all bought within 0.35 sigmas of the strike.
 const COMEBACK8_ON: bool = false;
 const HERMES_LIVE: bool = true;
+/// Dec 13 03:09 UTC, the owner: "go live and raise bets to $20 with all of the rules that are profitable and have a high win
+/// percentage". Hermes won 18% on the paper account (11 buys, -$110) and 19% of 138 research buys (-$259) since Dec 9, so its
+/// real-money leg is off; the paper account keeps trading it.
+const HERMES_REAL: bool = false;
 /// Dec 7 study of the comeback's entries over 1,686 windows (train, test and the last 7 days agree on each point).
 /// Asks of 30c to 49c lost on both halves (-$8 then -$82) and are out of both comeback rules: the same money on a
 /// third fewer trades. BTC in the top fifth of its 60-minute range against the trade lost on both halves (-$50, -$38)
@@ -910,7 +914,7 @@ fn rules_line_safe() -> String {
         IDEA_BASE_ENTRIES * IDEA_SURE_WINDOW_MULT,
         IDEAS_LIVE_TRIPLE_P * 100.0,
         if COMEBACK8_ON { live(COMEBACK8_LIVE) } else { "off" },
-        live(HERMES_LIVE),
+        live(HERMES_REAL),
         COMEBACK_WINDOW_SHARE * 100.0,
         MANUAL_CUSHION * 100.0
     )
@@ -3343,7 +3347,7 @@ async fn run_window(
                         shadow_at(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "hermes", &note, SHADOW_DOLLARS * mult).await;
                         if HERMES_LIVE {
                             if hermes_sim_ok(edge.price, rem, engine_z(spot, strike, rem, ctx.vol.lock().unwrap().sigma_15m())) {
-                                comeback_rule_live(ctx, false, "hermes", &ticker, strike, close_ts, spot, edge, p_side, note.trim_start_matches("paper "), mult, &mut window_side, &mut comeback_spent).await;
+                                if HERMES_REAL { comeback_rule_live(ctx, false, "hermes", &ticker, strike, close_ts, spot, edge, p_side, note.trim_start_matches("paper "), mult, &mut window_side, &mut comeback_spent).await; }
                                 comeback_rule_live(ctx, true, "hermes", &ticker, strike, close_ts, spot, edge, p_side, note.trim_start_matches("paper "), mult, &mut sim_window_side, &mut sim_comeback_spent).await;
                             }
                         }

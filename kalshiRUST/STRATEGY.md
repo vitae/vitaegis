@@ -1209,3 +1209,10 @@ Owner: "raise my bets to $20". `enter` sizes every real-money bot order at LIVE_
 balance, for every rule (learn and rebuy, pullback, sure, Hermes); the x2/x3 tiers and the 15%-of-balance share no
 longer change a real order. The window caps still count the smaller pre-flat stakes, so a busy window can hold more than
 before: learn 1 + rebuy 1 + pullback 3 (6 from an 85% read) + sure 1 + Hermes 1. Paper stays at $100 flat.
+
+## Dec 13: real money = $20 on the profitable, high-win rules only
+Owner 03:09 UTC: "Go live and raise bets to $20 with All of the rules that are profitable and have a high win percentage".
+Records since Dec 9 23:15 UTC: learn real 11/11 +$12.63, paper 46 at 76% +$502; pullback paper 3/3, research 32 at 91%;
+sure real 1/1, paper 8/8, research 8/8. Real money: learn (+ its rebuy), pullback, sure at $20 flat (LIVE_STAKE_DOLLARS).
+Hermes real leg off (HERMES_REAL false: paper 18% -$110, research 19% -$259). Late stays paper until 20+ paper trades at 75%.
+Sharp rise, gap, final stay paper (too few trades). $100 total stop unchanged, no daily stop.
