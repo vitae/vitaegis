@@ -6,11 +6,21 @@ import RigPage, {
   type RigSeller,
   type RigUnit,
 } from '@/components/RigPage';
-import { ANKER_SELLER, CHECKED, EXTRAS, POWER, POWER_UNIT } from '@/lib/rig-power';
+import {
+  ANKER_SELLER,
+  CAPACITY_WH,
+  CHECKED,
+  EXPANDED_WH,
+  EXPANSION_NAME,
+  EXTRAS,
+  INVERTER_FACTOR,
+  POWER,
+  POWER_UNIT,
+} from '@/lib/rig-power';
 
 const title = 'Yamaha Festival Rig | VITAEGIS';
 const description =
-  'One Yamaha DXS18XLF sub, two DZR15 tops and an Anker SOLIX F3800 Plus: specs, price quote and where to buy on Oʻahu.';
+  'One Yamaha DXS18XLF sub, two DZR15 tops and an Anker SOLIX S5000: specs, price quote and where to buy on Oʻahu.';
 
 export const metadata: Metadata = {
   title,
@@ -104,8 +114,8 @@ const REGULAR = QUOTE.reduce((n, l) => n + (l.was ?? l.each) * l.qty, 0);
 const RIG_WEIGHT = 107.8 + 2 * 55.6;
 const DRAW = 180 + 2 * 150;
 const IDLE = 40 + 2 * 45;
-const HOURS = Math.floor((3840 * 0.85) / DRAW);
-const HOURS_EXPANDED = Math.floor((7680 * 0.85) / DRAW);
+const HOURS = Math.floor((CAPACITY_WH * INVERTER_FACTOR) / DRAW);
+const HOURS_EXPANDED = Math.floor((EXPANDED_WH * INVERTER_FACTOR) / DRAW);
 
 const SELLERS: RigSeller[] = [
   {
@@ -152,7 +162,7 @@ export default function YamahaPage() {
       quoteNote={`At regular price the speakers come to ${usd(REGULAR)}. Totals leave out Hawaiʻi tax, freight to Oʻahu, speaker stands, cables and covers.`}
       sellers={SELLERS}
       runtime={{
-        body: `Yamaha rates the three speakers at ${DRAW} W combined at 1/8 power and ${IDLE} W idle. Against 3,840 Wh, allowing about 15% for inverter loss, that is roughly ${HOURS} hours of music on one charge, or about ${HOURS_EXPANDED} hours with the BP3800 added. Two PS400 panels are rated at 800 W together, more than the rig draws at that level, so in strong sun the battery can hold its charge while the music plays.`,
+        body: `Yamaha rates the three speakers at ${DRAW} W combined at 1/8 power and ${IDLE} W idle. Against ${CAPACITY_WH.toLocaleString('en-US')} Wh, allowing about 15% for inverter loss, that is roughly ${HOURS} hours of music on one charge, or about ${HOURS_EXPANDED} hours with the ${EXPANSION_NAME} added. Two PS400 panels are rated at 800 W together, more than the rig draws at that level, so in strong sun the battery can hold its charge while the music plays.`,
         note: 'An estimate from rated figures, not a measurement. Hard bass at high volume draws more.',
       }}
       credit={`Product photos and specifications are from Yamaha and Anker. Prices checked ${CHECKED} and change often.`}

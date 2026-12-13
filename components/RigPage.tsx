@@ -173,9 +173,7 @@ export default function RigPage({
                       {power.note}
                     </span>
                   </td>
-                  <td className="py-3 text-right font-mono text-white/70">
-                    ~{usd(power.estimate, false)}
-                  </td>
+                  <td className="py-3 text-right font-mono text-white/70">{usd(power.estimate)}</td>
                 </tr>
                 <tr>
                   <td className="py-4 text-lg font-bold uppercase tracking-[0.08em]" colSpan={3}>

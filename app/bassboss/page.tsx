@@ -6,11 +6,21 @@ import RigPage, {
   type RigSeller,
   type RigUnit,
 } from '@/components/RigPage';
-import { ANKER_SELLER, CHECKED, EXTRAS, POWER, POWER_UNIT } from '@/lib/rig-power';
+import {
+  ANKER_SELLER,
+  CAPACITY_WH,
+  CHECKED,
+  EXPANDED_WH,
+  EXPANSION_NAME,
+  EXTRAS,
+  INVERTER_FACTOR,
+  POWER,
+  POWER_UNIT,
+} from '@/lib/rig-power';
 
 const title = 'BASSBOSS Festival Rig | VITAEGIS';
 const description =
-  'One BASSBOSS Makara dual 21-inch sub, two DV12-MK3 tops and an Anker SOLIX F3800 Plus: specs, price quote and where to buy.';
+  'One BASSBOSS Makara dual 21-inch sub, two DV12-MK3 tops and an Anker SOLIX S5000: specs, price quote and where to buy.';
 
 export const metadata: Metadata = {
   title,
@@ -98,8 +108,8 @@ const TOTAL = lineTotal(QUOTE);
 const RIG_WEIGHT = 294 + 2 * 63;
 const AMPS = 9 + 2 * 4.6;
 const DRAW = Math.round(AMPS * 120);
-const MINUTES = Math.round(((3840 * 0.85) / DRAW) * 6) * 10;
-const MINUTES_EXPANDED = Math.round(((7680 * 0.85) / DRAW) * 6) * 10;
+const MINUTES = Math.round(((CAPACITY_WH * INVERTER_FACTOR) / DRAW) * 6) * 10;
+const MINUTES_EXPANDED = Math.round(((EXPANDED_WH * INVERTER_FACTOR) / DRAW) * 6) * 10;
 const hm = (m: number) => (m % 60 ? `${Math.floor(m / 60)} hr ${m % 60} min` : `${m / 60} hr`);
 
 const SELLERS: RigSeller[] = [
@@ -147,7 +157,7 @@ export default function BassbossPage() {
       quoteNote={`A second Makara adds ${usd(SECOND_SUB, false)} and 294 lb, for ${usd(TOTAL + SECOND_SUB, false)} in speakers. Dealers sometimes discount both models. Totals leave out Hawaiʻi tax, freight to Oʻahu, speaker stands, cables and covers.`}
       sellers={SELLERS}
       runtime={{
-        body: `BASSBOSS lists a nominal draw of 9 A for the Makara and 4.6 A for each DV12, about ${DRAW.toLocaleString('en-US')} W for the rig at 120 V. Against 3,840 Wh, allowing about 15% for inverter loss, that is roughly ${hm(MINUTES)} on one charge, or about ${hm(MINUTES_EXPANDED)} with the BP3800 added. Two PS400 panels are rated at 800 W together, well under what the rig draws at that level, so solar slows the drain but does not cover it.`,
+        body: `BASSBOSS lists a nominal draw of 9 A for the Makara and 4.6 A for each DV12, about ${DRAW.toLocaleString('en-US')} W for the rig at 120 V. Against ${CAPACITY_WH.toLocaleString('en-US')} Wh, allowing about 15% for inverter loss, that is roughly ${hm(MINUTES)} on one charge, or about ${hm(MINUTES_EXPANDED)} with the ${EXPANSION_NAME} added. Two PS400 panels are rated at 800 W together, well under what the rig draws at that level, so solar slows the drain but does not cover it.`,
         note: 'An estimate from nominal figures, not a measurement. Real draw follows the music and the volume, and is often lower.',
       }}
       credit={`Product photos and specifications are from BASSBOSS and Anker. Prices checked ${CHECKED} and change often.`}
