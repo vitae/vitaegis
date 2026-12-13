@@ -1246,3 +1246,8 @@ Owner: "put the bets back on $5". LIVE_STAKE_DOLLARS is 5 (was 20 since 03:10 UT
 every rule that goes through `live_flat_stake` (learn and its rebuy, gap, sharp rise, pullback, sure), is $5 capped at
 the balance. No rule, switch, cap or stop changed. Paper stays at $100 flat. The Buy buttons on the HUD are the owner's
 own bets and keep their $5, $10 and $20 sizes.
+
+## Dec 13: learning model skips buys under 0.3 sigma from the strike
+Owner 10:55 UTC: "if these sorts of bets are the ones that keep losing, remove them". Paper first buys Dec 11-13: under 0.3
+engine sigmas won 25/38 (66%, +7% on stake); 0.3+ won 29/32 (91%, +20%). LEARN_MIN_ENGINE_Z 0.3 on every learn buy, paper
+and real (rebuy unchanged). Trigger: 10:18 UTC paper buy at 65c, BTC +$30 (0.24 sigma), lost $101.89. Small sample.
