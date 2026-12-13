@@ -194,6 +194,13 @@ const LEARN_REBUY_GAP_SECS: i64 = 30;
 const LEARN_MIN_STRIKE_DOLLARS: f64 = 30.0;
 const LEARN_LIVE_STAKE_DOLLARS: f64 = 5.0;
 const LEARN_LIVE_TRIES: u32 = 3;
+/// Dec 13 03:18 UTC, the owner: "we won 3 times sim gap sim 1 sim 2 should all be live so we can win live". The real
+/// account takes the learning model's first and second buys (the second on the paper account's own terms: same side,
+/// LEARN_REBUY_STEP more edge, LEARN_REBUY_GAP_SECS later) and the gap rule's one buy a window, each $20 flat
+/// (LIVE_STAKE_DOLLARS). These count apart from the mode's bets a window. Paper record since Dec 9 23:15 UTC: learn buy 1
+/// 36 of 46 (+21% on stake), buy 2 2 of 3, gap 6 of 8 (+32%); gap lost $959 on Dec 9 before it was cut to one buy a window.
+const LEARN_LIVE_MAX_BUYS: u32 = 2;
+const GAP_LIVE: bool = true;
 
 /// Dec 12, owner: "if the bot buys up, above the strike target and the price falls below the strike target and increases
 /// our gains greatly, buy again at the best price for the highest profit since we already bet up". Once a window, on the
@@ -3003,6 +3010,9 @@ async fn run_window(
     let mut learn_last_buy = 0i64;
     let mut learn_live_tries = 0u32;
     let mut learn_live_last = 0i64;
+    let mut learn_live_buys = 0u32;
+    let mut learn_live_best = f64::MIN;
+    let mut gap_live_done = false;
     let mut rebuy_done = false;
     let mut rebuy_low: Option<f64> = None;
     let mut learn_p: Option<f64> = None;
@@ -3442,6 +3452,23 @@ async fn run_window(
         }
 
         // ---- gap slot (simulated account only) ------------------------------------------
+        if GAP_LIVE && !gap_live_done && leg_on(ctx, false) && (GAP_MIN_SECS_LEFT..=GAP_MAX_SECS_LEFT).contains(&rem) && (spot - strike).abs() >= GAP_MIN_STRIKE_DOLLARS {
+            if let (Some(p_up), Some((bid, ask))) = (gap_p, yes_bid.zip(yes_ask)) {
+                if let Some(edge) = gap_entry(p_up, bid, ask) {
+                    let balance = *ctx.balance.lock().unwrap();
+                    let dollars = live_flat_stake(balance);
+                    let allowed = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
+                    if (dollars / edge.price).floor() >= 1.0 && allowed {
+                        let p_side = match edge.side { Side::Yes => edge.p_yes, Side::No => 1.0 - edge.p_yes };
+                        let note = format!("gap rule | {:.0}s left | {:.0}% after pulling halfway to the market, against an ask of {:.0}c | BTC {:+.0} from the strike", rem, p_side * 100.0, edge.price * 100.0, spot - strike);
+                        gap_live_done = true;
+                        if enter(ctx, &ticker, strike, close_ts, spot, edge.p_yes, edge.p_yes, 0.0, edge, dollars, "BTC 15 min (gap)", "gap", &note).await {
+                            window_side = Some(edge.side.as_str());
+                        }
+                    }
+                }
+            }
+        }
         if !gap_done && leg_on(ctx, true) && (GAP_MIN_SECS_LEFT..=GAP_MAX_SECS_LEFT).contains(&rem) && (spot - strike).abs() >= GAP_MIN_STRIKE_DOLLARS {
             if let (Some(p_up), Some((bid, ask))) = (gap_p, yes_bid.zip(yes_ask)) {
                 if let Some(edge) = gap_entry(p_up, bid, ask) {
@@ -3490,21 +3517,27 @@ async fn run_window(
                             }
                         }
                     }
-                    if learn_live_tries < LEARN_LIVE_TRIES && now - learn_live_last >= LEARN_REBUY_GAP_SECS && leg_on(ctx, false) && (LEARN_BET_MIN_SECS_LEFT..=LEARN_BET_MAX_SECS_LEFT).contains(&rem) {
-                        if let Some(edge) = learn_entry(p, bid, ask).filter(|_| learn_far(spot, strike)) {
+                    let live_try = if learn_live_buys == 0 { learn_live_tries < LEARN_LIVE_TRIES } else { learn_live_buys < LEARN_LIVE_MAX_BUYS };
+                    if live_try && now - learn_live_last >= LEARN_REBUY_GAP_SECS && leg_on(ctx, false) && (LEARN_BET_MIN_SECS_LEFT..=LEARN_BET_MAX_SECS_LEFT).contains(&rem) {
+                        let held = window_side;
+                        if let Some(edge) = learn_entry(p, bid, ask).filter(|_| learn_far(spot, strike)).filter(|e| learn_live_buys == 0 || (held == Some(e.side.as_str()) && learn_net_edge(p, e) >= learn_live_best + LEARN_REBUY_STEP - 1e-9)) {
                             let net = learn_net_edge(p, &edge);
                             let balance = *ctx.balance.lock().unwrap();
                             let dollars = live_stake(LEARN_LIVE_STAKE_DOLLARS.min(mode.max_order_dollars), true, ctx.stake_fraction, balance);
-                            let allowed = { let b = ctx.book.lock().await; b.can_record("bot") && b.open_on(&ticker) < mode.bets_per_window && !b.daily_stopped(ctx.daily_loss_limit) };
+                            let allowed = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
                             if (dollars / edge.price).floor() >= 1.0 && allowed {
                                 let p_side = match edge.side { Side::Yes => p, Side::No => 1.0 - p };
-                                let note = format!("learning model | {:.0}s left | model {:.0}% against an ask of {:.0}c (market mid {:.0}c), {:.1}c over ask and fee | BTC {:+.0} from the strike",
-                                    rem, p_side * 100.0, edge.price * 100.0, (bid + ask) / 2.0 * 100.0, net * 100.0, spot - strike);
+                                let note = format!("learning model buy {} | {:.0}s left | model {:.0}% against an ask of {:.0}c (market mid {:.0}c), {:.1}c over ask and fee | BTC {:+.0} from the strike",
+                                    learn_live_buys + 1, rem, p_side * 100.0, edge.price * 100.0, (bid + ask) / 2.0 * 100.0, net * 100.0, spot - strike);
                                 learn_live_tries += 1;
                                 learn_live_last = now;
                                 if enter(ctx, &ticker, strike, close_ts, spot, p, p, 0.0, edge, dollars, "BTC 15 min (learn)", "learn", &note).await {
                                     window_side = Some(edge.side.as_str());
                                     learn_live_tries = LEARN_LIVE_TRIES;
+                                    learn_live_buys += 1;
+                                    learn_live_best = learn_live_best.max(net);
+                                } else if learn_live_buys > 0 {
+                                    learn_live_buys = LEARN_LIVE_MAX_BUYS;
                                 }
                             }
                         }
