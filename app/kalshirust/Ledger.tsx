@@ -78,10 +78,10 @@ const HEADS: { label: string; right?: boolean }[] = [
   { label: 'Settled', right: true },
   { label: 'Side' },
   { label: 'Closed' },
+  { label: 'Bet', right: true },
   { label: 'Expected win', right: true },
   { label: 'Profit / loss', right: true },
   { label: 'Bought at' },
-  { label: 'Bet', right: true },
   { label: 'Result' },
 ];
 
@@ -501,6 +501,15 @@ export default function Ledger({
                       </td>
                       {i === 0 && closedCell}
                       <td
+                        className={`${cell} ${line} text-right ${paper ? 'text-vitae-cyan' : 'text-white/80'}`}
+                        title={`cost ${dollars(t.costCents)} + fee ${dollars(t.feeCents)}`}
+                      >
+                        {cents(t.priceCents)} × {t.count ?? '—'}
+                        <span className="ml-2 text-[11px] text-white/60">
+                          {dollars((t.costCents ?? 0) + (t.feeCents ?? 0))}
+                        </span>
+                      </td>
+                      <td
                         className={`${cell} ${line} text-right ${paper ? 'text-vitae-cyan/80' : 'text-vitae-green/80'}`}
                         title="what the bet pays if its side wins, after the fee"
                       >
@@ -532,15 +541,6 @@ export default function Ledger({
                             {ruleOf(t)} rule
                           </span>
                         )}
-                      </td>
-                      <td
-                        className={`${cell} ${line} text-right ${paper ? 'text-vitae-cyan' : 'text-white/80'}`}
-                        title={`cost ${dollars(t.costCents)} + fee ${dollars(t.feeCents)}`}
-                      >
-                        {cents(t.priceCents)} × {t.count ?? '—'}
-                        <span className="ml-2 text-[11px] text-white/60">
-                          {dollars((t.costCents ?? 0) + (t.feeCents ?? 0))}
-                        </span>
                       </td>
                       <td className={`${cell} ${line}`}>
                         {settled ? (
