@@ -99,6 +99,7 @@ const NAV = [
   { id: 'hermes', title: 'Hermes' },
   { id: 'trends', title: 'Bitcoin Trends' },
   { id: 'gold', title: 'Gold' },
+  { id: 'studies', title: 'Studies' },
 ];
 
 const upDown = (side: 'yes' | 'no' | null) =>

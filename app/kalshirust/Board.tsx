@@ -47,6 +47,7 @@ import BitcoinTrends from './BitcoinTrends';
 import Ledger from './Ledger';
 import PatternLab from './PatternLab';
 import Predictions from './Predictions';
+import Studies from './Studies';
 import {
   cents,
   clock,
@@ -278,6 +279,16 @@ export function ClassicSections({
         note="Kalshi's 15-minute gold market, watched and recorded for combo trading. No gold order is placed."
       >
         <Gold />
+      </Section>
+
+      <Section
+        id="studies"
+        index="16"
+        fold
+        title="Trading video studies"
+        note="Four YouTube lessons on market structure and trading psychology, studied in detail: TTrades' fractal model, Afyz's continuation logic, the GxT universal sequence and Rande Howell on the trading mind, each mapped to 15-minute Bitcoin windows."
+      >
+        <Studies />
       </Section>
     </>
   );
