@@ -1239,3 +1239,10 @@ DVOL (30-day implied volatility, annualised) once a minute and the weekly calend
 inflation, jobs) every 30 minutes. Logged as `dvol` and `news_next_secs` on heartbeats and in `kalshirust_ticks_1s`.
 Paper account only: `sim_record` sits out a window when a release lands in it or within 2 minutes before it opens.
 Real-money entries do not read either. To be tested against Kalshi's price with the other feeds.
+
+## Dec 13: real-money bets back to $5 flat
+
+Owner: "put the bets back on $5". LIVE_STAKE_DOLLARS is 5 (was 20 since 03:10 UTC), so every real-money bot order, on
+every rule that goes through `live_flat_stake` (learn and its rebuy, gap, sharp rise, pullback, sure), is $5 capped at
+the balance. No rule, switch, cap or stop changed. Paper stays at $100 flat. The Buy buttons on the HUD are the owner's
+own bets and keep their $5, $10 and $20 sizes.

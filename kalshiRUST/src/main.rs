@@ -1387,7 +1387,8 @@ const LATE_LIVE: bool = false;
 
 /// Dec 13 03:06 UTC, the owner: "raise my bets to $20". Every real-money bot order is LIVE_STAKE_DOLLARS, whatever the rule
 /// or stake tier asked (no x2/x3, no balance share), and never more than the balance. Paper stays at SIM_STAKE_DOLLARS.
-const LIVE_STAKE_DOLLARS: f64 = 20.0;
+/// Dec 13, the owner: "put the bets back on $5". 20 became 5; where a comment above says $20 it is this constant.
+const LIVE_STAKE_DOLLARS: f64 = 5.0;
 
 fn live_flat_stake(balance: f64) -> f64 {
     LIVE_STAKE_DOLLARS.min(balance.max(0.0))
@@ -5419,9 +5420,9 @@ mod tests {
     }
 
     #[test]
-    fn every_real_order_is_twenty_dollars_up_to_the_balance() {
-        assert!((live_flat_stake(100.0) - 20.0).abs() < 1e-9);
-        assert!((live_flat_stake(12.5) - 12.5).abs() < 1e-9);
+    fn every_real_order_is_five_dollars_up_to_the_balance() {
+        assert!((live_flat_stake(100.0) - 5.0).abs() < 1e-9);
+        assert!((live_flat_stake(3.5) - 3.5).abs() < 1e-9);
         assert!(live_flat_stake(-1.0).abs() < 1e-9);
     }
 
