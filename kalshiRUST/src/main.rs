@@ -980,6 +980,12 @@ async fn against_window_side(ctx: &Ctx, ticker: &str, sim: bool, side: Side) -> 
 const NEAR_STRIKE_DOLLARS: f64 = 25.0;
 const NEAR_STRIKE_SECS_LEFT: i64 = 300;
 
+/// Dec 13: favourites asking 60-69c with 3 to 7 minutes left lost after fees in each of Nov 2-19, Nov 20-Dec 6 and
+/// Dec 7-13 (-6.3c, -3.9c, -0.4c a dollar, 1,095 windows), so no entry there.
+fn mid_band_skip(price: f64, secs_left: i64) -> bool {
+    (0.595..0.695).contains(&price) && (180..=420).contains(&secs_left)
+}
+
 fn near_strike_skip(spot: f64, strike: f64, secs_left: i64) -> bool {
     spot > 0.0 && strike > 0.0 && (spot - strike).abs() < NEAR_STRIKE_DOLLARS && secs_left > NEAR_STRIKE_SECS_LEFT
 }
@@ -995,6 +1001,10 @@ async fn sim_record(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, sp
     let secs_left = close_ts - chrono::Utc::now().timestamp();
     if near_strike_skip(spot, strike, secs_left) {
         println!("[SIM] {} | {} {} @ {:.0}c skipped: BTC ${:.0} from the strike with {}s left", ticker, rule, edge.side.as_str().to_uppercase(), edge.price * 100.0, (spot - strike).abs(), secs_left);
+        return false;
+    }
+    if mid_band_skip(edge.price, secs_left) {
+        println!("[SIM] {} | {} {} @ {:.0}c skipped: 60-69c with {}s left", ticker, rule, edge.side.as_str().to_uppercase(), edge.price * 100.0, secs_left);
         return false;
     }
     if let Some(held) = against_window_side(ctx, ticker, true, edge.side).await {
@@ -3926,6 +3936,10 @@ async fn enter(
         println!("[SIGNAL] {} | {} {} @ {:.1}c skipped: BTC ${:.0} from the strike with {}s left", ticker, tag, edge.side.as_str().to_uppercase(), edge.price * 100.0, (spot - strike).abs(), close_ts - now);
         return false;
     }
+    if mid_band_skip(edge.price, close_ts - now) {
+        println!("[SIGNAL] {} | {} {} @ {:.1}c skipped: 60-69c with {}s left", ticker, tag, edge.side.as_str().to_uppercase(), edge.price * 100.0, close_ts - now);
+        return false;
+    }
     if let Some(held) = against_window_side(ctx, ticker, false, edge.side).await {
         println!("[SIGNAL] {} | {} {} @ {:.1}c skipped: this window already bet {}", ticker, tag, edge.side.as_str().to_uppercase(), edge.price * 100.0, held.to_uppercase());
         return false;
@@ -4446,6 +4460,10 @@ async fn rest_fav(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, spot
     let placed_ts = chrono::Utc::now().timestamp();
     if near_strike_skip(spot, strike, close_ts - placed_ts) {
         println!("[SIGNAL] {} | fav bid skipped: BTC ${:.0} from the strike with {}s left", ticker, (spot - strike).abs(), close_ts - placed_ts);
+        return false;
+    }
+    if mid_band_skip(edge.price, close_ts - placed_ts) {
+        println!("[SIGNAL] {} | fav bid @ {:.0}c skipped: 60-69c with {}s left", ticker, edge.price * 100.0, close_ts - placed_ts);
         return false;
     }
     let count = (dollars / edge.price).floor() as u32;
@@ -5092,6 +5110,8 @@ mod tests {
         assert!(final_entry(50_001.0, 0.90, 50_000.0, 0.60, 0.62).is_none(), "under $2 past the strike");
         assert!(final_entry(50_010.0, 0.99, 50_000.0, 0.93, 0.95).is_none(), "95c is over the cap");
         assert!(final_entry(50_005.0, 0.85, 50_000.0, 0.80, 0.82).is_none(), "3c is under the edge");
+        assert!(mid_band_skip(0.60, 300) && mid_band_skip(0.69, 180) && mid_band_skip(0.65, 420));
+        assert!(!mid_band_skip(0.70, 300) && !mid_band_skip(0.59, 300) && !mid_band_skip(0.65, 421) && !mid_band_skip(0.65, 179));
         assert!(near_strike_skip(50_010.0, 50_000.0, 301));
         assert!(!near_strike_skip(50_010.0, 50_000.0, 300));
         assert!(!near_strike_skip(50_025.0, 50_000.0, 600));

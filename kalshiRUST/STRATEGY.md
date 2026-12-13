@@ -1209,3 +1209,10 @@ Owner: "raise my bets to $20". `enter` sizes every real-money bot order at LIVE_
 balance, for every rule (learn and rebuy, pullback, sure, Hermes); the x2/x3 tiers and the 15%-of-balance share no
 longer change a real order. The window caps still count the smaller pre-flat stakes, so a busy window can hold more than
 before: learn 1 + rebuy 1 + pullback 3 (6 from an 85% read) + sure 1 + Hermes 1. Paper stays at $100 flat.
+
+## Dec 13: no 60-69c favourites with 3-7 minutes left
+
+Owner chose "Yes, paper and real money". Favourite bought at the ask, Nov 2-Dec 13 (events + archive), at 12, 10, 8,
+6 and 4 minutes left in 5c bands, three periods: early favourite buys lose 1-4c a dollar after fees on average and no
+time and price cell is positive in all three periods more often than chance. 60-69c with 3 to 7 minutes left lost in
+each period (-6.3c, -3.9c, -0.4c a dollar, 1,095 windows). `mid_band_skip` in sim_record, enter and rest_fav.
