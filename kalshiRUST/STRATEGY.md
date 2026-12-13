@@ -1216,3 +1216,9 @@ Records since Dec 9 23:15 UTC: learn real 11/11 +$12.63, paper 46 at 76% +$502; 
 sure real 1/1, paper 8/8, research 8/8. Real money: learn (+ its rebuy), pullback, sure at $20 flat (LIVE_STAKE_DOLLARS).
 Hermes real leg off (HERMES_REAL false: paper 18% -$110, research 19% -$259). Late stays paper until 20+ paper trades at 75%.
 Sharp rise, gap, final stay paper (too few trades). $100 total stop unchanged, no daily stop.
+
+## Dec 13: gap and the learning model's first two buys on real money
+Owner 03:18 UTC: "we won 3 times sim gap sim 1 sim 2 should all be live so we can win live". Real account now takes the
+learning model's buys 1 and 2 (buy 2 same side, 3c more edge, 30 s later, as on paper) and gap's one buy a window, $20 each
+(GAP_LIVE, LEARN_LIVE_MAX_BUYS). They count apart from BETS_PER_WINDOW. Paper since Dec 9 23:15 UTC: learn buy 1 36/46
+(+21%), buy 2 2/3, gap 6/8 (+32%). Gap lost $959 on Dec 9 before it was cut to one buy a window.
