@@ -142,6 +142,23 @@ const QUOTE: Line[] = [
 
 const POWER_ESTIMATE = 2600;
 
+type Extra = { item: string; note: string; qty: number; each: number };
+
+const EXTRAS: Extra[] = [
+  {
+    item: 'Anker SOLIX PS400 solar panel',
+    note: '400 W bifacial folding panel · 22 lb · IP68 · dealer price',
+    qty: 2,
+    each: 599.99,
+  },
+  {
+    item: 'Anker SOLIX BP3800 expansion battery',
+    note: 'Adds 3,840 Wh · 72.8 lb · last seen at Anker',
+    qty: 1,
+    each: 1799.99,
+  },
+];
+
 const usd = (n: number, cents = true) =>
   n.toLocaleString('en-US', {
     style: 'currency',
@@ -156,6 +173,9 @@ const RIG_WEIGHT = 107.8 + 2 * 55.6;
 const DRAW = 180 + 2 * 150;
 const IDLE = 40 + 2 * 45;
 const HOURS = Math.floor((3840 * 0.85) / DRAW);
+const HOURS_EXPANDED = Math.floor((7680 * 0.85) / DRAW);
+const EXTRAS_TOTAL = EXTRAS.reduce((n, e) => n + e.each * e.qty, 0);
+const round10 = (n: number) => Math.round(n / 10) * 10;
 
 type Seller = { name: string; kind: string; lines: string[]; href: string; cta: string };
 
@@ -325,7 +345,30 @@ export default function YamahaPage() {
                     With power
                   </td>
                   <td className="py-4 text-right font-mono text-xl text-vitae-green">
-                    ~{usd(Math.round((SALE + POWER_ESTIMATE) / 10) * 10, false)}
+                    ~{usd(round10(SALE + POWER_ESTIMATE), false)}
+                  </td>
+                </tr>
+                {EXTRAS.map((e) => (
+                  <tr key={e.item}>
+                    <td className="py-3">
+                      <span className="text-lg font-light text-white/90">{e.item}</span>
+                      <span className="block text-xs uppercase tracking-widest text-white/45">
+                        Extra · {e.note}
+                      </span>
+                    </td>
+                    <td className="py-3 text-right font-mono text-white/70">{e.qty}</td>
+                    <td className="py-3 text-right font-mono text-white/70">{usd(e.each)}</td>
+                    <td className="py-3 text-right font-mono text-white/90">
+                      {usd(e.each * e.qty)}
+                    </td>
+                  </tr>
+                ))}
+                <tr>
+                  <td className="py-4 text-lg font-bold uppercase tracking-[0.08em]" colSpan={3}>
+                    With extras
+                  </td>
+                  <td className="py-4 text-right font-mono text-xl text-vitae-green">
+                    ~{usd(round10(SALE + POWER_ESTIMATE + EXTRAS_TOTAL), false)}
                   </td>
                 </tr>
               </tbody>
@@ -333,7 +376,7 @@ export default function YamahaPage() {
           </div>
           <p className="mt-4 font-light text-white/60">
             At regular price the speakers come to {usd(REGULAR)}. Totals leave out Hawaiʻi tax,
-            freight to Oʻahu, speaker stands, cables, covers and solar panels.
+            freight to Oʻahu, speaker stands, cables and covers.
           </p>
         </section>
 
@@ -363,7 +406,9 @@ export default function YamahaPage() {
           <p className="mt-4 text-lg font-light text-white/90">
             Yamaha rates the three speakers at {DRAW} W combined at 1/8 power and {IDLE} W idle.
             Against 3,840 Wh, allowing about 15% for inverter loss, that is roughly {HOURS} hours of
-            music on one charge. Solar panels plugged in during the day stretch it further.
+            music on one charge, or about {HOURS_EXPANDED} hours with the BP3800 added. Two PS400
+            panels are rated at 800 W together, more than the rig draws at that level, so in strong
+            sun the battery can hold its charge while the music plays.
           </p>
           <p className="mt-3 font-light text-white/60">
             An estimate from rated figures, not a measurement. Hard bass at high volume draws more.
