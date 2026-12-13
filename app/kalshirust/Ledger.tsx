@@ -80,9 +80,9 @@ const HEADS: { label: string; right?: boolean }[] = [
   { label: 'Closed' },
   { label: 'Bet', right: true },
   { label: 'Expected win', right: true },
-  { label: 'Profit / loss', right: true },
-  { label: 'Bought at' },
   { label: 'Result' },
+  { label: 'Bought at' },
+  { label: 'Profit / loss', right: true },
 ];
 
 const cell = 'whitespace-nowrap px-3 py-2';
@@ -515,15 +515,16 @@ export default function Ledger({
                       >
                         {expectedWinCents(t) == null ? '—' : signedDollars(expectedWinCents(t))}
                       </td>
-                      <td
-                        className={`${cell} ${line} text-right font-semibold ${paper ? 'text-sm text-vitae-cyan' : `text-base ${tone(t.pnlCents)}`}`}
-                        title={
-                          paper
-                            ? 'the paper trade on the $10,000 paper account, not real money'
-                            : undefined
-                        }
-                      >
-                        {settled ? signedDollars(t.pnlCents) : '—'}
+                      <td className={`${cell} ${line}`}>
+                        {settled ? (
+                          <span
+                            className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${win ? 'border-vitae-green/60 text-vitae-green' : 'border-vitae-red/60 text-vitae-red'}`}
+                          >
+                            {win ? 'WON' : 'LOST'}
+                          </span>
+                        ) : (
+                          <span className="text-white/60">pending</span>
+                        )}
                       </td>
                       <td className={`${cell} ${line}`}>
                         <span
@@ -542,16 +543,15 @@ export default function Ledger({
                           </span>
                         )}
                       </td>
-                      <td className={`${cell} ${line}`}>
-                        {settled ? (
-                          <span
-                            className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${win ? 'border-vitae-green/60 text-vitae-green' : 'border-vitae-red/60 text-vitae-red'}`}
-                          >
-                            {win ? 'WON' : 'LOST'}
-                          </span>
-                        ) : (
-                          <span className="text-white/60">pending</span>
-                        )}
+                      <td
+                        className={`${cell} ${line} text-right font-semibold ${paper ? 'text-sm text-vitae-cyan' : `text-base ${tone(t.pnlCents)}`}`}
+                        title={
+                          paper
+                            ? 'the paper trade on the $10,000 paper account, not real money'
+                            : undefined
+                        }
+                      >
+                        {settled ? signedDollars(t.pnlCents) : '—'}
                       </td>
                     </tr>
                   );
