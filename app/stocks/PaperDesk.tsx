@@ -8,6 +8,7 @@ import {
   type LiveQuotes,
   type PaperHistory,
   type PortfolioState,
+  type PositionState,
 } from '@/lib/stocks-portfolio';
 import type { PaperPortfolio, PeriodKey } from './data';
 import { cents, sign, signedPct, signedUsd, tone, usd } from './format';
@@ -172,6 +173,11 @@ function Desk({ id, dir, state, names, targets, weighting, opened, mark, onChart
     (sum, p) => sum + p.shares * (targets[p.ticker] ?? p.last),
     0,
   );
+  const targetProfit = (p: PositionState) => {
+    const target = targets[p.ticker];
+    return target === undefined ? undefined : p.shares * target - p.cost;
+  };
+  const targetProfits = state.positions.reduce((sum, p) => sum + (targetProfit(p) ?? 0), 0);
 
   return (
     <>
@@ -238,7 +244,7 @@ function Desk({ id, dir, state, names, targets, weighting, opened, mark, onChart
         <table className={`${styles.table} mt-4`}>
           <caption className="sr-only">
             Each position&apos;s dollars at the entry, weight, shares, entry price, analyst target,
-            latest close and gain or loss since the entry
+            profit if it reaches that target, latest close and gain or loss since the entry
           </caption>
           <thead>
             <tr>
@@ -262,6 +268,11 @@ function Desk({ id, dir, state, names, targets, weighting, opened, mark, onChart
                   target
                 </th>
               )}
+              {hasTargets && (
+                <th scope="col" className="hidden text-right lg:table-cell">
+                  tgt p/l $
+                </th>
+              )}
               <th scope="col" className="text-right">
                 last
               </th>
@@ -280,6 +291,7 @@ function Desk({ id, dir, state, names, targets, weighting, opened, mark, onChart
             {heaviestFirst.map((p) => {
               const day = p.moves[p.moves.length - 1] ?? null;
               const target = targets[p.ticker];
+              const atTarget = targetProfit(p);
               return (
                 <tr key={p.ticker}>
                   <th scope="row" className="text-left">
@@ -314,6 +326,13 @@ function Desk({ id, dir, state, names, targets, weighting, opened, mark, onChart
                       {target === undefined ? '—' : usd(target)}
                     </td>
                   )}
+                  {hasTargets && (
+                    <td
+                      className={`hidden text-right lg:table-cell ${atTarget === undefined ? 'text-vitae-gray' : tone(atTarget)}`}
+                    >
+                      {atTarget === undefined ? '—' : signedUsd(atTarget)}
+                    </td>
+                  )}
                   <td className="text-right text-white">{usd(p.last)}</td>
                   <td
                     className={`hidden text-right md:table-cell ${day === null ? 'text-vitae-gray' : tone(day)}`}
@@ -340,6 +359,11 @@ function Desk({ id, dir, state, names, targets, weighting, opened, mark, onChart
               <td className="hidden lg:table-cell" />
               <td className="hidden md:table-cell" />
               {hasTargets && <td className="hidden lg:table-cell" />}
+              {hasTargets && (
+                <td className={`hidden text-right lg:table-cell ${tone(targetProfits)}`}>
+                  {signedUsd(targetProfits)}
+                </td>
+              )}
               <td className="text-right">{usd(state.value)}</td>
               <td
                 className={`hidden text-right md:table-cell ${latest ? tone(latest.change) : 'text-vitae-gray'}`}
