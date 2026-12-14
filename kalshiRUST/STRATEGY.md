@@ -1290,3 +1290,11 @@ Real rules: learning model (0.45+ sigma, 79c max), gap, pullback, sure. Rebuy of
   per Hawaii day. accepted_side "no" takes the maker's NO bid (buy YES), per Kalshi FIX ("BUY accepts the maker's NO
   quote"); the position is read back and a NO position stops real-money combos (COMBO_ACCEPT_SIDE to flip).
 - Collections with size_max 0 have no leg limit (was read as 0 legs). One-sided books 5c from $0/$1 count as decided legs.
+- 23:24 UTC, owner: "have the bot decide when to buy the 8 leg combo for the most profit". The real-money best 8 now
+  asks makers at 10, 8, 6 and 4 minutes left and at the 2-minute decision, and buys the first quote at or under
+  min(estimated chance / 1.10, least likely leg - 2c, 97c). Estimated chance = legs' chances multiplied x (1 + half the
+  measured lift), lift = all-8-right / mid product by minute (2.25 at 10 min, 1.46 at 6, 1.11 at 2; 664 windows,
+  research/combo_timing.py), never above the least likely leg. One real buy per window. Paper combos no longer ask for
+  quotes (COMBO_QUOTE_PAPER=true to restore) so the checks fit Kalshi's 5,000 combo markets a week.
+- Paper account, HUD and combo tables count from 23:45 UTC Dec 14 (owner: "clear all tables to start from scratch").
+  Picks history (the ranking) is kept.
