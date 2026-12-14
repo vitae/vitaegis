@@ -2224,7 +2224,7 @@ async fn auto_topup(ctx: &Ctx) {
     };
     let moved = topup::moved_today(topup::LEDGER);
     let Some(dollars) = cfg.plan(main, btc, moved) else {
-        if btc < cfg.floor {
+        if !cfg.sweep && btc < cfg.floor {
             println!("[TOPUP] Exchange {} holds ${:.2}, under the ${:.2} floor, but nothing can move: ${:.2} on exchange {}, ${:.2} moved today, {}", BTC_EXCHANGE_INDEX, btc, cfg.floor, main, topup::MAIN_EXCHANGE_INDEX, moved, cfg.cap_label());
         }
         return;
@@ -2420,9 +2420,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         learn: Default::default(),
     });
     match &ctx.topup {
+        Some(t) if t.sweep => println!("[TOPUP] On: sweep everything on exchange {} to exchange {} at every window; {} (${:.2} moved today)", topup::MAIN_EXCHANGE_INDEX, BTC_EXCHANGE_INDEX, t.cap_label(), topup::moved_today(topup::LEDGER)),
         Some(t) if t.add > 0.0 => println!("[TOPUP] On: when exchange {} holds under ${:.2}, move ${:.2} from exchange {}; {} (${:.2} moved today)", BTC_EXCHANGE_INDEX, t.floor, t.add, topup::MAIN_EXCHANGE_INDEX, t.cap_label(), topup::moved_today(topup::LEDGER)),
         Some(t) => println!("[TOPUP] On: when exchange {} holds under ${:.2}, move up to ${:.2} from exchange {} to fill it to ${:.2}; {} (${:.2} moved today)", BTC_EXCHANGE_INDEX, t.floor, t.target, topup::MAIN_EXCHANGE_INDEX, t.target, t.cap_label(), topup::moved_today(topup::LEDGER)),
-        None => println!("[TOPUP] Off (AUTO_TOPUP, TOPUP_FLOOR_DOLLARS, TOPUP_TARGET_DOLLARS or TOPUP_ADD_DOLLARS, TOPUP_DAILY_CAP_DOLLARS)"),
+        None => println!("[TOPUP] Off (AUTO_TOPUP, TOPUP_FLOOR_DOLLARS, TOPUP_TARGET_DOLLARS or TOPUP_ADD_DOLLARS, TOPUP_DAILY_CAP_DOLLARS, TOPUP_SWEEP)"),
     }
 
     {

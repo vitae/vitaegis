@@ -2,7 +2,8 @@
 //! `POST /portfolio/intra_exchange_instance_transfer`. Off unless AUTO_TOPUP=true. When the BTC exchange holds less
 //! than TOPUP_FLOOR_DOLLARS it is filled back to TOPUP_TARGET_DOLLARS, never moving more than TOPUP_DAILY_CAP_DOLLARS
 //! in a UTC day. With TOPUP_ADD_DOLLARS set it moves that fixed amount instead of filling to a target (Dec 8, the owner:
-//! "If exchange 2 goes under 50, add 49"). Every transfer is a line in topups.jsonl, which carries the daily cap across restarts.
+//! "If exchange 2 goes under 50, add 49"). With TOPUP_SWEEP=true it moves everything on exchange 0 at every check, whatever
+//! exchange 2 holds (Dec 14, the owner: "Everything always should be moved to exchange shard 2 from exchange shard 0"). Every transfer is a line in topups.jsonl, which carries the daily cap across restarts.
 
 use serde_json::{json, Value};
 use std::fs;
@@ -21,6 +22,8 @@ pub struct TopUp {
     pub daily_cap: f64,
     /// A fixed amount to move when under the floor; 0 fills to the target instead.
     pub add: f64,
+    /// Move all of exchange 0 at every check, ignoring the floor, target and fixed amount.
+    pub sweep: bool,
 }
 
 impl TopUp {
@@ -29,17 +32,17 @@ impl TopUp {
     pub fn from_env() -> Option<TopUp> {
         let on = std::env::var("AUTO_TOPUP").map(|v| v.eq_ignore_ascii_case("true")).unwrap_or(false);
         let num = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0);
-        let t = TopUp { floor: num("TOPUP_FLOOR_DOLLARS"), target: num("TOPUP_TARGET_DOLLARS"), daily_cap: num("TOPUP_DAILY_CAP_DOLLARS"), add: num("TOPUP_ADD_DOLLARS") };
-        (on && (t.add > 0.0 || (t.target > 0.0 && t.target >= t.floor))).then_some(t)
+        let t = TopUp { floor: num("TOPUP_FLOOR_DOLLARS"), target: num("TOPUP_TARGET_DOLLARS"), daily_cap: num("TOPUP_DAILY_CAP_DOLLARS"), add: num("TOPUP_ADD_DOLLARS"), sweep: std::env::var("TOPUP_SWEEP").map(|v| v.eq_ignore_ascii_case("true")).unwrap_or(false) };
+        (on && (t.sweep || t.add > 0.0 || (t.target > 0.0 && t.target >= t.floor))).then_some(t)
     }
 
     /// Dollars to move, rounded down to the cent: the fixed amount, or what fills the BTC exchange to the target, limited by the main
     /// balance and what is left of the daily cap. None while the BTC exchange holds the floor or more.
     pub fn plan(&self, main: f64, btc: f64, moved_today: f64) -> Option<f64> {
-        if btc >= self.floor {
+        if !self.sweep && btc >= self.floor {
             return None;
         }
-        let amount = if self.add > 0.0 { self.add } else { self.target - btc }.min(main);
+        let amount = if self.sweep { main } else if self.add > 0.0 { self.add } else { self.target - btc }.min(main);
         let amount = if self.daily_cap > 0.0 { amount.min(self.daily_cap - moved_today) } else { amount };
         let amount = (amount * 100.0 + 1e-6).floor() / 100.0;
         (amount >= MIN_TRANSFER).then_some(amount)
@@ -117,12 +120,12 @@ mod tests {
     use super::*;
 
     fn cfg() -> TopUp {
-        TopUp { floor: 10.0, target: 30.0, daily_cap: 50.0, add: 0.0 }
+        TopUp { floor: 10.0, target: 30.0, daily_cap: 50.0, add: 0.0, sweep: false }
     }
 
     #[test]
     fn a_fixed_amount_moves_whole_when_under_the_floor() {
-        let t = TopUp { floor: 50.0, target: 0.0, daily_cap: 60.0, add: 49.0 };
+        let t = TopUp { floor: 50.0, target: 0.0, daily_cap: 60.0, add: 49.0, sweep: false };
         assert_eq!(t.plan(500.0, 50.0, 0.0), None);
         assert_eq!(t.plan(500.0, 41.42, 0.0), Some(49.0));
         assert_eq!(t.plan(500.0, 3.0, 0.0), Some(49.0), "the amount is fixed, not a fill");
@@ -131,6 +134,15 @@ mod tests {
         let free = TopUp { daily_cap: 0.0, ..t };
         assert_eq!(free.plan(500.0, 41.42, 980.0), Some(49.0), "a cap of 0 is no cap");
         assert_eq!(free.cap_label(), "no daily limit");
+    }
+
+    #[test]
+    fn a_sweep_moves_all_of_exchange_0_whatever_exchange_2_holds() {
+        let t = TopUp { floor: 0.0, target: 0.0, daily_cap: 0.0, add: 0.0, sweep: true };
+        assert_eq!(t.plan(123.456, 500.0, 0.0), Some(123.45));
+        assert_eq!(t.plan(123.456, 0.0, 9000.0), Some(123.45));
+        assert_eq!(t.plan(0.99, 0.0, 0.0), None, "under $1 stays");
+        assert_eq!(TopUp { daily_cap: 50.0, ..t }.plan(123.0, 0.0, 20.0), Some(30.0), "a set daily cap still holds");
     }
 
     #[test]
