@@ -1273,3 +1273,7 @@ only if Kalshi's makers price legs as independent. Built: every 2 s each 15-minu
 recorded: btc_eth, top10, all, max (legs at 90c+ mid, COMBO_MAX_P). Each is priced by a real request for quote that is never accepted
 (create combo market, RFQ for $5, best NO bid -> YES price, delete); with no quote the price is the legs' asks multiplied
 (priced_by "legs"). Results in kalshirust_combos once every leg settles. No order path exists; COMBO_PAPER=false turns it off.
+
+## Dec 14: real-money bets back to $20
+Owner 22:39 UTC: "up the stakes on the btc 15 min window to $20 bets". LIVE_STAKE_DOLLARS 20 (capped at the balance).
+Real rules: learning model (0.45+ sigma, 79c max), gap, pullback, sure. Rebuy off; sharp, late, Hermes paper only.
