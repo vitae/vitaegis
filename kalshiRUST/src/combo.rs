@@ -74,13 +74,14 @@ fn close_ts(m: &Value) -> Option<i64> {
     m["close_time"].as_str().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).map(|d| d.timestamp())
 }
 
-/// A leg from Kalshi's market object, or None without a ticker, event or close time.
+/// A leg from Kalshi's market object, or None without a ticker, event, close time or price to beat. The price to beat
+/// keeps out 15-minute series that are not UP/DOWN, such as KXCRYPTOLEAD15M (which coin leads).
 pub fn leg_from_market(name: &str, m: &Value) -> Option<Leg> {
     Some(Leg {
         name: name.to_string(),
         ticker: m["ticker"].as_str().filter(|t| !t.is_empty())?.to_string(),
         event: m["event_ticker"].as_str().filter(|t| !t.is_empty())?.to_string(),
-        strike: m["floor_strike"].as_f64().unwrap_or(0.0),
+        strike: m["floor_strike"].as_f64().filter(|k| *k > 0.0)?,
         close_ts: close_ts(m)?,
         yes_bid: dollars(m, "yes_bid_dollars").unwrap_or(0.0),
         yes_ask: dollars(m, "yes_ask_dollars").unwrap_or(0.0),
@@ -571,6 +572,8 @@ mod tests {
         let l = leg_from_market("ETH", current_market(&ms, now).unwrap()).unwrap();
         assert_eq!((l.ticker.as_str(), l.event.as_str(), l.yes_bid, l.yes_ask, l.strike), ("KXETH15M-A", "KXETH15M-EA", 0.33, 0.35, 1472.78));
         assert!(leg_from_market("X", &json!({ "ticker": "T" })).is_none());
+        let lead = json!({ "ticker": "KXCRYPTOLEAD15M-26DEC141730-XRP", "event_ticker": "KXCRYPTOLEAD15M-26DEC141730", "floor_strike": 0, "close_time": "2026-12-14T22:30:00Z" });
+        assert!(leg_from_market("CRYPTOLEAD", &lead).is_none(), "not an UP/DOWN market");
     }
 
     #[test]
