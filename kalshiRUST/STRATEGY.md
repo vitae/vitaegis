@@ -1274,6 +1274,9 @@ recorded: btc_eth, top10, all, max (legs at 90c+ mid, COMBO_MAX_P). Each is pric
 (create combo market, RFQ for $5, best NO bid -> YES price, delete); with no quote the price is the legs' asks multiplied
 (priced_by "legs"). Results in kalshirust_combos once every leg settles. No order path exists; COMBO_PAPER=false turns it off.
 
+## Dec 14: real-money bets back to $20
+Owner 22:39 UTC: "up the stakes on the btc 15 min window to $20 bets". LIVE_STAKE_DOLLARS 20 (capped at the balance).
+Real rules: learning model (0.45+ sigma, 79c max), gap, pullback, sure. Rebuy off; sharp, late, Hermes paper only.
 ## Dec 14 (later): combo sets the owner named, picks ranked, real money on one 7-leg combo
 - Owner, 12:34-12:46 PM HST: best 8 crypto / crypto+commodities, BTC + GOLD, ETH + BTC, GOLD + SILVER, ETH + DOGE + BNB,
   an 8-leg ETH SOL XRP DOGE BNB HYPE ZEC + "another one we can guess right" (no BTC), oil tracked only; then

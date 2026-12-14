@@ -55,11 +55,17 @@ const CANDLES = 'https://api.exchange.coinbase.com/products/BTC-USD/candles?gran
 const W = 1200;
 const LEFT = 8;
 const RIGHT = W - 84;
-const TOP = 34;
-const MAIN_BOTTOM = 356;
-const QUOTE_TOP = 388;
-const QUOTE_BOTTOM = 462;
-const H = 488;
+const TOP = 70;
+const MAIN_BOTTOM = 392;
+const QUOTE_TOP = 424;
+const QUOTE_BOTTOM = 498;
+const H = 524;
+
+const btcLabel = (p: number, wide: boolean) =>
+  wide
+    ? `$${p.toLocaleString('en-US', { maximumFractionDigits: 0 })}`
+    : `${(p / 1000).toFixed(2)}k`;
+const arrow = (side: 'yes' | 'no') => (side === 'yes' ? '▲' : '▼');
 
 function niceTicks(lo: number, hi: number, count = 5): number[] {
   if (hi <= lo) return [lo];
@@ -470,6 +476,23 @@ export default function LiveChart({
               const traded = (w.row?.trades.length ?? 0) > 0;
               const outcome = w.row?.outcome ?? null;
               const label = w.current ? 'LIVE' : (outcome ?? (w.row ? '—' : ''));
+              const wide = bandWidth >= 170;
+              const winStrike = w.current ? strike : (w.row?.strike ?? null);
+              const winPrice = w.current ? shown : (w.row?.settled ?? null);
+              const realSides = [...new Set((w.row?.trades ?? []).map((t) => t.side))].filter(
+                (x): x is 'yes' | 'no' => x != null,
+              );
+              const paperSides = [...new Set((w.row?.paper ?? []).map((t) => t.side))].filter(
+                (x): x is 'yes' | 'no' => x != null,
+              );
+              const betSides = realSides.length ? realSides : paperSides;
+              const betText = betSides.length
+                ? betSides
+                    .map((x) => `${arrow(x)}${wide ? (x === 'yes' ? ' UP' : ' DOWN') : ''}`)
+                    .join(' ')
+                : wide
+                  ? 'No bet'
+                  : '—';
               const tagColor = w.current
                 ? '#ffffff'
                 : outcome === 'UP'
@@ -490,7 +513,7 @@ export default function LiveChart({
                   <line
                     x1={bx}
                     x2={bx}
-                    y1={TOP - 20}
+                    y1={TOP - 64}
                     y2={QUOTE_BOTTOM}
                     stroke="#ffffff"
                     strokeOpacity="0.14"
@@ -499,6 +522,50 @@ export default function LiveChart({
                   {traded && (
                     <rect x={bx + 1} y={TOP - 2} width={bandWidth - 2} height={3} fill={MAGENTA} />
                   )}
+                  {bandWidth >= 70 && winStrike != null && (
+                    <text x={bx + 6} y={TOP - 50} fontSize={wide ? 11 : 10} fontWeight="600">
+                      <tspan fill={TARGET_YELLOW}>{btcLabel(winStrike, wide)}</tspan>
+                      {winPrice != null && (
+                        <>
+                          <tspan fill="#ffffff" fillOpacity="0.5">
+                            {wide ? ' → ' : '→'}
+                          </tspan>
+                          <tspan fill={winPrice > winStrike ? '#00ff00' : '#ff3b3b'}>
+                            {btcLabel(winPrice, wide)}
+                            {w.current && wide ? ' now' : ''}
+                          </tspan>
+                        </>
+                      )}
+                    </text>
+                  )}
+                  {bandWidth >= 70 && (w.row != null || w.current) ? (
+                    <text x={bx + 6} y={TOP - 32} fontSize={wide ? 11 : 10} fontWeight="600">
+                      <tspan fill="#ffffff" fillOpacity="0.5">
+                        {wide && betSides.length ? 'Bet ' : ''}
+                      </tspan>
+                      <tspan
+                        fill={
+                          realSides.length ? '#00ff00' : paperSides.length ? '#00ffff' : '#ffffff'
+                        }
+                        fillOpacity={betSides.length ? 1 : 0.5}
+                      >
+                        {betText}
+                      </tspan>
+                      <tspan fill="#ffffff" fillOpacity="0.5">
+                        {wide ? ' · Was ' : ' → '}
+                      </tspan>
+                      <tspan
+                        fill={
+                          outcome === 'UP' ? '#00ff00' : outcome === 'DOWN' ? '#ff3b3b' : '#ffffff'
+                        }
+                        fillOpacity={outcome ? 1 : 0.5}
+                      >
+                        {outcome
+                          ? `${outcome === 'UP' ? '▲' : '▼'}${wide ? ` ${outcome}` : ''}`
+                          : '…'}
+                      </tspan>
+                    </text>
+                  ) : null}
                   <text x={bx + 6} y={TOP - 10} fontSize="12" fill="#ffffff" fillOpacity="0.6">
                     {bandWidth >= 130 ? clock(w.openMs) : ''}
                   </text>
