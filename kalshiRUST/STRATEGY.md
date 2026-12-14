@@ -1256,3 +1256,9 @@ and real (rebuy unchanged). Trigger: 10:18 UTC paper buy at 65c, BTC +$30 (0.24 
 Owner asked what causes the losses ("minimize losses at all costs"). All 10 paper losses since 08:15 UTC were learn buys at
 63-77c, 0.3-0.7 sigma. Learn Dec 11-13 at 0.30-0.45: 22/30 (+$17 at $100); 0.45-0.6: 15/17 (+$164); 0.6+: 16/18 (+$262).
 Owner chose 0.45 on a card (losses 12 -> 4, +$426 vs +$443). Paper and real. Mostly one day of data.
+
+## Dec 14: fewer lopsided losses
+Owner 12:06 UTC: "We can't risk losing $100 to make $15 unless it's guaranteed, fix our rules so we have less losses".
+Paper Dec 11-14 by price: learn (0.45+ sigma) 80-89c won 17/20, break-even (-$2 at $100); 70-79c 22/28 +$206. Sure 93-97c at
+2+ sigma 16/16 (kept: the near-guaranteed case). Changes: LEARN_MAX_PRICE 0.79 (paper and real); REBUY_ON false (0/4 real,
+-$19); SHARP_REAL false (1/3 paper since Dec 11; sharp stays on paper). Late, Hermes still paper only.

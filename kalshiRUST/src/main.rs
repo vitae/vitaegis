@@ -57,7 +57,8 @@ const SHARP_RISE_LIVE: bool = false;
 /// Dec 13 03:44 UTC (owner: "whenever a paper bet is made, make a live bet at the same time"): each paper sharp-rise buy
 /// also places a real $20 order (LIVE_STAKE_DOLLARS) on the same side, if the real account's window side allows it. On
 /// from the 04:15 UTC restart; Late and Hermes stay paper, never live (owner 03:52 UTC).
-const SHARP_REAL: bool = true;
+/// Back to paper only Dec 14 (owner: "fix our rules so we have less losses"): 1 of 3 paper sharp buys won since Dec 11.
+const SHARP_REAL: bool = false;
 /// Dec 8, the owner: "only keep rules above 65%". Of the rules with real trades, dip (0 of 1), chart (0 of 1), comeback
 /// (0 of 3) and comeback8 (1 of 3) are under it. The other three were already paper; this takes the dip rule out of
 /// real money too, whatever the tuner's switch says.
@@ -181,7 +182,10 @@ const LEARN_MAX_SECS_LEFT: f64 = 840.0;
 const LEARN_BET_MIN_SECS_LEFT: f64 = 120.0;
 const LEARN_BET_MAX_SECS_LEFT: f64 = 720.0;
 const LEARN_MIN_PRICE: f64 = 0.20;
-const LEARN_MAX_PRICE: f64 = 0.90;
+/// Dec 14 12:06 UTC, owner: "We can't risk losing $100 to make $15 unless it's guaranteed, fix our rules so we have less
+/// losses". Paper learn buys Dec 11-14 at 0.45+ sigma: 80-89c won 17 of 20 (85%, needs ~85%), -$2 at $100; 70-79c won 22 of
+/// 28 (+$206). No learning-model buy above 79c, paper or real.
+const LEARN_MAX_PRICE: f64 = 0.79;
 const LEARN_MIN_EDGE: f64 = 0.05;
 const LEARN_STAKE_DOLLARS: f64 = 10.0;
 /// Dec 10, owner: "buy it at the right moment that gives us the most profit per trade and make multiple trades per
@@ -214,6 +218,9 @@ const GAP_LIVE: bool = true;
 /// paid, has come REBUY_BOUNCE off its low since (so it is not bought while still falling), and the learning model still
 /// rates it LEARN_MIN_EDGE over the ask and fee. It is the one live entry allowed inside the near-strike zone, since
 /// the fall puts BTC there; the funded check, the ledger and the stops still apply. $5, never the other side.
+/// Off from Dec 14 (owner: "fix our rules so we have less losses"): 0 of 4 real rebuys won (-$19.08), each adding to a side
+/// that was already falling.
+const REBUY_ON: bool = false;
 const REBUY_MIN_DROP: f64 = 0.15;
 const REBUY_BOUNCE: f64 = 0.02;
 
@@ -3566,7 +3573,7 @@ async fn run_window(
                             }
                         }
                     }
-                    if !rebuy_done && leg_on(ctx, false) && (LEARN_BET_MIN_SECS_LEFT..=LEARN_BET_MAX_SECS_LEFT).contains(&rem) {
+                    if REBUY_ON && !rebuy_done && leg_on(ctx, false) && (LEARN_BET_MIN_SECS_LEFT..=LEARN_BET_MAX_SECS_LEFT).contains(&rem) {
                         let held = { let b = ctx.book.lock().await; b.trades.iter().find(|t| t.live() && t.source == "bot" && t.ticker == ticker && t.result.is_none()).map(|t| (t.side.clone(), t.price)) };
                         if let Some((held_side, paid)) = held {
                             let (side, ask_now) = if held_side == "yes" { (Side::Yes, ask) } else { (Side::No, 1.0 - bid) };
