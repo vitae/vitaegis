@@ -1,12 +1,34 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
-import { comboBoard, type ComboRow } from '@/lib/kalshirust-combos';
+import { comboBoard, marketsFromPicks, movesWith, replayCombos, type ComboRow, type PickRow } from '@/lib/kalshirust-combos';
 
 export const dynamic = 'force-dynamic';
 
 const TTL_MS = 15_000;
 const MAX_DAYS = 14;
+const PICKS_TTL_MS = 120_000;
+const PICK_DAYS = 7;
 const cache = new Map<number, { at: number; body: unknown }>();
+let pickCache: { at: number; picks: PickRow[] } | null = null;
+
+async function recentPicks(db: NonNullable<ReturnType<typeof supabaseAdmin>>): Promise<PickRow[]> {
+  if (pickCache && Date.now() - pickCache.at < PICKS_TTL_MS) return pickCache.picks;
+  const since = new Date(Date.now() - PICK_DAYS * 86_400_000).toISOString();
+  const picks: PickRow[] = [];
+  for (let from = 0; from < 50_000; from += 1000) {
+    const { data, error } = await db
+      .from('kalshirust_combo_picks')
+      .select('close_ts,name,side,p,commodity,hit')
+      .gte('close_ts', since)
+      .order('close_ts', { ascending: false })
+      .range(from, from + 999);
+    if (error) return pickCache?.picks ?? [];
+    picks.push(...((data ?? []) as PickRow[]));
+    if (!data || data.length < 1000) break;
+  }
+  pickCache = { at: Date.now(), picks };
+  return picks;
+}
 
 /** The bot's paper combos on Kalshi's 15-minute crypto and metals markets, for the Combos section of /kalshirust.
  * Public, read only, cached 15 s. No combo order is ever placed. */
@@ -32,7 +54,12 @@ export async function GET(req: Request) {
     rows.push(...((data ?? []) as ComboRow[]));
     if (!data || data.length < 1000) break;
   }
-  const body = { days, asOf: new Date().toISOString(), ...comboBoard(rows) };
+  const board = comboBoard(rows);
+  const picks = await recentPicks(db);
+  const markets = picks.length ? marketsFromPicks(picks) : board.markets;
+  const { replay, windows: replayWindows } = replayCombos(picks, markets);
+  const oil = movesWith(picks, ['BRENT', 'WTI']);
+  const body = { days, asOf: new Date().toISOString(), ...board, markets, replay, replayWindows, oil };
   cache.set(days, { at: Date.now(), body });
   return NextResponse.json(body, { headers });
 }

@@ -1273,3 +1273,17 @@ only if Kalshi's makers price legs as independent. Built: every 2 s each 15-minu
 recorded: btc_eth, top10, all, max (legs at 90c+ mid, COMBO_MAX_P). Each is priced by a real request for quote that is never accepted
 (create combo market, RFQ for $5, best NO bid -> YES price, delete); with no quote the price is the legs' asks multiplied
 (priced_by "legs"). Results in kalshirust_combos once every leg settles. No order path exists; COMBO_PAPER=false turns it off.
+
+## Dec 14 (later): combo sets the owner named, picks ranked, real money on one 7-leg combo
+- Owner, 12:34-12:46 PM HST: best 8 crypto / crypto+commodities, BTC + GOLD, ETH + BTC, GOLD + SILVER, ETH + DOGE + BNB,
+  an 8-leg ETH SOL XRP DOGE BNB HYPE ZEC + "another one we can guess right" (no BTC), oil tracked only; then
+  "only bet real money on 7 legs ETH, SOL, XRP, DOGE, BNB, HYPE, ZEC".
+- Every market's favourite each window goes to `kalshirust_combo_picks`; 7 days of past windows are backfilled at startup
+  from Kalshi's one-minute candles. Markets rank by (right + 1) / (windows + 2) over 7 days (view kalshirust_combo_pick_stats).
+- Combos: alt7 (REAL MONEY, $5), alt8 (alt7 + easiest other market, not BTC or oil), btc_eth, gold_silver, eth_doge_bnb,
+  btc_gold, best8_mixed, max. Retired: all, top10, metals_oil.
+- Real money accepts the cheapest maker quote only when its YES price is 2c or more under the least likely leg's chance
+  (the combo can't be likelier than that leg), at most 97c; COMBO_LIVE_DAILY_STOP_DOLLARS (25) of losses plus open stakes
+  per Hawaii day. accepted_side "no" takes the maker's NO bid (buy YES), per Kalshi FIX ("BUY accepts the maker's NO
+  quote"); the position is read back and a NO position stops real-money combos (COMBO_ACCEPT_SIDE to flip).
+- Collections with size_max 0 have no leg limit (was read as 0 legs). One-sided books 5c from $0/$1 count as decided legs.

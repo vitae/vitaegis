@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { betOf, comboBoard, droppedOf, legsOf, type ComboRow } from './kalshirust-combos';
+import { betOf, combosOf, comboBoard, droppedOf, legsOf, marketsFromPicks, movesWith, replayCombos, type ComboRow, type PickRow } from './kalshirust-combos';
 
 const leg = (name: string, side: 'yes' | 'no', p: number, ask: number, w = 'A') => ({
   name,
@@ -75,5 +75,53 @@ describe('combo bets', () => {
     const btc = b.markets.find((m) => m.name === 'BTC')!;
     expect([btc.picks, btc.settled, btc.right]).toEqual([2, 1, 1]);
     expect(b.markets.find((m) => m.name === 'SOL')!.right).toBe(0);
+  });
+
+  it('marks a real-money bet and works out what the prices say it should make', () => {
+    const b = betOf(row({ live: true, rule: 'alt7' }));
+    expect(b.live).toBe(true);
+    expect(b.expected).toBeCloseTo(0.56 * 8.33 - (8.33 * 0.6 + 0.09), 2);
+    expect(betOf(row({})).live).toBe(false);
+  });
+});
+
+const pick = (close: string, name: string, side: 'yes' | 'no', hit: boolean, p = 0.8): PickRow => ({ close_ts: close, name, side, p, commodity: null, hit });
+
+describe('market picks', () => {
+  const coins = ['ETH', 'SOL', 'XRP', 'DOGE', 'BNB', 'HYPE', 'ZEC'];
+  const win = (close: string, miss: string[] = []) => [
+    ...['BTC', ...coins, 'NEAR', 'GOLD', 'SILVER', 'BRENT'].map((n) => pick(close, n, 'yes', !miss.includes(n))),
+  ];
+  const picks = [...win('w1'), ...win('w2', ['SOL']), ...win('w3', ['NEAR', 'BRENT']), ...win('w4', ['GOLD'])];
+
+  it('ranks markets by how often they were right and marks the best 8', () => {
+    const m = marketsFromPicks(picks);
+    expect(m[0].name).toBe('BTC');
+    expect(m.find((x) => x.name === 'SOL')?.right).toBe(3);
+    expect(m.find((x) => x.name === 'GOLD')?.commodity).toBe(true);
+    expect(m.filter((x) => x.inBestMixed)).toHaveLength(8);
+  });
+
+  it('builds the same combos as the bot and replays them', () => {
+    const order = marketsFromPicks(picks).map((m) => m.name);
+    const c = new Map(combosOf(win('w'), order));
+    expect(c.get('alt7')?.map((p) => p.name)).toEqual(coins);
+    expect(c.get('alt8')?.[7].name).not.toBe('BTC');
+    expect(c.get('btc_eth')?.map((p) => p.name)).toEqual(['ETH', 'BTC']);
+    expect(c.get('gold_silver')?.map((p) => p.name)).toEqual(['GOLD', 'SILVER']);
+    expect(c.get('eth_doge_bnb')?.map((p) => p.name)).toEqual(['ETH', 'DOGE', 'BNB']);
+    expect([...c.values()].flat().some((p) => p.name === 'BRENT')).toBe(false);
+    const { replay, windows } = replayCombos(picks, marketsFromPicks(picks));
+    expect(windows).toBe(4);
+    const alt7 = replay.find((r) => r.rule === 'alt7');
+    expect([alt7?.allRight, alt7?.windows, alt7?.worst?.name]).toEqual([3, 4, 'SOL']);
+  });
+
+  it('measures how often oil finished the same way as each market', () => {
+    const rows = movesWith(picks, ['BRENT']);
+    const near = rows.find((r) => r.other === 'NEAR');
+    expect([near?.windows, near?.same]).toEqual([4, 4]);
+    const btc = rows.find((r) => r.other === 'BTC');
+    expect([btc?.windows, btc?.same]).toEqual([4, 3]);
   });
 });

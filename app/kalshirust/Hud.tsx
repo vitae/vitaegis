@@ -333,12 +333,8 @@ export default function Hud() {
             <Section
               id="combos"
               index="06"
-              title={
-                <>
-                  Combos on <Paper />
-                </>
-              }
-              note="Kept apart from the BTC windows. Two minutes before every close the bot takes each 15-minute crypto and metals market's favourite and records four $5 combos: BTC + ETH, all 10, the most legs it can call (favourites at 90¢+), and every market. Each is priced by a real Kalshi quote that is never accepted; when no maker quotes, the legs' prices are multiplied. Green legs landed, red legs missed."
+              title="Combos: 7 coins on real money, the rest on paper"
+              note="Kept apart from the BTC windows. Two minutes before every close the bot takes each 15-minute crypto and metals market's favourite and bets $5 on each combo: the 7 coins ETH SOL XRP DOGE BNB HYPE ZEC (real money when a maker quotes a fair price), the 7 coins plus the easiest other market, ETH + BTC, Gold + Silver, ETH + DOGE + BNB, BTC + Gold, the best 8 overall and every leg at 90¢+ (all paper). Oil is tracked on its own. Green legs landed, red legs missed."
             >
               <Combos />
             </Section>

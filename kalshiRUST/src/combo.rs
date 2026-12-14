@@ -1,11 +1,12 @@
-//! Paper combo (parlay) bets on Kalshi's 15-minute crypto and metals markets, never an order.
-//! Dec 14, the owner: a $5 combo every window for BTC+ETH, for all 10, and for as many legs as possible, measuring
-//! BTC, ETH, SOL, XRP, DOGE, BNB, HYPE, ZEC, NEAR, gold, silver, copper and platinum; then "run them on paper first
-//! before going live with it". Every POLL_SECS the open window of every 15-minute series is read and written to
-//! `kalshirust_markets_2s`. DECIDE_SECS before the close each leg's favourite is taken and the combos are built. Each
-//! combo is priced by a real request for quote: the bot creates the combo market, asks Kalshi's makers for quotes,
-//! keeps the best YES price and deletes the request without accepting. When no maker quotes (or the legs can't form a
-//! combo), the paper price is the legs' asks multiplied. Results land in `kalshirust_combos` once every leg settles.
+//! Combo (parlay) bets on Kalshi's 15-minute crypto and metals markets. Dec 14, the owner first asked for paper
+//! combos ("run them on paper first before going live with it"), then: "only bet real money on 7 legs ETH, SOL, XRP,
+//! DOGE, BNB, HYPE, ZEC". Every POLL_SECS the open window of every 15-minute series is read and written to
+//! `kalshirust_markets_2s`. DECIDE_SECS before the close each market's favourite is taken, saved to
+//! `kalshirust_combo_picks` (so markets are ranked by how often they are called right) and the combos are built.
+//! Each combo is priced by a real request for quote: the bot creates the combo market and asks Kalshi's makers for
+//! quotes. For a real-money combo (COMBO_LIVE_RULES, alt7) it accepts the cheapest quote when it is below the least
+//! likely leg's chance, within a daily loss stop; every other request is deleted without accepting. When no maker
+//! quotes, the paper price is the legs' asks multiplied. Results land in `kalshirust_combos` once every leg settles.
 
 use crate::supa::Supa;
 use serde_json::{json, Value};
@@ -29,8 +30,14 @@ pub const SERIES: &[(&str, &str)] = &[
     ("COPPER", "KXCOPPER15M"),
     ("PLATINUM", "KXPLATINUM15M"),
 ];
+/// Series that are commodities (the rest are crypto); any series Kalshi lists under Commodities joins them.
+pub const COMMODITIES: &[&str] = &["GOLD", "SILVER", "COPPER", "PLATINUM", "BRENT", "WTI", "OIL", "NATGAS"];
+/// Oil for the GOLD + SILVER + OIL combo, the first that is open.
+pub const OIL: &[&str] = &["BRENT", "WTI", "OIL"];
 pub const COMBOS_TABLE: &str = "kalshirust_combos";
 pub const MARKETS_TABLE: &str = "kalshirust_markets_2s";
+pub const PICKS_TABLE: &str = "kalshirust_combo_picks";
+pub const STATS_VIEW: &str = "kalshirust_combo_pick_stats";
 const JOURNAL: &str = "combos.jsonl";
 const POLL_SECS: u64 = 2;
 const FLUSH_SECS: i64 = 30;
@@ -41,7 +48,8 @@ const SETTLE_GIVE_UP_SECS: i64 = 3_600;
 const RETENTION_DAYS: i64 = 60;
 /// A leg counts toward the "max" combo when its favourite trades at this mid or higher (COMBO_MAX_P).
 pub const MAX_P: f64 = 0.90;
-const TOP_N: usize = 10;
+/// The "best 8" combos take this many of the markets called right most often.
+pub const BEST_N: usize = 8;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Leg {
@@ -93,11 +101,17 @@ pub fn current_market(markets: &[Value], now: i64) -> Option<&Value> {
     markets.iter().filter(|m| close_ts(m).map(|c| c > now).unwrap_or(false)).min_by_key(|m| close_ts(m).unwrap_or(i64::MAX))
 }
 
-/// The side the book favours, at its ask. None on an empty or crossed book.
+/// The side the book favours, at its ask. A one-sided book whose other side is 5c or less from $0 or $1 is a market
+/// all but decided: its favourite is the side with no sellers left, priced at $1. None on an empty, crossed or
+/// otherwise one-sided book.
 pub fn favourite(leg: &Leg) -> Option<Pick> {
-    if leg.yes_bid <= 0.0 || leg.yes_ask <= 0.0 || leg.yes_ask > 1.0 || leg.yes_bid > leg.yes_ask {
+    let bid = if leg.yes_bid > 0.0 && leg.yes_bid < 1.0 { leg.yes_bid } else { 0.0 };
+    let ask = if leg.yes_ask > 0.0 && leg.yes_ask < 1.0 { leg.yes_ask } else { 1.0 };
+    let decided = (bid == 0.0 && ask <= 0.05) || (ask == 1.0 && bid >= 0.95);
+    if (bid == 0.0 || ask == 1.0) && !decided || bid > ask {
         return None;
     }
+    let leg = &Leg { yes_bid: bid, yes_ask: ask, ..leg.clone() };
     let mid = (leg.yes_bid + leg.yes_ask) / 2.0;
     let yes = mid >= 0.5;
     Some(Pick {
@@ -111,19 +125,52 @@ pub fn favourite(leg: &Leg) -> Option<Pick> {
     })
 }
 
-/// The combos of one window, picks in the owner's order: BTC+ETH, the first ten, every open leg, and "max", the legs
-/// whose favourite is `max_p` or better (the most legs the book is sure of). Each needs two legs or more.
-pub fn build_combos(picks: &[Pick], max_p: f64) -> Vec<(&'static str, Vec<Pick>)> {
+/// How often a market's favourite was right, smoothed so a market with few windows sits near a coin flip:
+/// (right + 1) / (windows + 2).
+pub fn score(stats: &HashMap<String, (u32, u32)>, name: &str) -> f64 {
+    let (right, n) = stats.get(name).copied().unwrap_or((0, 0));
+    (right as f64 + 1.0) / (n as f64 + 2.0)
+}
+
+/// The picks, easiest to call first (owner's order on ties, so with no record yet it is the owner's order).
+pub fn ranked(picks: &[Pick], stats: &HashMap<String, (u32, u32)>) -> Vec<Pick> {
+    let mut out = picks.to_vec();
+    out.sort_by(|a, b| score(stats, &b.name).partial_cmp(&score(stats, &a.name)).unwrap_or(std::cmp::Ordering::Equal));
+    out
+}
+
+/// The coins of the owner's 8-leg combo (Dec 14: "ETH, SOL, XRP, DOGE, BNB, HYPE, ZEC, and recommend another one we
+/// can add that we can guess right. remove bitcoin from this combo"). The eighth is the market called right most often
+/// over 7 days that is not BTC, oil or one of these.
+pub const ALT7: &[&str] = &["ETH", "SOL", "XRP", "DOGE", "BNB", "HYPE", "ZEC"];
+
+/// The combos of one window, the real-money one first so a shared quote is taken by it (Dec 14, the owner: "only bet
+/// real money on 7 legs ETH, SOL, XRP, DOGE, BNB, HYPE, ZEC"): alt7. Paper: alt8 (alt7 plus the easiest other
+/// market), ETH + BTC, GOLD + SILVER, ETH + DOGE + BNB, BTC + GOLD, the best 8 of crypto and commodities, and "max"
+/// (every leg whose favourite is `max_p` or better). Oil joins no combo; its picks are only tracked. A combo needs
+/// every leg it names to be open.
+pub fn build_combos(picks: &[Pick], max_p: f64, stats: &HashMap<String, (u32, u32)>, _commodities: &HashSet<String>) -> Vec<(&'static str, Vec<Pick>)> {
     let mut out = Vec::new();
     let by = |n: &str| picks.iter().find(|p| p.name == n).cloned();
-    if let (Some(b), Some(e)) = (by("BTC"), by("ETH")) {
-        out.push(("btc_eth", vec![b, e]));
+    let named = |names: &[&str]| names.iter().map(|n| by(n)).collect::<Option<Vec<Pick>>>();
+    let order = ranked(picks, stats);
+    if let Some(mut c) = named(ALT7) {
+        out.push(("alt7", c.clone()));
+        if let Some(eighth) = order.iter().find(|p| p.name != "BTC" && !OIL.contains(&p.name.as_str()) && !ALT7.contains(&p.name.as_str())) {
+            c.push(eighth.clone());
+        }
+        out.push(("alt8", c));
     }
-    if picks.len() >= 2 {
-        out.push(("top10", picks.iter().take(TOP_N).cloned().collect()));
-        out.push(("all", picks.to_vec()));
+    for (rule, names) in [("btc_eth", &["ETH", "BTC"][..]), ("gold_silver", &["GOLD", "SILVER"][..]), ("eth_doge_bnb", &["ETH", "DOGE", "BNB"][..]), ("btc_gold", &["BTC", "GOLD"][..])] {
+        if let Some(c) = named(names) {
+            out.push((rule, c));
+        }
     }
-    let max: Vec<Pick> = picks.iter().filter(|p| p.p >= max_p).cloned().collect();
+    let mixed: Vec<Pick> = order.into_iter().filter(|p| !OIL.contains(&p.name.as_str())).take(BEST_N).collect();
+    if mixed.len() >= 2 {
+        out.push(("best8_mixed", mixed));
+    }
+    let max: Vec<Pick> = picks.iter().filter(|p| p.p >= max_p && !OIL.contains(&p.name.as_str())).cloned().collect();
     if max.len() >= 2 {
         out.push(("max", max));
     }
@@ -168,7 +215,11 @@ pub fn collection_from(v: &Value) -> Option<Collection> {
     }
     let size = |k: &str, d: usize| v[k].as_u64().map(|n| n as usize).unwrap_or(d);
     let title = v["title"].as_str().unwrap_or("").to_string();
-    Some(Collection { ticker, title, events, size_min: size("size_min", 2), size_max: size("size_max", usize::MAX) })
+    let size_max = match size("size_max", 0) {
+        0 => usize::MAX,
+        n => n,
+    };
+    Some(Collection { ticker, title, events, size_min: size("size_min", 2).max(2), size_max })
 }
 
 /// The picks a collection can take, in order, and a note on any it dropped.
@@ -198,7 +249,7 @@ pub fn best_collection<'a>(cs: &'a [Collection], picks: &[Pick]) -> Option<&'a C
         .filter(|c| !pays_with_misses(c))
         .map(|c| (fit_to(c, picks).0.len(), c))
         .filter(|(n, c)| *n >= 2 && *n >= c.size_min)
-        .max_by_key(|(n, _)| *n)
+        .max_by_key(|(n, c)| (*n, !c.ticker.to_ascii_uppercase().contains("SPORTS"), c.ticker.to_ascii_uppercase().contains("CROSSCATEGORY")))
         .map(|(_, c)| c)
 }
 
@@ -231,17 +282,46 @@ pub struct Config {
     pub decide_secs: i64,
     pub stake: f64,
     pub quote_wait_ms: u64,
+    pub backfill_days: i64,
+    /// Combos bet with real money: a maker's quote is accepted. Empty = paper only.
+    pub live_rules: HashSet<String>,
+    /// Real-money combos stop for the rest of the Hawaii day once settled losses plus open stakes reach this.
+    pub live_daily_stop: f64,
+    /// The quote side the RFQ creator accepts to buy YES on the combo (the maker's NO bid).
+    pub accept_side: String,
+}
+
+/// The highest price a real-money combo pays: below its least likely leg (every leg must land, so the combo can't be
+/// likelier than that leg) by `margin`, and never above `cap`.
+pub fn live_price_cap(picks: &[Pick], margin: f64, cap: f64) -> f64 {
+    picks.iter().map(|p| p.p).fold(1.0, f64::min).min(cap) - margin
+}
+
+/// Start of today in Hawaii (UTC-10), as a Unix time.
+pub fn hawaii_day_start(now: i64) -> i64 {
+    let h = now - 10 * 3_600;
+    h - h.rem_euclid(86_400) + 10 * 3_600
 }
 
 impl Config {
-    /// Off with COMBO_PAPER=false. COMBO_DECIDE_SECS (120), COMBO_STAKE_DOLLARS (5), COMBO_QUOTE_WAIT_MS (8000), COMBO_MAX_P (0.90).
+    /// Off with COMBO_PAPER=false. COMBO_DECIDE_SECS (120), COMBO_STAKE_DOLLARS (5), COMBO_QUOTE_WAIT_MS (8000),
+    /// COMBO_MAX_P (0.90), COMBO_BACKFILL_DAYS (7, 0 = none). Real money: COMBO_LIVE_RULES (alt7; "" or
+    /// COMBO_LIVE=false = paper only), COMBO_LIVE_DAILY_STOP_DOLLARS (25), COMBO_ACCEPT_SIDE (no).
     pub fn from_env() -> Option<Self> {
         let on = std::env::var("COMBO_PAPER").map(|v| !v.eq_ignore_ascii_case("false")).unwrap_or(true);
         let num = |k: &str, d: f64| std::env::var(k).ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(d);
-        on.then(|| Config { max_p: num("COMBO_MAX_P", MAX_P), decide_secs: num("COMBO_DECIDE_SECS", 120.0) as i64, stake: num("COMBO_STAKE_DOLLARS", 5.0), quote_wait_ms: num("COMBO_QUOTE_WAIT_MS", 8000.0) as u64 })
+        on.then(|| Config { max_p: num("COMBO_MAX_P", MAX_P), decide_secs: num("COMBO_DECIDE_SECS", 120.0) as i64, stake: num("COMBO_STAKE_DOLLARS", 5.0), quote_wait_ms: num("COMBO_QUOTE_WAIT_MS", 8000.0) as u64, backfill_days: num("COMBO_BACKFILL_DAYS", 7.0) as i64,
+            live_rules: if std::env::var("COMBO_LIVE").map(|v| v.eq_ignore_ascii_case("false")).unwrap_or(false) {
+                HashSet::new()
+            } else {
+                std::env::var("COMBO_LIVE_RULES").unwrap_or_else(|_| "alt7".into()).split(',').map(|r| r.trim().to_string()).filter(|r| !r.is_empty()).collect()
+            },
+            live_daily_stop: num("COMBO_LIVE_DAILY_STOP_DOLLARS", 25.0),
+            accept_side: std::env::var("COMBO_ACCEPT_SIDE").ok().filter(|s| s == "yes" || s == "no").unwrap_or_else(|| "no".into()) })
     }
 }
 
+#[derive(Clone)]
 struct Api {
     client: reqwest::Client,
     rest_base: &'static str,
@@ -284,11 +364,28 @@ struct Quote {
     yes_ask: Option<f64>,
     quotes: usize,
     note: String,
+    fill: Option<Fill>,
+}
+
+/// A real-money combo: the quote accepted and how it ended.
+#[derive(Clone, Debug)]
+struct Fill {
+    quote_id: String,
+    status: String,
+    price: f64,
+    contracts: f64,
+    /// From the portfolio after the fill: true when the position is YES (the side the bot meant to buy).
+    side_ok: Option<bool>,
+}
+
+/// Live limits for one quote: the most it may pay. None = paper.
+struct LiveAsk {
+    max_price: f64,
 }
 
 /// Prices one combo by a request for quote that is never accepted. Every failure is a note, not an error.
-async fn quote(api: &Api, cs: &[Collection], picks: &[Pick], cfg: &Config) -> Quote {
-    let mut out = Quote { collection: None, combo_ticker: None, picks: picks.to_vec(), yes_ask: None, quotes: 0, note: String::new() };
+async fn quote(api: &Api, cs: &[Collection], picks: &[Pick], cfg: &Config, live: Option<LiveAsk>) -> Quote {
+    let mut out = Quote { collection: None, combo_ticker: None, picks: picks.to_vec(), yes_ask: None, quotes: 0, note: String::new(), fill: None };
     let Some(c) = best_collection(cs, picks) else {
         out.note = if cs.is_empty() { "no combo collection holds these markets".into() } else { "no collection takes 2+ of these legs".into() };
         return out;
@@ -318,6 +415,7 @@ async fn quote(api: &Api, cs: &[Collection], picks: &[Pick], cfg: &Config) -> Qu
     };
     if let Some(id) = rfq {
         let until = std::time::Instant::now() + Duration::from_millis(cfg.quote_wait_ms);
+        let mut latest: Vec<Value> = Vec::new();
         while std::time::Instant::now() < until {
             tokio::time::sleep(Duration::from_millis(400)).await;
             if let Ok(v) = api.signed(reqwest::Method::GET, &format!("/communications/quotes?rfq_id={}&limit=100", id), None).await {
@@ -329,11 +427,34 @@ async fn quote(api: &Api, cs: &[Collection], picks: &[Pick], cfg: &Config) -> Qu
                         (Some(a), Some(b)) => Some(a.min(b)),
                         (a, b) => a.or(b),
                     };
+                    latest = qs;
                 }
             }
         }
-        if let Err(e) = api.signed(reqwest::Method::DELETE, &format!("/communications/rfqs/{}", id), None).await {
-            notes.push(format!("request not deleted: {}", e.chars().take(80).collect::<String>()));
+        let mut accepted = false;
+        if let Some(l) = &live {
+            match best_open_quote(&latest) {
+                Some((qid, price)) if price <= l.max_price => {
+                    let body = json!({ "accepted_side": cfg.accept_side });
+                    match api.signed(reqwest::Method::PUT, &format!("/communications/rfqs/{}/quotes/{}/accept", id, qid), Some(&body)).await {
+                        Ok(_) => {
+                            accepted = true;
+                            out.fill = Some(follow_fill(api, &id, &qid, price, &ticker).await);
+                        }
+                        Err(e) => notes.push(format!("real money: accept refused: {}", e.chars().take(160).collect::<String>())),
+                    }
+                }
+                Some((_, price)) => notes.push(format!("real money: best quote {:.3} above the {:.3} limit, not bought", price, l.max_price)),
+                None => notes.push("real money: no quote to accept".into()),
+            }
+        }
+        let filled = out.fill.as_ref().map(|f| f.status == "executed").unwrap_or(false);
+        if !filled {
+            if let Err(e) = api.signed(reqwest::Method::DELETE, &format!("/communications/rfqs/{}", id), None).await {
+                if !accepted {
+                    notes.push(format!("request not deleted: {}", e.chars().take(80).collect::<String>()));
+                }
+            }
         }
         if out.yes_ask.is_none() {
             notes.push("no maker quoted".into());
@@ -341,6 +462,47 @@ async fn quote(api: &Api, cs: &[Collection], picks: &[Pick], cfg: &Config) -> Qu
     }
     out.note = notes.join("; ");
     out
+}
+
+/// The open quote selling YES cheapest: its id and YES price (1 - the maker's NO bid).
+pub fn best_open_quote(quotes: &[Value]) -> Option<(String, f64)> {
+    quotes
+        .iter()
+        .filter(|q| q["status"].as_str().map(|s| s == "open").unwrap_or(false))
+        .filter_map(|q| Some((q["id"].as_str()?.to_string(), dollars(q, "no_bid_dollars").filter(|b| *b > 0.0 && *b < 1.0)?)))
+        .map(|(id, b)| (id, 1.0 - b))
+        .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+}
+
+/// After accepting: waits up to 15 s for the maker to confirm and the trade to execute, then reads the portfolio to
+/// check the position is YES on the combo.
+async fn follow_fill(api: &Api, rfq: &str, qid: &str, price: f64, combo_ticker: &str) -> Fill {
+    let mut fill = Fill { quote_id: qid.to_string(), status: "accepted".into(), price, contracts: 0.0, side_ok: None };
+    let until = std::time::Instant::now() + Duration::from_secs(15);
+    while std::time::Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        if let Ok(v) = api.signed(reqwest::Method::GET, &format!("/communications/rfqs/{}/quotes/{}", rfq, qid), None).await {
+            let q = if v["quote"].is_object() { &v["quote"] } else { &v };
+            if let Some(st) = q["status"].as_str() {
+                fill.status = st.to_string();
+            }
+            fill.contracts = dollars(q, "contracts_fp").unwrap_or(fill.contracts);
+            if fill.status == "executed" || fill.status == "cancelled" {
+                break;
+            }
+        }
+    }
+    if fill.status == "executed" {
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        if let Ok(v) = api.signed(reqwest::Method::GET, &format!("/portfolio/positions?ticker={}&count_filter=position", combo_ticker), None).await {
+            let pos = v["market_positions"].as_array().into_iter().flatten().find(|m| m["ticker"].as_str() == Some(combo_ticker)).and_then(|m| dollars(m, "position_fp").or_else(|| m["position"].as_f64()));
+            if let Some(p) = pos.filter(|p| *p != 0.0) {
+                fill.side_ok = Some(p > 0.0);
+                fill.contracts = p.abs();
+            }
+        }
+    }
+    fill
 }
 
 async fn collections(api: &Api, events: &[String]) -> Vec<Collection> {
@@ -358,19 +520,129 @@ async fn collections(api: &Api, events: &[String]) -> Vec<Collection> {
     out
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Series {
+    pub name: String,
+    pub ticker: String,
+    pub commodity: bool,
+}
+
 /// Series to watch: the owner's list plus any other 15-minute series Kalshi lists under crypto or commodities.
-async fn series_list(api: &Api) -> Vec<(String, String)> {
-    let mut out: Vec<(String, String)> = SERIES.iter().map(|(n, s)| (n.to_string(), s.to_string())).collect();
+async fn series_list(api: &Api) -> Vec<Series> {
+    let mut out: Vec<Series> = SERIES.iter().map(|(n, s)| Series { name: n.to_string(), ticker: s.to_string(), commodity: COMMODITIES.contains(n) }).collect();
     for cat in ["Crypto", "Commodities"] {
         if let Ok(v) = api.public(&format!("/series?category={}", cat)).await {
             for t in v["series"].as_array().into_iter().flatten().filter_map(|s| s["ticker"].as_str()) {
-                if t.ends_with("15M") && !out.iter().any(|(_, s)| s == t) {
-                    out.push((t.trim_start_matches("KX").trim_end_matches("15M").to_string(), t.to_string()));
+                if t.ends_with("15M") && !out.iter().any(|s| s.ticker == t) {
+                    let name = t.trim_start_matches("KX").trim_end_matches("15M").to_string();
+                    let commodity = cat == "Commodities" || COMMODITIES.contains(&name.as_str());
+                    out.push(Series { name, ticker: t.to_string(), commodity });
                 }
             }
         }
     }
     out
+}
+
+/// Per market, (right, windows) over the last 7 days, from the picks table.
+async fn stats_from(supa: &Supa) -> Option<HashMap<String, (u32, u32)>> {
+    let v = supa.get_json(&format!("{}?select=name,n,right_n", STATS_VIEW)).await?;
+    Some(v.as_array()?.iter().filter_map(|r| Some((r["name"].as_str()?.to_string(), (r["right_n"].as_u64()? as u32, r["n"].as_u64()? as u32)))).collect())
+}
+
+/// The favourite of a settled market from its last one-minute candle that ended `secs` or more before the close.
+pub fn pick_from_candles(name: &str, ticker: &str, strike: f64, close: i64, secs: i64, candles: &[Value]) -> Option<(Pick, i64)> {
+    candles
+        .iter()
+        .filter(|c| c["end_period_ts"].as_i64().map(|t| t <= close - secs).unwrap_or(false))
+        .filter_map(|c| {
+            let leg = Leg { name: name.into(), ticker: ticker.into(), event: String::new(), strike, close_ts: close, yes_bid: dollars(&c["yes_bid"], "close_dollars")?, yes_ask: dollars(&c["yes_ask"], "close_dollars")? };
+            Some((favourite(&leg)?, close - c["end_period_ts"].as_i64()?))
+        })
+        .last()
+}
+
+/// Fills the picks table with the last `days` of settled windows, each market's favourite `secs` before the close
+/// (from Kalshi's one-minute candles), so the markets can be ranked from the first window. Runs once, and only when
+/// the table does not already reach that far back.
+async fn backfill(api: Api, supa: Supa, series: Vec<Series>, days: i64, secs: i64) {
+    let now = chrono::Utc::now().timestamp();
+    let from = now - days * 86_400;
+    let first = supa.get_json(&format!("{}?select=close_ts&order=close_ts.asc&limit=1", PICKS_TABLE)).await;
+    let earliest = first.as_ref().and_then(|v| v[0]["close_ts"].as_str()).and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).map(|d| d.timestamp());
+    if earliest.map(|e| e <= from + 86_400).unwrap_or(false) {
+        return;
+    }
+    let until = earliest.unwrap_or(now);
+    let mut windows: HashMap<i64, Vec<(Series, String, String, Option<f64>, f64)>> = HashMap::new();
+    for s in &series {
+        let mut cursor = String::new();
+        for _ in 0..20 {
+            let path = format!("/markets?series_ticker={}&status=settled&min_close_ts={}&limit=1000{}", s.ticker, from, if cursor.is_empty() { String::new() } else { format!("&cursor={}", cursor) });
+            let Ok(v) = api.public(&path).await else { break };
+            for m in v["markets"].as_array().into_iter().flatten() {
+                let (Some(t), Some(c), Some(r)) = (m["ticker"].as_str(), close_ts(m), m["result"].as_str().filter(|r| *r == "yes" || *r == "no")) else { continue };
+                let Some(k) = m["floor_strike"].as_f64().filter(|k| *k > 0.0) else { continue };
+                if c >= from && c < until {
+                    windows.entry(c).or_default().push((s.clone(), t.to_string(), r.to_string(), dollars(m, "expiration_value"), k));
+                }
+            }
+            cursor = v["cursor"].as_str().unwrap_or("").to_string();
+            if cursor.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+    }
+    let mut closes: Vec<i64> = windows.keys().copied().collect();
+    closes.sort();
+    println!("[COMBO] backfill: {} settled windows over {} days from {} series", closes.len(), days, series.len());
+    let (mut rows, mut saved) = (Vec::new(), 0usize);
+    for (i, close) in closes.iter().enumerate() {
+        let ms = &windows[close];
+        let tickers: Vec<&str> = ms.iter().map(|m| m.1.as_str()).collect();
+        let path = format!("/markets/candlesticks?market_tickers={}&start_ts={}&end_ts={}&period_interval=1", tickers.join(","), close - 900, close - secs);
+        if let Ok(v) = api.signed(reqwest::Method::GET, &path, None).await {
+            for mk in v["markets"].as_array().into_iter().flatten() {
+                let Some(t) = mk["market_ticker"].as_str() else { continue };
+                let Some((s, _, result, settle, strike)) = ms.iter().find(|m| m.1 == t) else { continue };
+                let candles = mk["candlesticks"].as_array().cloned().unwrap_or_default();
+                if let Some((p, left)) = pick_from_candles(&s.name, t, *strike, *close, secs, &candles) {
+                    rows.push(json!({
+                        "close_ts": iso_z(*close), "name": s.name, "ticker": t, "side": p.side, "p": p.p, "ask": p.ask, "strike": strike,
+                        "secs_left": left, "commodity": s.commodity, "source": "backfill", "result": result, "settle": settle,
+                        "hit": result == p.side, "settled_at": iso_z(*close),
+                    }));
+                }
+            }
+        }
+        if rows.len() >= 200 || i + 1 == closes.len() {
+            match supa.insert_into(PICKS_TABLE, &rows, true).await {
+                Ok(()) => saved += rows.len(),
+                Err(e) => eprintln!("[COMBO] backfill rows not saved: {}", e),
+            }
+            rows.clear();
+        }
+        tokio::time::sleep(Duration::from_millis(120)).await;
+    }
+    println!("[COMBO] backfill done: {} market picks saved", saved);
+}
+
+struct OwedPick {
+    close_ts: i64,
+    name: String,
+    ticker: String,
+    side: String,
+}
+
+/// Picks from before a restart that still need a result.
+async fn owed_picks_from(supa: &Supa, now: i64) -> Vec<OwedPick> {
+    let rows = supa.get_json(&format!("{}?hit=is.null&close_ts=gte.{}&select=close_ts,name,ticker,side&limit=500", PICKS_TABLE, iso_z(now - SETTLE_GIVE_UP_SECS))).await.unwrap_or(Value::Null);
+    rows.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| Some(OwedPick { close_ts: chrono::DateTime::parse_from_rfc3339(r["close_ts"].as_str()?).ok()?.timestamp(), name: r["name"].as_str()?.into(), ticker: r["ticker"].as_str()?.into(), side: r["side"].as_str()?.into() }))
+        .collect()
 }
 
 struct Pending {
@@ -380,6 +652,9 @@ struct Pending {
     contracts: f64,
     price: f64,
     fee: f64,
+    /// Real money, and whether the position is YES (false only if a fill came back on the wrong side).
+    live: bool,
+    yes: bool,
 }
 
 fn append(row: &Value) {
@@ -392,26 +667,50 @@ fn iso(ts: i64) -> String {
     chrono::DateTime::from_timestamp(ts, 0).map(|d| d.to_rfc3339()).unwrap_or_default()
 }
 
+/// RFC 3339 ending in Z, safe inside a URL filter (no "+").
+fn iso_z(ts: i64) -> String {
+    chrono::DateTime::from_timestamp(ts, 0).map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)).unwrap_or_default()
+}
+
 /// Unsettled combos from before a restart, so their results are still written.
 async fn owed_from(supa: &Supa) -> Vec<Pending> {
-    let rows = supa.get_json(&format!("{}?won=is.null&select=id,legs,close_ts,contracts,price,fee&order=close_ts.desc&limit=200", COMBOS_TABLE)).await.unwrap_or(Value::Null);
+    let rows = supa.get_json(&format!("{}?won=is.null&select=id,legs,close_ts,contracts,price,fee,live,live_side_ok&order=close_ts.desc&limit=200", COMBOS_TABLE)).await.unwrap_or(Value::Null);
     rows.as_array()
         .into_iter()
         .flatten()
         .filter_map(|r| {
             let legs = r["legs"].as_array()?.iter().filter_map(|l| Some((l["ticker"].as_str()?.to_string(), l["side"].as_str()?.to_string()))).collect();
             let close = chrono::DateTime::parse_from_rfc3339(r["close_ts"].as_str()?).ok()?.timestamp();
-            Some(Pending { id: r["id"].as_str()?.to_string(), legs, close_ts: close, contracts: r["contracts"].as_f64()?, price: r["price"].as_f64()?, fee: r["fee"].as_f64().unwrap_or(0.0) })
+            Some(Pending { id: r["id"].as_str()?.to_string(), legs, close_ts: close, contracts: r["contracts"].as_f64()?, price: r["price"].as_f64()?, fee: r["fee"].as_f64().unwrap_or(0.0), live: r["live"].as_bool().unwrap_or(false), yes: r["live_side_ok"].as_bool().unwrap_or(true) })
         })
         .collect()
+}
+
+/// Today's (Hawaii day) settled real-money combo profit, from the table, so a restart keeps the daily stop.
+async fn live_pnl_today(supa: &Supa, now: i64) -> f64 {
+    let v = supa.get_json(&format!("{}?live=is.true&won=not.is.null&ts=gte.{}&select=pnl&limit=1000", COMBOS_TABLE, iso_z(hawaii_day_start(now)))).await.unwrap_or(Value::Null);
+    v.as_array().into_iter().flatten().filter_map(|r| r["pnl"].as_f64()).sum()
 }
 
 /// Runs for the life of the bot. Prints when the record starts and once per window, not on every read.
 pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: String, pem: String, supa: Option<Supa>, cfg: Config) {
     let api = Api { client, rest_base, key_id, pem };
-    println!("[COMBO] Paper combos on: ${:.2} each, decided {}s before the close, priced by quotes that are never accepted", cfg.stake, cfg.decide_secs);
+    let mut live_rules: Vec<&String> = cfg.live_rules.iter().collect();
+    live_rules.sort();
+    println!(
+        "[COMBO] Combos on: ${:.2} each, decided {}s before the close. REAL MONEY on {} (accept side {}, daily stop ${:.0}); the rest paper",
+        cfg.stake, cfg.decide_secs, if live_rules.is_empty() { "none".to_string() } else { live_rules.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ") }, cfg.accept_side, cfg.live_daily_stop
+    );
     let mut series = series_list(&api).await;
     let mut series_at = chrono::Utc::now().timestamp();
+    if let (Some(s), true) = (&supa, cfg.backfill_days > 0) {
+        tokio::spawn(backfill(api.clone(), s.clone(), series.clone(), cfg.backfill_days, cfg.decide_secs));
+    }
+    let mut stats: HashMap<String, (u32, u32)> = HashMap::new();
+    let mut owed_picks: Vec<OwedPick> = match &supa {
+        Some(s) => owed_picks_from(s, series_at).await,
+        None => Vec::new(),
+    };
     let mut legs: HashMap<String, Leg> = HashMap::new();
     let mut looked: HashMap<String, i64> = HashMap::new();
     let mut decided: HashSet<i64> = HashSet::new();
@@ -420,6 +719,12 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
         None => Vec::new(),
     };
     let mut results: HashMap<String, (String, Option<f64>)> = HashMap::new();
+    let mut live_day = hawaii_day_start(chrono::Utc::now().timestamp());
+    let mut live_pnl = match &supa {
+        Some(s) => live_pnl_today(s, live_day).await,
+        None => 0.0,
+    };
+    let mut live_off: Option<String> = None;
     let mut rows: Vec<Value> = Vec::new();
     let (mut flushed, mut settled_at, mut pruned) = (0i64, 0i64, 0i64);
     loop {
@@ -429,7 +734,7 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
             series = series_list(&api).await;
             series_at = now;
         }
-        for (name, s) in &series {
+        for Series { name, ticker: s, .. } in &series {
             let stale = legs.get(name).map(|l| l.close_ts <= now).unwrap_or(true);
             if stale && now - looked.get(name).copied().unwrap_or(0) >= REDISCOVER_SECS {
                 looked.insert(name.clone(), now);
@@ -477,28 +782,76 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
         if let Some(close) = close {
             let left = close - now;
             if left <= cfg.decide_secs && left > 15 && decided.insert(close) {
-                let picks: Vec<Pick> = series.iter().filter_map(|(n, _)| legs.get(n)).filter(|l| l.close_ts == close).filter_map(favourite).collect();
+                let picks: Vec<Pick> = series.iter().filter_map(|s| legs.get(&s.name)).filter(|l| l.close_ts == close).filter_map(favourite).collect();
+                let commodities: HashSet<String> = series.iter().filter(|s| s.commodity).map(|s| s.name.clone()).collect();
+                if let Some(s) = &supa {
+                    if let Some(fresh) = stats_from(s).await {
+                        stats = fresh;
+                    }
+                    let pick_rows: Vec<Value> = picks.iter().map(|p| json!({
+                        "close_ts": iso_z(close), "name": p.name, "ticker": p.ticker, "side": p.side, "p": p.p, "ask": p.ask,
+                        "strike": p.strike, "secs_left": left, "commodity": commodities.contains(&p.name), "source": "live",
+                    })).collect();
+                    if let Err(e) = s.insert_into(PICKS_TABLE, &pick_rows, true).await {
+                        eprintln!("[COMBO] picks not saved: {}", e);
+                    }
+                }
+                owed_picks.extend(picks.iter().map(|p| OwedPick { close_ts: close, name: p.name.clone(), ticker: p.ticker.clone(), side: p.side.to_string() }));
+                let order: Vec<String> = ranked(&picks, &stats).iter().map(|p| { let (r, n) = stats.get(&p.name).copied().unwrap_or((0, 0)); format!("{} {}/{}", p.name, r, n) }).collect();
+                println!("[COMBO] easiest first (right/windows, 7 days): {}", order.join(", "));
                 let events: Vec<String> = picks.iter().map(|p| p.event.clone()).collect();
                 let cs = collections(&api, &events).await;
                 let seen: Vec<String> = cs.iter().map(|c| format!("{} \"{}\" {}-{} legs, holds {} of ours{}", c.ticker, c.title, c.size_min, c.size_max, picks.iter().filter(|p| c.events.contains_key(&p.event)).count(), if pays_with_misses(c) { ", pays with a miss: skipped" } else { "" })).collect();
                 println!("[COMBO] {} legs picked; collections: {}", picks.len(), if seen.is_empty() { "none".to_string() } else { seen.join(" | ") });
                 append(&json!({ "t": now, "close_ts": close, "collections": seen }));
                 let mut priced: HashMap<String, Quote> = HashMap::new();
-                for (rule, combo) in build_combos(&picks, cfg.max_p) {
+                if hawaii_day_start(now) != live_day {
+                    live_day = hawaii_day_start(now);
+                    live_pnl = 0.0;
+                }
+                for (rule, combo) in build_combos(&picks, cfg.max_p, &stats, &commodities) {
                     let key = combo_key(&combo);
+                    let wants_live = cfg.live_rules.contains(rule);
+                    let mut live_note = String::new();
                     if !priced.contains_key(&key) {
-                        let q = quote(&api, &cs, &combo, &cfg).await;
+                        let open_cost: f64 = owed.iter().filter(|p| p.live).map(|p| p.contracts * p.price + p.fee).sum();
+                        let live = if !wants_live {
+                            None
+                        } else if let Some(why) = &live_off {
+                            live_note = format!("real money off: {}", why);
+                            None
+                        } else if (-live_pnl).max(0.0) + open_cost + cfg.stake > cfg.live_daily_stop {
+                            live_note = format!("real money: daily stop (${:.2} lost today, ${:.2} open, stop ${:.0})", (-live_pnl).max(0.0), open_cost, cfg.live_daily_stop);
+                            None
+                        } else {
+                            Some(LiveAsk { max_price: live_price_cap(&combo, 0.02, 0.97) })
+                        };
+                        let q = quote(&api, &cs, &combo, &cfg, live).await;
                         priced.insert(key.clone(), q);
                     }
                     let q = &priced[&key];
-                    let (price, by) = match q.yes_ask {
-                        Some(a) => (a, "quote"),
-                        None => (product(&q.picks, |p| p.ask), "legs"),
+                    let fill = q.fill.as_ref().filter(|_| wants_live);
+                    let executed = fill.filter(|f| f.status == "executed" && f.contracts > 0.0);
+                    if let Some(f) = executed {
+                        println!("[COMBO] REAL MONEY {} {} legs: bought {:.2} at {:.3} (quote {}){}", rule, q.picks.len(), f.contracts, f.price, f.quote_id, if f.side_ok == Some(false) { " — POSITION IS NO, real money combos stopped" } else { "" });
+                        if f.side_ok == Some(false) {
+                            live_off = Some(format!("the {} fill came back as NO, check COMBO_ACCEPT_SIDE", rule));
+                            eprintln!("[COMBO] REAL MONEY STOPPED: accepting side {} bought NO on {}", cfg.accept_side, q.combo_ticker.clone().unwrap_or_default());
+                        }
+                    }
+                    let (price, by) = match (executed, q.yes_ask) {
+                        (Some(f), _) => (f.price, "quote"),
+                        (None, Some(a)) => (a, "quote"),
+                        (None, None) => (product(&q.picks, |p| p.ask), "legs"),
                     };
                     if price <= 0.0 || price >= 1.0 {
                         continue;
                     }
-                    let (contracts, fee) = paper_fill(cfg.stake, price);
+                    let (contracts, fee) = match executed {
+                        Some(f) => (f.contracts, (0.07 * f.price * (1.0 - f.price) * f.contracts * 100.0).ceil() / 100.0),
+                        None => paper_fill(cfg.stake, price),
+                    };
+                    let note = [q.note.as_str(), live_note.as_str()].iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join("; ");
                     let id = crate::topup::uuid_v4();
                     let leg_rows: Vec<Value> = q.picks.iter().map(|p| json!({ "name": p.name, "ticker": p.ticker, "side": p.side, "p": p.p, "ask": p.ask, "strike": p.strike })).collect();
                     let row = json!({
@@ -506,9 +859,11 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
                         "legs": leg_rows, "n_legs": q.picks.len(), "wanted_legs": combo.len(),
                         "collection": q.collection, "combo_ticker": q.combo_ticker, "quotes": q.quotes,
                         "quoted_ask": q.yes_ask, "legs_ask": product(&q.picks, |p| p.ask), "legs_mid": product(&q.picks, |p| p.p),
-                        "price": price, "priced_by": by, "stake": cfg.stake, "contracts": contracts, "fee": fee, "note": q.note,
+                        "price": price, "priced_by": by, "stake": cfg.stake, "contracts": contracts, "fee": fee, "note": note,
+                        "live": executed.is_some(), "live_status": fill.map(|f| f.status.clone()), "live_quote_id": fill.map(|f| f.quote_id.clone()),
+                        "live_side_ok": executed.and_then(|f| f.side_ok),
                     });
-                    println!("[COMBO] {} {} legs at {:.3} ({}; legs mid {:.3}; {} quotes){}", rule, q.picks.len(), price, by, product(&q.picks, |p| p.p), q.quotes, if q.note.is_empty() { String::new() } else { format!(" — {}", q.note) });
+                    println!("[COMBO] {} {} legs at {:.3} ({}; legs mid {:.3}; {} quotes){}", rule, q.picks.len(), price, by, product(&q.picks, |p| p.p), q.quotes, if note.is_empty() { String::new() } else { format!(" — {}", note) });
                     append(&row);
                     if let Some(s) = &supa {
                         if let Err(e) = s.insert_into(COMBOS_TABLE, &[row.clone()], false).await {
@@ -516,15 +871,21 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
                         }
                     }
                     let legs_sides = q.picks.iter().map(|p| (p.ticker.clone(), p.side.to_string())).collect();
-                    owed.push(Pending { id, legs: legs_sides, close_ts: close, contracts, price, fee });
+                    owed.push(Pending { id, legs: legs_sides, close_ts: close, contracts, price, fee, live: executed.is_some(), yes: executed.and_then(|f| f.side_ok).unwrap_or(true) });
                 }
                 decided.retain(|c| *c > now - 7_200);
             }
         }
 
-        if now - settled_at >= SETTLE_CHECK_SECS && owed.iter().any(|p| now > p.close_ts + 30) {
+        if now - settled_at >= SETTLE_CHECK_SECS && (owed.iter().any(|p| now > p.close_ts + 30) || owed_picks.iter().any(|p| now > p.close_ts + 30)) {
             settled_at = now;
-            let want: HashSet<String> = owed.iter().filter(|p| now > p.close_ts + 30).flat_map(|p| p.legs.iter().map(|(t, _)| t.clone())).filter(|t| !results.contains_key(t)).collect();
+            let want: HashSet<String> = owed
+                .iter()
+                .filter(|p| now > p.close_ts + 30)
+                .flat_map(|p| p.legs.iter().map(|(t, _)| t.clone()))
+                .chain(owed_picks.iter().filter(|p| now > p.close_ts + 30).map(|p| p.ticker.clone()))
+                .filter(|t| !results.contains_key(t))
+                .collect();
             for t in want {
                 if let Ok(v) = api.public(&format!("/markets/{}", t)).await {
                     if let Some(r) = v["market"]["result"].as_str().filter(|r| *r == "yes" || *r == "no") {
@@ -536,6 +897,11 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
             for p in owed.drain(..) {
                 match settle(&p.legs, &results, p.contracts, p.price, p.fee) {
                     Some((won, pnl)) => {
+                        let (won, pnl) = if p.yes { (won, pnl) } else { (!won, if won { -(p.contracts * p.price + p.fee) } else { p.contracts - p.contracts * p.price - p.fee }) };
+                        if p.live {
+                            live_pnl += pnl;
+                            println!("[COMBO] REAL MONEY combo {} {} {:+.2} (today {:+.2})", p.id, if won { "won" } else { "lost" }, pnl, live_pnl);
+                        }
                         let leg_results: Vec<Value> = p.legs.iter().map(|(t, side)| {
                             let (r, settle) = results.get(t).cloned().unwrap_or_default();
                             json!({ "ticker": t, "side": side, "result": r, "settle": settle, "hit": &r == side })
@@ -553,7 +919,26 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
                 }
             }
             owed = still;
-            let live: HashSet<&String> = owed.iter().flat_map(|p| p.legs.iter().map(|(t, _)| t)).collect();
+            let mut waiting = Vec::new();
+            for p in owed_picks.drain(..) {
+                match results.get(&p.ticker) {
+                    Some((r, settle)) => {
+                        let hit = r == &p.side;
+                        let e = stats.entry(p.name.clone()).or_insert((0, 0));
+                        *e = (e.0 + hit as u32, e.1 + 1);
+                        if let Some(s) = &supa {
+                            let upd = json!({ "result": r, "settle": settle, "hit": hit, "settled_at": iso_z(now) });
+                            if s.patch_returning(&format!("{}?close_ts=eq.{}&name=eq.{}", PICKS_TABLE, iso_z(p.close_ts), p.name), upd).await.is_none() {
+                                eprintln!("[COMBO] pick result for {} not saved", p.ticker);
+                            }
+                        }
+                    }
+                    None if now - p.close_ts < SETTLE_GIVE_UP_SECS => waiting.push(p),
+                    None => {}
+                }
+            }
+            owed_picks = waiting;
+            let live: HashSet<&String> = owed.iter().flat_map(|p| p.legs.iter().map(|(t, _)| t)).chain(owed_picks.iter().map(|p| &p.ticker)).collect();
             results.retain(|t, _| live.contains(t));
         }
     }
@@ -592,18 +977,101 @@ mod tests {
         assert!(leg_from_market("CRYPTOLEAD", &lead).is_none(), "not an UP/DOWN market");
     }
 
+    fn commodities() -> HashSet<String> {
+        COMMODITIES.iter().map(|s| s.to_string()).collect()
+    }
+
     #[test]
-    fn the_window_has_btc_eth_top_ten_all_and_max_combos() {
-        let names = ["BTC", "ETH", "SOL", "XRP", "DOGE", "BNB", "HYPE", "ZEC", "NEAR", "GOLD", "SILVER"];
+    fn the_window_has_every_named_combo_and_max() {
+        let names = ["BTC", "ETH", "SOL", "XRP", "DOGE", "BNB", "HYPE", "ZEC", "NEAR", "GOLD", "SILVER", "BRENT"];
         let picks: Vec<Pick> = names.iter().enumerate().map(|(i, n)| favourite(&leg(n, if i < 3 { 0.94 } else { 0.60 }, if i < 3 { 0.96 } else { 0.62 })).unwrap()).collect();
-        let c = build_combos(&picks, MAX_P);
+        let none = HashMap::new();
+        let c = build_combos(&picks, MAX_P, &none, &commodities());
         let names_of = |r: &str| c.iter().find(|(x, _)| *x == r).map(|(_, p)| p.iter().map(|p| p.name.clone()).collect::<Vec<_>>());
-        assert_eq!(names_of("btc_eth").unwrap(), vec!["BTC", "ETH"]);
-        assert_eq!(names_of("top10").unwrap().len(), 10);
-        assert_eq!(names_of("top10").unwrap()[9], "GOLD");
-        assert_eq!(names_of("all").unwrap().len(), 11);
+        assert_eq!(c[0].0, "alt7", "the real-money combo is priced first");
+        assert_eq!(names_of("alt7").unwrap(), vec!["ETH", "SOL", "XRP", "DOGE", "BNB", "HYPE", "ZEC"]);
+        assert_eq!(names_of("alt8").unwrap(), vec!["ETH", "SOL", "XRP", "DOGE", "BNB", "HYPE", "ZEC", "NEAR"], "no record yet: the eighth is the next in the owner's order, never BTC");
+        assert_eq!(names_of("btc_eth").unwrap(), vec!["ETH", "BTC"]);
+        assert_eq!(names_of("gold_silver").unwrap(), vec!["GOLD", "SILVER"]);
+        assert_eq!(names_of("eth_doge_bnb").unwrap(), vec!["ETH", "DOGE", "BNB"]);
+        assert_eq!(names_of("btc_gold").unwrap(), vec!["BTC", "GOLD"]);
         assert_eq!(names_of("max").unwrap(), vec!["BTC", "ETH", "SOL"]);
-        assert!(build_combos(&picks[..1], MAX_P).is_empty(), "one leg is not a combo");
+        assert_eq!(names_of("best8_mixed").unwrap().len(), 8);
+        assert!(c.iter().all(|(_, p)| p.iter().all(|p| p.name != "BRENT")), "oil is tracked, never in a combo");
+        for gone in ["all", "top10", "metals_oil", "best8_crypto"] {
+            assert!(names_of(gone).is_none(), "{} retired", gone);
+        }
+        assert!(build_combos(&picks[..1], MAX_P, &none, &commodities()).is_empty(), "one leg is not a combo");
+        let no_gold: Vec<Pick> = picks.iter().filter(|p| p.name != "GOLD").cloned().collect();
+        let c = build_combos(&no_gold, MAX_P, &none, &commodities());
+        assert!(!c.iter().any(|(r, _)| *r == "btc_gold" || *r == "gold_silver"), "gold closed: no gold combos");
+        let no_sol: Vec<Pick> = picks.iter().filter(|p| p.name != "SOL").cloned().collect();
+        assert!(!build_combos(&no_sol, MAX_P, &none, &commodities()).iter().any(|(r, _)| r.starts_with("alt")), "a missing coin: no alt combo");
+    }
+
+    #[test]
+    fn the_eighth_leg_and_best_eight_follow_the_record() {
+        let names = ["BTC", "ETH", "SOL", "XRP", "DOGE", "BNB", "HYPE", "ZEC", "NEAR", "GOLD", "SILVER"];
+        let picks: Vec<Pick> = names.iter().map(|n| favourite(&leg(n, 0.7, 0.72)).unwrap()).collect();
+        let mut stats: HashMap<String, (u32, u32)> = names.iter().map(|n| (n.to_string(), (80, 100))).collect();
+        stats.insert("SOL".into(), (60, 100));
+        stats.insert("BTC".into(), (99, 100));
+        stats.insert("SILVER".into(), (95, 100));
+        stats.insert("NEAR".into(), (70, 100));
+        let c = build_combos(&picks, MAX_P, &stats, &commodities());
+        let names_of = |r: &str| c.iter().find(|(x, _)| *x == r).map(|(_, p)| p.iter().map(|p| p.name.clone()).collect::<Vec<_>>()).unwrap();
+        assert_eq!(names_of("alt8")[7], "SILVER", "the easiest market that is not BTC");
+        let mixed = names_of("best8_mixed");
+        assert_eq!(&mixed[..2], &["BTC".to_string(), "SILVER".to_string()]);
+        assert!(!mixed.contains(&"SOL".to_string()), "the hardest market is left out");
+        assert!(score(&stats, "UNSEEN") == 0.5, "no record is a coin flip");
+    }
+
+    #[test]
+    fn a_one_sided_book_is_an_all_but_decided_favourite() {
+        let down = favourite(&leg("ETH", 0.0, 0.02)).unwrap();
+        assert_eq!((down.side, down.ask), ("no", 1.0));
+        assert!((down.p - 0.99).abs() < 1e-9);
+        let up = favourite(&leg("ETH", 0.98, 0.0)).unwrap();
+        assert_eq!((up.side, up.ask), ("yes", 1.0));
+        assert!(favourite(&leg("ETH", 0.0, 0.0)).is_none());
+    }
+
+    #[test]
+    fn real_money_pays_less_than_the_least_likely_leg_and_the_day_is_hawaii_time() {
+        let picks = vec![favourite(&leg("ETH", 0.94, 0.96)).unwrap(), favourite(&leg("SOL", 0.88, 0.90)).unwrap()];
+        assert!((live_price_cap(&picks, 0.02, 0.97) - 0.87).abs() < 1e-9);
+        let qs = vec![json!({ "id": "a", "status": "open", "no_bid_dollars": "0.20" }), json!({ "id": "b", "status": "open", "no_bid_dollars": "0.25" }), json!({ "id": "c", "status": "cancelled", "no_bid_dollars": "0.50" })];
+        let (id, price) = best_open_quote(&qs).unwrap();
+        assert_eq!(id, "b");
+        assert!((price - 0.75).abs() < 1e-9);
+        let t = chrono::DateTime::parse_from_rfc3339("2026-12-14T09:30:00Z").unwrap().timestamp();
+        assert_eq!(iso_z(hawaii_day_start(t)), "2026-12-13T10:00:00Z", "11:30 PM Dec 13 in Hawaii");
+        let t = chrono::DateTime::parse_from_rfc3339("2026-12-14T22:30:00Z").unwrap().timestamp();
+        assert_eq!(iso_z(hawaii_day_start(t)), "2026-12-14T10:00:00Z");
+    }
+
+    #[test]
+    fn a_collection_with_no_size_limit_takes_every_leg() {
+        let c = collection_from(&json!({ "collection_ticker": "KXMVECROSSCATEGORY-R", "size_min": 2, "size_max": 0, "associated_events": [{ "ticker": "KXBTC15M-E" }, { "ticker": "KXETH15M-E" }, { "ticker": "KXSOL15M-E" }] })).unwrap();
+        assert_eq!(c.size_max, usize::MAX);
+        let picks = vec![favourite(&leg("BTC", 0.7, 0.72)).unwrap(), favourite(&leg("ETH", 0.7, 0.72)).unwrap(), favourite(&leg("SOL", 0.7, 0.72)).unwrap()];
+        assert_eq!(fit_to(&c, &picks).0.len(), 3);
+        let sports = Collection { ticker: "KXMVESPORTSMULTIGAMEEXTENDED-R".into(), ..c.clone() };
+        assert_eq!(best_collection(&[c.clone(), sports.clone()], &picks).unwrap().ticker, "KXMVECROSSCATEGORY-R");
+        assert_eq!(best_collection(&[sports, c], &picks).unwrap().ticker, "KXMVECROSSCATEGORY-R");
+    }
+
+    #[test]
+    fn a_backfilled_pick_is_the_favourite_on_the_last_candle_before_the_decision() {
+        let c = |t: i64, b: &str, a: &str| json!({ "end_period_ts": t, "yes_bid": { "close_dollars": b }, "yes_ask": { "close_dollars": a } });
+        let candles = vec![c(1_000 - 240, "0.40", "0.42"), c(1_000 - 180, "0.30", "0.32"), c(1_000 - 120, "0.20", "0.22"), c(1_000 - 60, "0.90", "0.92")];
+        let (p, left) = pick_from_candles("ETH", "T", 1.0, 1_000, 120, &candles).unwrap();
+        assert_eq!((p.side, left), ("no", 120));
+        assert!((p.p - 0.79).abs() < 1e-9);
+        assert!(pick_from_candles("ETH", "T", 1.0, 1_000, 120, &[c(1_000 - 60, "0.9", "0.92")]).is_none(), "only candles after the decision");
+        let (p, left) = pick_from_candles("ETH", "T", 1.0, 1_000, 120, &[c(700, "0.6", "0.62"), json!({ "end_period_ts": 880, "yes_bid": {}, "yes_ask": {} })]).unwrap();
+        assert_eq!((p.side, left), ("yes", 300), "an empty candle is skipped");
     }
 
     #[test]

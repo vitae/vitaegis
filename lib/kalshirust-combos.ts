@@ -3,14 +3,43 @@
  * it picked (each market's favourite 2 minutes before the close), the price a real quote gave (or the legs' asks
  * multiplied when no maker quoted), and once every leg settles, each leg's result. No combo order is ever placed. */
 
-export type ComboRule = 'btc_eth' | 'top10' | 'max' | 'all';
+export type ComboRule =
+  | 'alt7'
+  | 'alt8'
+  | 'btc_eth'
+  | 'gold_silver'
+  | 'eth_doge_bnb'
+  | 'btc_gold'
+  | 'best8_mixed'
+  | 'max'
+  | 'top10'
+  | 'all'
+  | 'metals_oil'
+  | 'best8_crypto';
+
+/** Combos bet with real money (COMBO_LIVE_RULES in combo.rs). */
+export const LIVE_RULES = new Set<string>(['alt7']);
 
 export const COMBO_RULES: { rule: ComboRule; label: string; about: string }[] = [
-  { rule: 'btc_eth', label: 'BTC + ETH', about: 'Bitcoin and Ethereum, each on its favourite side' },
-  { rule: 'top10', label: 'All 10', about: 'The first ten open markets: BTC ETH SOL XRP DOGE BNB HYPE ZEC NEAR, then gold' },
-  { rule: 'max', label: 'Max we can call', about: 'Every market whose favourite trades at 90¢ or more' },
-  { rule: 'all', label: 'Every market', about: 'Every open 15-minute crypto and metals market' },
+  { rule: 'alt7', label: '7 coins (real money)', about: 'ETH SOL XRP DOGE BNB HYPE ZEC, $5 real money when a maker quotes a fair price' },
+  { rule: 'alt8', label: '7 coins + 1', about: 'The 7 coins plus the market called right most often that is not BTC or oil' },
+  { rule: 'btc_eth', label: 'ETH + BTC', about: 'Ethereum and Bitcoin, each on its favourite side' },
+  { rule: 'gold_silver', label: 'Gold + Silver', about: 'Gold and silver, when both are trading' },
+  { rule: 'eth_doge_bnb', label: 'ETH + DOGE + BNB', about: 'Ethereum, Dogecoin and BNB' },
+  { rule: 'btc_gold', label: 'BTC + Gold', about: 'Bitcoin and gold, when gold is trading' },
+  { rule: 'best8_mixed', label: 'Best 8 overall', about: 'The 8 crypto or metals markets called right most often over 7 days (no oil)' },
+  { rule: 'max', label: 'Max we can call', about: 'Every market whose favourite trades at 90¢ or more (no oil)' },
+  { rule: 'top10', label: 'All 10 (retired)', about: 'The first ten open markets; retired Dec 14' },
+  { rule: 'all', label: 'Every market (retired)', about: 'Every open market; retired Dec 14' },
+  { rule: 'metals_oil', label: 'Gold + Silver + Oil (retired)', about: 'Retired Dec 14: oil is tracked on its own' },
+  { rule: 'best8_crypto', label: 'Best 8 crypto (retired)', about: 'Retired Dec 14 for the 7-coin combos' },
 ];
+
+/** Markets the bot counts as commodities; the rest are crypto. Matches COMMODITIES in combo.rs. */
+export const COMMODITIES = new Set(['GOLD', 'SILVER', 'COPPER', 'PLATINUM', 'BRENT', 'WTI', 'OIL', 'NATGAS']);
+const OIL = ['BRENT', 'WTI', 'OIL'];
+const OWNER_ORDER = ['BTC', 'ETH', 'SOL', 'XRP', 'DOGE', 'BNB', 'HYPE', 'ZEC', 'NEAR', 'GOLD', 'SILVER', 'COPPER', 'PLATINUM'];
+export const BEST_N = 8;
 
 export interface ComboLeg {
   name: string;
@@ -48,6 +77,8 @@ export interface ComboRow {
   note: string | null;
   won: boolean | null;
   pnl: number | null;
+  live?: boolean | null;
+  live_status?: string | null;
 }
 
 export interface ComboBet {
@@ -69,9 +100,13 @@ export interface ComboBet {
   fee: number;
   /** Profit if every leg lands, after the stake and fee. */
   ifWins: number;
+  /** The legs' chance x payout minus cost. */
+  expected: number | null;
   won: boolean | null;
   pnl: number | null;
   missed: string[];
+  /** Real money: a maker's quote was accepted and filled. */
+  live: boolean;
 }
 
 export interface RuleRecord {
@@ -85,6 +120,11 @@ export interface RuleRecord {
   avgPrice: number | null;
   avgChance: number | null;
   quoted: number;
+  /** Sum over every bet of the legs' chance x payout minus cost: what the prices say we should make. */
+  expected: number;
+  /** Sum of what every bet pays if it wins. */
+  ifAllWin: number;
+  live: number;
 }
 
 export interface MarketRecord {
@@ -93,6 +133,33 @@ export interface MarketRecord {
   settled: number;
   right: number;
   avgChance: number | null;
+  commodity?: boolean;
+  /** Smoothed right rate, (right + 1) / (windows + 2): the bot ranks markets by it. */
+  score?: number;
+  inBestCrypto?: boolean;
+  inBestMixed?: boolean;
+}
+
+/** One market's pick in one window, from kalshirust_combo_picks. */
+export interface PickRow {
+  close_ts: string;
+  name: string;
+  side: string;
+  p: number | null;
+  commodity: boolean | null;
+  hit: boolean | null;
+}
+
+/** A combo replayed over every past window: how often all its legs would have landed. */
+export interface ReplayRecord {
+  rule: string;
+  windows: number;
+  allRight: number;
+  avgLegs: number | null;
+  /** The legs' chances multiplied, averaged: what the prices said. */
+  avgChance: number | null;
+  /** The leg that missed most often in this combo. */
+  worst: { name: string; misses: number } | null;
 }
 
 export interface ComboBoard {
@@ -100,6 +167,9 @@ export interface ComboBoard {
   rules: RuleRecord[];
   markets: MarketRecord[];
   windows: number;
+  replay?: ReplayRecord[];
+  replayWindows?: number;
+  oil?: MovesWith[];
 }
 
 const num = (v: unknown): number | null => {
@@ -167,9 +237,11 @@ export function betOf(row: ComboRow): ComboBet {
     stake,
     fee,
     ifWins: Math.round((contracts - cost) * 100) / 100,
+    expected: num(row.legs_mid) == null ? null : Math.round(((num(row.legs_mid) ?? 0) * contracts - cost) * 100) / 100,
     won: row.won,
     pnl: num(row.pnl),
     missed: legs.filter((l) => l.hit === false).map((l) => l.name),
+    live: row.live === true,
   };
 }
 
@@ -194,6 +266,9 @@ export function comboBoard(rows: ComboRow[]): ComboBoard {
       avgPrice: mean(mine.map((b) => b.price)),
       avgChance: mean(mine.flatMap((b) => (b.chance == null ? [] : [b.chance]))),
       quoted: mine.filter((b) => b.pricedBy === 'quote').length,
+      expected: Math.round(mine.reduce((a, b) => a + (b.expected ?? 0), 0) * 100) / 100,
+      ifAllWin: Math.round(mine.reduce((a, b) => a + b.ifWins, 0) * 100) / 100,
+      live: mine.filter((b) => b.live).length,
     };
   });
   // A market's pick is counted once per window: the "every market" combo holds every pick of its window.
@@ -214,4 +289,137 @@ export function comboBoard(rows: ComboRow[]): ComboBoard {
     })
     .sort((a, b) => (b.settled ? b.right / b.settled : 0) - (a.settled ? a.right / a.settled : 0) || b.settled - a.settled);
   return { bets, rules, markets, windows: new Set(bets.map((b) => b.closeAt)).size };
+}
+
+/** Each market's 7-day record from the picks table, ranked the way the bot ranks them, with the best-8 lists marked. */
+export function marketsFromPicks(picks: PickRow[]): MarketRecord[] {
+  const byName = new Map<string, PickRow[]>();
+  for (const p of picks) byName.set(p.name, [...(byName.get(p.name) ?? []), p]);
+  const out = [...byName.entries()].map(([name, ps]): MarketRecord => {
+    const done = ps.filter((p) => p.hit != null);
+    const right = done.filter((p) => p.hit).length;
+    return {
+      name,
+      picks: ps.length,
+      settled: done.length,
+      right,
+      avgChance: mean(done.flatMap((p) => (p.p == null ? [] : [p.p]))),
+      commodity: COMMODITIES.has(name) || ps.some((p) => p.commodity),
+      score: (right + 1) / (done.length + 2),
+    };
+  });
+  const rank = (n: string) => (OWNER_ORDER.indexOf(n) < 0 ? 99 : OWNER_ORDER.indexOf(n));
+  out.sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || rank(a.name) - rank(b.name));
+  const crypto = new Set(out.filter((m) => !m.commodity).slice(0, BEST_N).map((m) => m.name));
+  const mixed = new Set(out.slice(0, BEST_N).map((m) => m.name));
+  return out.map((m) => ({ ...m, inBestCrypto: crypto.has(m.name), inBestMixed: mixed.has(m.name) }));
+}
+
+const ALT7 = ['ETH', 'SOL', 'XRP', 'DOGE', 'BNB', 'HYPE', 'ZEC'];
+
+/** The legs each combo would take from one window's picks, the same way the bot builds them (combo.rs). */
+export function combosOf(window: PickRow[], order: string[], maxP = 0.9): [string, PickRow[]][] {
+  const by = (n: string) => window.find((p) => p.name === n);
+  const named = (ns: string[]) => {
+    const ps = ns.map(by);
+    return ps.every(Boolean) ? (ps as PickRow[]) : null;
+  };
+  const pos = (n: string) => (order.indexOf(n) < 0 ? 99 : order.indexOf(n));
+  const ranked = [...window].sort((a, b) => pos(a.name) - pos(b.name));
+  const noOil = (p: PickRow) => !OIL.includes(p.name);
+  const out: [string, PickRow[]][] = [];
+  const alt = named(ALT7);
+  if (alt) {
+    out.push(['alt7', alt]);
+    const eighth = ranked.find((p) => p.name !== 'BTC' && noOil(p) && !ALT7.includes(p.name));
+    out.push(['alt8', eighth ? [...alt, eighth] : alt]);
+  }
+  for (const [rule, names] of [
+    ['btc_eth', ['ETH', 'BTC']],
+    ['gold_silver', ['GOLD', 'SILVER']],
+    ['eth_doge_bnb', ['ETH', 'DOGE', 'BNB']],
+    ['btc_gold', ['BTC', 'GOLD']],
+  ] as const) {
+    const c = named([...names]);
+    if (c) out.push([rule, c]);
+  }
+  const mixed = ranked.filter(noOil).slice(0, BEST_N);
+  if (mixed.length >= 2) out.push(['best8_mixed', mixed]);
+  const own = (n: string) => (OWNER_ORDER.indexOf(n) < 0 ? 99 : OWNER_ORDER.indexOf(n));
+  const max = [...window].sort((a, b) => own(a.name) - own(b.name)).filter((p) => noOil(p) && (p.p ?? 0) >= maxP);
+  if (max.length >= 2) out.push(['max', max]);
+  return out;
+}
+
+/** How often each market's result (UP or DOWN) matched another's in the same window: 50% = unrelated, 100% = always
+ * together, 0% = always opposite. Rows for `focus` (oil first), against every other market. */
+export interface MovesWith {
+  name: string;
+  other: string;
+  windows: number;
+  same: number;
+}
+
+export function movesWith(picks: PickRow[], focus: string[]): MovesWith[] {
+  const up = new Map<string, Map<string, boolean>>();
+  for (const p of picks) {
+    if (p.hit == null) continue;
+    const went = (p.side === 'yes') === p.hit;
+    const w = up.get(p.close_ts) ?? new Map<string, boolean>();
+    w.set(p.name, went);
+    up.set(p.close_ts, w);
+  }
+  const names = [...new Set(picks.map((p) => p.name))];
+  const out: MovesWith[] = [];
+  for (const f of focus) {
+    if (!names.includes(f)) continue;
+    for (const o of names) {
+      if (o === f) continue;
+      let windows = 0;
+      let same = 0;
+      for (const w of up.values()) {
+        const a = w.get(f);
+        const b = w.get(o);
+        if (a == null || b == null) continue;
+        windows += 1;
+        if (a === b) same += 1;
+      }
+      if (windows) out.push({ name: f, other: o, windows, same });
+    }
+  }
+  return out.sort((a, b) => Math.abs(b.same / b.windows - 0.5) - Math.abs(a.same / a.windows - 0.5));
+}
+
+/** Every combo replayed over past windows with settled picks, using today's ranking for the best-8 lists. */
+export function replayCombos(picks: PickRow[], markets: MarketRecord[]): { replay: ReplayRecord[]; windows: number } {
+  const order = markets.map((m) => m.name);
+  const byWindow = new Map<string, PickRow[]>();
+  for (const p of picks) if (p.hit != null) byWindow.set(p.close_ts, [...(byWindow.get(p.close_ts) ?? []), p]);
+  const acc = new Map<string, { windows: number; allRight: number; legs: number[]; chance: number[]; misses: Map<string, number> }>();
+  for (const w of byWindow.values()) {
+    for (const [rule, legs] of combosOf(w, order)) {
+      const a = acc.get(rule) ?? { windows: 0, allRight: 0, legs: [], chance: [], misses: new Map<string, number>() };
+      a.windows += 1;
+      if (legs.every((l) => l.hit)) a.allRight += 1;
+      a.legs.push(legs.length);
+      a.chance.push(legs.reduce((x, l) => x * (l.p ?? 0), 1));
+      for (const l of legs) if (l.hit === false) a.misses.set(l.name, (a.misses.get(l.name) ?? 0) + 1);
+      acc.set(rule, a);
+    }
+  }
+  const ruleOrder = new Map(COMBO_RULES.map((r, i) => [r.rule as string, i]));
+  const replay = [...acc.entries()]
+    .map(([rule, a]): ReplayRecord => {
+      const worst = [...a.misses.entries()].sort((x, y) => y[1] - x[1])[0];
+      return {
+        rule,
+        windows: a.windows,
+        allRight: a.allRight,
+        avgLegs: mean(a.legs),
+        avgChance: mean(a.chance),
+        worst: worst ? { name: worst[0], misses: worst[1] } : null,
+      };
+    })
+    .sort((a, b) => (ruleOrder.get(a.rule) ?? 99) - (ruleOrder.get(b.rule) ?? 99));
+  return { replay, windows: byWindow.size };
 }

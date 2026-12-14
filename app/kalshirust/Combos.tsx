@@ -1,11 +1,11 @@
 'use client';
 
 // Paper combo bets on Kalshi's 15-minute crypto and metals markets, kept apart from the BTC windows above. The bot
-// picks every market's favourite 2 minutes before the close and records four $5 combos per window, priced by a real
-// quote it never accepts. Each leg shows whether it landed, so a missed combo shows which legs missed.
+// picks every market's favourite 2 minutes before the close and records a $5 paper bet on each combo per window, priced
+// by a real quote it never accepts. Each leg shows whether it landed, so a missed combo shows which legs missed.
 
 import { useEffect, useMemo, useState } from 'react';
-import { COMBO_RULES, type ComboBet, type ComboBoard, type ComboLeg } from '@/lib/kalshirust-combos';
+import { COMBO_RULES, LIVE_RULES, type ComboBet, type ComboBoard, type ComboLeg } from '@/lib/kalshirust-combos';
 import { cents, hst, pct, Stat, SubHead, Td, Th, tone, usd } from './ui';
 
 const POLL_MS = 15_000;
@@ -85,23 +85,26 @@ export default function Combos() {
   );
 
   if (!board) return <p className="text-sm text-white/60">{error || 'Loading…'}</p>;
+  const shownRules = COMBO_RULES.filter((r) => !r.label.includes('retired') || board.rules.some((x) => x.rule === r.rule));
 
   return (
     <div className="space-y-8">
       {error && <p className="text-sm text-vitae-red">{error}</p>}
 
       <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
-        {COMBO_RULES.map(({ rule: r, label, about }) => {
+        {shownRules.map(({ rule: r, label, about }) => {
           const rec = board.rules.find((x) => x.rule === r);
           return (
             <Stat
               key={r}
               label={label}
               value={rec && rec.settled ? `${rec.won} of ${rec.settled}` : '—'}
-              toneClass={rec && rec.settled ? (rec.won === rec.settled ? 'text-vitae-green' : 'text-white') : 'text-white/60'}
+              toneClass={
+                rec && rec.settled ? (rec.won === rec.settled ? 'text-vitae-green' : 'text-white') : LIVE_RULES.has(r) ? 'text-vitae-magenta' : 'text-white/60'
+              }
               sub={
                 rec
-                  ? `${pct(rec.settled ? rec.won / rec.settled : null)} right · ${signedUsd(rec.settled ? rec.pnl : null)} · ${rec.avgLegs?.toFixed(1) ?? '—'} legs`
+                  ? `${pct(rec.settled ? rec.won / rec.settled : null)} right · P&L ${signedUsd(rec.settled ? rec.pnl : null)} · expected ${signedUsd(rec.expected)} · ${rec.avgLegs?.toFixed(1) ?? '—'} legs${rec.live ? ` · ${rec.live} real` : ''}`
                   : about
               }
             />
@@ -112,7 +115,7 @@ export default function Combos() {
       <div>
         <SubHead>Every combo bet, newest first</SubHead>
         <div className="mt-3 flex flex-wrap gap-2" role="tablist" aria-label="Combo type">
-          {[{ rule: 'any', label: 'All combos' }, ...COMBO_RULES].map((r) => (
+          {[{ rule: 'any', label: 'All combos' }, ...shownRules].map((r) => (
             <button
               key={r.rule}
               type="button"
@@ -148,6 +151,7 @@ export default function Combos() {
                   <Th right>Chance</Th>
                   <Th right>Stake</Th>
                   <Th right>Expected earnings (if it wins)</Th>
+                  <Th right>Expected (by chance)</Th>
                   <Th right>Result</Th>
                   <Th right>P&amp;L</Th>
                   <Th>Missing</Th>
@@ -161,7 +165,10 @@ export default function Combos() {
                       {b.secsLeft != null && <span className="block text-white/60">{b.secsLeft}s left</span>}
                     </Td>
                     <Td>{hst(b.closeAt)}</Td>
-                    <Td className="text-vitae-cyan">{ruleLabel(b.rule)}</Td>
+                    <Td className={b.live ? 'text-vitae-magenta' : 'text-vitae-cyan'}>
+                      {ruleLabel(b.rule)}
+                      {b.live && <span className="ml-1 rounded border border-vitae-magenta/60 px-1 text-[10px]">REAL $</span>}
+                    </Td>
                     <Td className="whitespace-normal">
                       <div className="flex min-w-[16rem] flex-wrap gap-1">
                         {b.legs.map((l) => (
@@ -180,6 +187,7 @@ export default function Combos() {
                     <Td right>{pct(b.chance)}</Td>
                     <Td right>{usd(b.stake)}</Td>
                     <Td right className="text-vitae-cyan">{signedUsd(b.ifWins)}</Td>
+                    <Td right className={tone(b.expected)}>{signedUsd(b.expected)}</Td>
                     <Td right>
                       <Result bet={b} />
                     </Td>
@@ -214,11 +222,85 @@ export default function Combos() {
         )}
       </div>
 
+      {board.replay && board.replay.length > 0 && (
+        <div>
+          <SubHead>Each combo over the last 7 days, if we had played it every window</SubHead>
+          <p className="mt-2 max-w-3xl text-xs text-white/60">
+            {board.replayWindows} past windows, every market&apos;s favourite 2 minutes before the close. The best-8 lists
+            use today&apos;s ranking, so those two rows look a little better than they would have live.
+          </p>
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="text-white/60">
+                <tr>
+                  <Th>Combo</Th>
+                  <Th right>Windows</Th>
+                  <Th right>All legs right</Th>
+                  <Th right>Right %</Th>
+                  <Th right>Price said</Th>
+                  <Th right>Legs</Th>
+                  <Th>Missed most</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {board.replay.map((r) => {
+                  const rate = r.windows ? r.allRight / r.windows : null;
+                  return (
+                    <tr key={r.rule} className="border-t border-white/5">
+                      <Td>{ruleLabel(r.rule)}</Td>
+                      <Td right>{r.windows}</Td>
+                      <Td right>{r.allRight}</Td>
+                      <Td right className={tone(rate != null && r.avgChance != null ? rate - r.avgChance : null)}>{pct(rate, 1)}</Td>
+                      <Td right>{pct(r.avgChance, 1)}</Td>
+                      <Td right>{r.avgLegs == null ? '—' : r.avgLegs.toFixed(1)}</Td>
+                      <Td>{r.worst ? `${r.worst.name} (${r.worst.misses})` : '—'}</Td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {board.oil && board.oil.length > 0 && (
+        <div>
+          <SubHead>Oil on paper: does it move with the others?</SubHead>
+          <p className="mt-2 max-w-3xl text-xs text-white/60">
+            How often oil finished the same way (both UP or both DOWN) as each market in the same window, last 7 days.
+            Near 50% means unrelated; far from 50% either way is a link worth using.
+          </p>
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="text-white/60">
+                <tr>
+                  <Th>Oil vs</Th>
+                  <Th right>Windows</Th>
+                  <Th right>Same way</Th>
+                  <Th right>Same %</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {board.oil.map((m) => (
+                  <tr key={`${m.name}-${m.other}`} className="border-t border-white/5">
+                    <Td>{m.other}</Td>
+                    <Td right>{m.windows}</Td>
+                    <Td right>{m.same}</Td>
+                    <Td right>{pct(m.same / m.windows, 1)}</Td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       <div>
-        <SubHead>How often each market&apos;s favourite was right</SubHead>
+        <SubHead>Easiest markets to call, last 7 days</SubHead>
         <p className="mt-2 max-w-3xl text-xs text-white/60">
-          Each market&apos;s pick counted once per window. A market that is right more often than its price says is one
-          we can call better than Kalshi; one that only matches its price adds no edge to a combo.
+          Each market&apos;s favourite 2 minutes before the close, once per window, best first. The best-8 combos take the
+          top of this list, so the hardest market to call is left out. A market right more often than its price says is
+          one we call better than Kalshi.
         </p>
         {board.markets.length === 0 ? (
           <p className="mt-3 text-sm text-white/60">No settled legs yet.</p>
@@ -228,6 +310,8 @@ export default function Combos() {
               <thead className="text-white/60">
                 <tr>
                   <Th>Market</Th>
+                  <Th>Type</Th>
+                  <Th>In best 8</Th>
                   <Th right>Windows</Th>
                   <Th right>Right</Th>
                   <Th right>Right %</Th>
@@ -242,6 +326,8 @@ export default function Combos() {
                   return (
                     <tr key={m.name} className="border-t border-white/5">
                       <Td>{m.name}</Td>
+                      <Td>{m.commodity ? 'Commodity' : 'Crypto'}</Td>
+                      <Td>{[m.inBestCrypto ? 'crypto' : '', m.inBestMixed ? 'overall' : ''].filter(Boolean).join(', ') || '—'}</Td>
                       <Td right>{m.settled}</Td>
                       <Td right>{m.right}</Td>
                       <Td right>{pct(rate, 1)}</Td>
