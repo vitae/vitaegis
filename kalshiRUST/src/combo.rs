@@ -145,6 +145,7 @@ pub fn product(picks: &[Pick], f: impl Fn(&Pick) -> f64) -> f64 {
 #[derive(Clone, Debug, Default)]
 pub struct Collection {
     pub ticker: String,
+    pub title: String,
     pub events: HashMap<String, bool>,
     pub size_min: usize,
     pub size_max: usize,
@@ -166,7 +167,8 @@ pub fn collection_from(v: &Value) -> Option<Collection> {
         }
     }
     let size = |k: &str, d: usize| v[k].as_u64().map(|n| n as usize).unwrap_or(d);
-    Some(Collection { ticker, events, size_min: size("size_min", 2), size_max: size("size_max", usize::MAX) })
+    let title = v["title"].as_str().unwrap_or("").to_string();
+    Some(Collection { ticker, title, events, size_min: size("size_min", 2), size_max: size("size_max", usize::MAX) })
 }
 
 /// The picks a collection can take, in order, and a note on any it dropped.
@@ -184,9 +186,20 @@ pub fn fit_to(c: &Collection, picks: &[Pick]) -> (Vec<Pick>, Vec<String>) {
     (kept, dropped)
 }
 
-/// The collection that can take the most of these picks.
+/// A collection whose combos pay even with a leg missed (KXMVECROSSCATEGORY-1MISS-R) settles by other rules than
+/// "every leg lands", so the paper record never uses one.
+pub fn pays_with_misses(c: &Collection) -> bool {
+    c.ticker.to_ascii_uppercase().contains("MISS")
+}
+
+/// The every-leg-must-land collection that can take the most of these picks.
 pub fn best_collection<'a>(cs: &'a [Collection], picks: &[Pick]) -> Option<&'a Collection> {
-    cs.iter().map(|c| (fit_to(c, picks).0.len(), c)).filter(|(n, c)| *n >= 2 && *n >= c.size_min).max_by_key(|(n, _)| *n).map(|(_, c)| c)
+    cs.iter()
+        .filter(|c| !pays_with_misses(c))
+        .map(|c| (fit_to(c, picks).0.len(), c))
+        .filter(|(n, c)| *n >= 2 && *n >= c.size_min)
+        .max_by_key(|(n, _)| *n)
+        .map(|(_, c)| c)
 }
 
 /// The cheapest YES price among open quotes: a maker's NO bid of b sells YES at 1 - b. Also the number of quotes.
@@ -221,11 +234,11 @@ pub struct Config {
 }
 
 impl Config {
-    /// Off with COMBO_PAPER=false. COMBO_DECIDE_SECS (120), COMBO_STAKE_DOLLARS (5), COMBO_QUOTE_WAIT_MS (4000), COMBO_MAX_P (0.90).
+    /// Off with COMBO_PAPER=false. COMBO_DECIDE_SECS (120), COMBO_STAKE_DOLLARS (5), COMBO_QUOTE_WAIT_MS (8000), COMBO_MAX_P (0.90).
     pub fn from_env() -> Option<Self> {
         let on = std::env::var("COMBO_PAPER").map(|v| !v.eq_ignore_ascii_case("false")).unwrap_or(true);
         let num = |k: &str, d: f64| std::env::var(k).ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(d);
-        on.then(|| Config { max_p: num("COMBO_MAX_P", MAX_P), decide_secs: num("COMBO_DECIDE_SECS", 120.0) as i64, stake: num("COMBO_STAKE_DOLLARS", 5.0), quote_wait_ms: num("COMBO_QUOTE_WAIT_MS", 4000.0) as u64 })
+        on.then(|| Config { max_p: num("COMBO_MAX_P", MAX_P), decide_secs: num("COMBO_DECIDE_SECS", 120.0) as i64, stake: num("COMBO_STAKE_DOLLARS", 5.0), quote_wait_ms: num("COMBO_QUOTE_WAIT_MS", 8000.0) as u64 })
     }
 }
 
@@ -333,7 +346,7 @@ async fn quote(api: &Api, cs: &[Collection], picks: &[Pick], cfg: &Config) -> Qu
 async fn collections(api: &Api, events: &[String]) -> Vec<Collection> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
-    for e in events.iter().take(3) {
+    for e in events {
         if let Ok(v) = api.public(&format!("/multivariate_event_collections?status=open&associated_event_ticker={}&limit=50", e)).await {
             for c in v["multivariate_contracts"].as_array().into_iter().flatten().filter_map(collection_from) {
                 if seen.insert(c.ticker.clone()) {
@@ -467,6 +480,9 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
                 let picks: Vec<Pick> = series.iter().filter_map(|(n, _)| legs.get(n)).filter(|l| l.close_ts == close).filter_map(favourite).collect();
                 let events: Vec<String> = picks.iter().map(|p| p.event.clone()).collect();
                 let cs = collections(&api, &events).await;
+                let seen: Vec<String> = cs.iter().map(|c| format!("{} \"{}\" {}-{} legs, holds {} of ours{}", c.ticker, c.title, c.size_min, c.size_max, picks.iter().filter(|p| c.events.contains_key(&p.event)).count(), if pays_with_misses(c) { ", pays with a miss: skipped" } else { "" })).collect();
+                println!("[COMBO] {} legs picked; collections: {}", picks.len(), if seen.is_empty() { "none".to_string() } else { seen.join(" | ") });
+                append(&json!({ "t": now, "close_ts": close, "collections": seen }));
                 let mut priced: HashMap<String, Quote> = HashMap::new();
                 for (rule, combo) in build_combos(&picks, cfg.max_p) {
                     let key = combo_key(&combo);
@@ -610,7 +626,9 @@ mod tests {
         assert_eq!(dropped.len(), 3);
         assert!(dropped[0].contains("YES only") && dropped[1].contains("not in") && dropped[2].contains("not in"));
         assert_eq!(best_collection(&[c.clone()], &picks).unwrap().ticker, "KXMVECRYPTO15M");
-        assert!(best_collection(&[c], &picks[3..]).is_none(), "no legs it holds, no collection");
+        assert!(best_collection(&[c.clone()], &picks[3..]).is_none(), "no legs it holds, no collection");
+        let miss = Collection { ticker: "KXMVECROSSCATEGORY-1MISS-R".into(), ..c };
+        assert!(best_collection(&[miss], &picks).is_none(), "a combo that pays with a miss is never used");
     }
 
     #[test]
