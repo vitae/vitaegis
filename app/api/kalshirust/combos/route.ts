@@ -41,7 +41,10 @@ export async function GET(req: Request) {
 
   const db = supabaseAdmin();
   if (!db) return NextResponse.json({ error: 'Supabase is not configured' }, { status: 503 });
-  const since = new Date(Date.now() - days * 86_400_000).toISOString();
+  const cfg = await db.from('kalshirust_config').select('shown_since').eq('id', 1).maybeSingle();
+  const shown = (cfg.data as { shown_since?: string | null } | null)?.shown_since ?? '';
+  const back = new Date(Date.now() - days * 86_400_000).toISOString();
+  const since = shown && shown > back ? shown : back;
   const rows: ComboRow[] = [];
   for (let from = 0; ; from += 1000) {
     const { data, error } = await db
