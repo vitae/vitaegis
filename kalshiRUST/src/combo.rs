@@ -39,8 +39,8 @@ const SERIES_REFRESH_SECS: i64 = 6 * 3_600;
 const SETTLE_CHECK_SECS: i64 = 20;
 const SETTLE_GIVE_UP_SECS: i64 = 3_600;
 const RETENTION_DAYS: i64 = 60;
-/// A leg counts toward the "sure" combo when its favourite trades at this mid or higher.
-pub const SURE_P: f64 = 0.90;
+/// A leg counts toward the "max" combo when its favourite trades at this mid or higher (COMBO_MAX_P).
+pub const MAX_P: f64 = 0.90;
 const TOP_N: usize = 10;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -63,6 +63,7 @@ pub struct Pick {
     /// The favourite's mid, read as its chance of winning.
     pub p: f64,
     pub ask: f64,
+    pub strike: f64,
 }
 
 fn dollars(m: &Value, key: &str) -> Option<f64> {
@@ -105,12 +106,13 @@ pub fn favourite(leg: &Leg) -> Option<Pick> {
         side: if yes { "yes" } else { "no" },
         p: if yes { mid } else { 1.0 - mid },
         ask: if yes { leg.yes_ask } else { 1.0 - leg.yes_bid },
+        strike: leg.strike,
     })
 }
 
-/// The combos of one window, picks in the owner's order: BTC+ETH, the first ten, every open leg, and the legs whose
-/// favourite is SURE_P or better. Each needs two legs or more.
-pub fn build_combos(picks: &[Pick]) -> Vec<(&'static str, Vec<Pick>)> {
+/// The combos of one window, picks in the owner's order: BTC+ETH, the first ten, every open leg, and "max", the legs
+/// whose favourite is `max_p` or better (the most legs the book is sure of). Each needs two legs or more.
+pub fn build_combos(picks: &[Pick], max_p: f64) -> Vec<(&'static str, Vec<Pick>)> {
     let mut out = Vec::new();
     let by = |n: &str| picks.iter().find(|p| p.name == n).cloned();
     if let (Some(b), Some(e)) = (by("BTC"), by("ETH")) {
@@ -120,9 +122,9 @@ pub fn build_combos(picks: &[Pick]) -> Vec<(&'static str, Vec<Pick>)> {
         out.push(("top10", picks.iter().take(TOP_N).cloned().collect()));
         out.push(("all", picks.to_vec()));
     }
-    let sure: Vec<Pick> = picks.iter().filter(|p| p.p >= SURE_P).cloned().collect();
-    if sure.len() >= 2 {
-        out.push(("sure", sure));
+    let max: Vec<Pick> = picks.iter().filter(|p| p.p >= max_p).cloned().collect();
+    if max.len() >= 2 {
+        out.push(("max", max));
     }
     out
 }
@@ -201,27 +203,28 @@ pub fn paper_fill(stake: f64, price: f64) -> (f64, f64) {
 }
 
 /// Won and profit once every leg has a result; None while any leg is owed one.
-pub fn settle(picks: &[(String, String)], results: &HashMap<String, String>, contracts: f64, price: f64, fee: f64) -> Option<(bool, f64)> {
+pub fn settle(picks: &[(String, String)], results: &HashMap<String, (String, Option<f64>)>, contracts: f64, price: f64, fee: f64) -> Option<(bool, f64)> {
     let mut won = true;
     for (ticker, side) in picks {
-        won &= results.get(ticker)? == side;
+        won &= &results.get(ticker)?.0 == side;
     }
     let cost = contracts * price + fee;
     Some((won, if won { contracts - cost } else { -cost }))
 }
 
 pub struct Config {
+    pub max_p: f64,
     pub decide_secs: i64,
     pub stake: f64,
     pub quote_wait_ms: u64,
 }
 
 impl Config {
-    /// Off with COMBO_PAPER=false. COMBO_DECIDE_SECS (120), COMBO_STAKE_DOLLARS (5), COMBO_QUOTE_WAIT_MS (4000).
+    /// Off with COMBO_PAPER=false. COMBO_DECIDE_SECS (120), COMBO_STAKE_DOLLARS (5), COMBO_QUOTE_WAIT_MS (4000), COMBO_MAX_P (0.90).
     pub fn from_env() -> Option<Self> {
         let on = std::env::var("COMBO_PAPER").map(|v| !v.eq_ignore_ascii_case("false")).unwrap_or(true);
         let num = |k: &str, d: f64| std::env::var(k).ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(d);
-        on.then(|| Config { decide_secs: num("COMBO_DECIDE_SECS", 120.0) as i64, stake: num("COMBO_STAKE_DOLLARS", 5.0), quote_wait_ms: num("COMBO_QUOTE_WAIT_MS", 4000.0) as u64 })
+        on.then(|| Config { max_p: num("COMBO_MAX_P", MAX_P), decide_secs: num("COMBO_DECIDE_SECS", 120.0) as i64, stake: num("COMBO_STAKE_DOLLARS", 5.0), quote_wait_ms: num("COMBO_QUOTE_WAIT_MS", 4000.0) as u64 })
     }
 }
 
@@ -402,7 +405,7 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
         Some(s) => owed_from(s).await,
         None => Vec::new(),
     };
-    let mut results: HashMap<String, String> = HashMap::new();
+    let mut results: HashMap<String, (String, Option<f64>)> = HashMap::new();
     let mut rows: Vec<Value> = Vec::new();
     let (mut flushed, mut settled_at, mut pruned) = (0i64, 0i64, 0i64);
     loop {
@@ -464,7 +467,7 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
                 let events: Vec<String> = picks.iter().map(|p| p.event.clone()).collect();
                 let cs = collections(&api, &events).await;
                 let mut priced: HashMap<String, Quote> = HashMap::new();
-                for (rule, combo) in build_combos(&picks) {
+                for (rule, combo) in build_combos(&picks, cfg.max_p) {
                     let key = combo_key(&combo);
                     if !priced.contains_key(&key) {
                         let q = quote(&api, &cs, &combo, &cfg).await;
@@ -480,7 +483,7 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
                     }
                     let (contracts, fee) = paper_fill(cfg.stake, price);
                     let id = crate::topup::uuid_v4();
-                    let leg_rows: Vec<Value> = q.picks.iter().map(|p| json!({ "name": p.name, "ticker": p.ticker, "side": p.side, "p": p.p, "ask": p.ask })).collect();
+                    let leg_rows: Vec<Value> = q.picks.iter().map(|p| json!({ "name": p.name, "ticker": p.ticker, "side": p.side, "p": p.p, "ask": p.ask, "strike": p.strike })).collect();
                     let row = json!({
                         "id": id, "ts": iso(now), "close_ts": iso(close), "rule": rule, "secs_left": left,
                         "legs": leg_rows, "n_legs": q.picks.len(), "wanted_legs": combo.len(),
@@ -508,7 +511,7 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
             for t in want {
                 if let Ok(v) = api.public(&format!("/markets/{}", t)).await {
                     if let Some(r) = v["market"]["result"].as_str().filter(|r| *r == "yes" || *r == "no") {
-                        results.insert(t, r.to_string());
+                        results.insert(t, (r.to_string(), dollars(&v["market"], "expiration_value")));
                     }
                 }
             }
@@ -516,7 +519,11 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
             for p in owed.drain(..) {
                 match settle(&p.legs, &results, p.contracts, p.price, p.fee) {
                     Some((won, pnl)) => {
-                        let upd = json!({ "won": won, "pnl": (pnl * 100.0).round() / 100.0, "settled_at": iso(now) });
+                        let leg_results: Vec<Value> = p.legs.iter().map(|(t, side)| {
+                            let (r, settle) = results.get(t).cloned().unwrap_or_default();
+                            json!({ "ticker": t, "side": side, "result": r, "settle": settle, "hit": &r == side })
+                        }).collect();
+                        let upd = json!({ "won": won, "pnl": (pnl * 100.0).round() / 100.0, "settled_at": iso(now), "leg_results": leg_results });
                         append(&json!({ "id": p.id, "settled": upd }));
                         if let Some(s) = &supa {
                             if s.patch_returning(&format!("{}?id=eq.{}", COMBOS_TABLE, p.id), upd).await.is_none() {
@@ -567,17 +574,17 @@ mod tests {
     }
 
     #[test]
-    fn the_window_has_btc_eth_top_ten_all_and_sure_combos() {
+    fn the_window_has_btc_eth_top_ten_all_and_max_combos() {
         let names = ["BTC", "ETH", "SOL", "XRP", "DOGE", "BNB", "HYPE", "ZEC", "NEAR", "GOLD", "SILVER"];
         let picks: Vec<Pick> = names.iter().enumerate().map(|(i, n)| favourite(&leg(n, if i < 3 { 0.94 } else { 0.60 }, if i < 3 { 0.96 } else { 0.62 })).unwrap()).collect();
-        let c = build_combos(&picks);
+        let c = build_combos(&picks, MAX_P);
         let names_of = |r: &str| c.iter().find(|(x, _)| *x == r).map(|(_, p)| p.iter().map(|p| p.name.clone()).collect::<Vec<_>>());
         assert_eq!(names_of("btc_eth").unwrap(), vec!["BTC", "ETH"]);
         assert_eq!(names_of("top10").unwrap().len(), 10);
         assert_eq!(names_of("top10").unwrap()[9], "GOLD");
         assert_eq!(names_of("all").unwrap().len(), 11);
-        assert_eq!(names_of("sure").unwrap(), vec!["BTC", "ETH", "SOL"]);
-        assert!(build_combos(&picks[..1]).is_empty(), "one leg is not a combo");
+        assert_eq!(names_of("max").unwrap(), vec!["BTC", "ETH", "SOL"]);
+        assert!(build_combos(&picks[..1], MAX_P).is_empty(), "one leg is not a combo");
     }
 
     #[test]
@@ -623,12 +630,12 @@ mod tests {
     fn a_combo_wins_only_when_every_leg_lands_and_waits_for_every_result() {
         let legs = vec![("A".to_string(), "yes".to_string()), ("B".to_string(), "no".to_string())];
         let mut r = HashMap::new();
-        r.insert("A".to_string(), "yes".to_string());
+        r.insert("A".to_string(), ("yes".to_string(), Some(1.0)));
         assert!(settle(&legs, &r, 10.0, 0.5, 0.1).is_none());
-        r.insert("B".to_string(), "no".to_string());
+        r.insert("B".to_string(), ("no".to_string(), None));
         let (won, pnl) = settle(&legs, &r, 10.0, 0.5, 0.1).unwrap();
         assert!(won && (pnl - 4.9).abs() < 1e-9);
-        r.insert("B".to_string(), "yes".to_string());
+        r.insert("B".to_string(), ("yes".to_string(), None));
         let (won, pnl) = settle(&legs, &r, 10.0, 0.5, 0.1).unwrap();
         assert!(!won && (pnl + 5.1).abs() < 1e-9);
     }

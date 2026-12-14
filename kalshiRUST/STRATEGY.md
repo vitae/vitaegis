@@ -1270,6 +1270,6 @@ Study first (project files kalshirust/combos-dec14): each leg's favourite wins a
 moves correlate 0.90, so same-direction combos win more often than the legs multiplied (80% vs 70c at 5 min). Edge exists
 only if Kalshi's makers price legs as independent. Built: every 2 s each 15-minute series' open window is read
 (kalshirust_markets_2s); 120 s before the close (COMBO_DECIDE_SECS) every leg's favourite is taken and four paper combos are
-recorded: btc_eth, top10, all, sure (legs at 90c+ mid). Each is priced by a real request for quote that is never accepted
+recorded: btc_eth, top10, all, max (legs at 90c+ mid, COMBO_MAX_P). Each is priced by a real request for quote that is never accepted
 (create combo market, RFQ for $5, best NO bid -> YES price, delete); with no quote the price is the legs' asks multiplied
 (priced_by "legs"). Results in kalshirust_combos once every leg settles. No order path exists; COMBO_PAPER=false turns it off.
