@@ -1,7 +1,7 @@
 """When to enter the best-8 combo: for the last 7 days of settled 15-minute windows, each market's favourite at every
 minute left (14..1), and how often all 8 legs landed versus what the legs' asks multiplied cost. Public Kalshi data
 only (markets + one-minute candles). Run on the VPS: python3 combo_timing.py [days]. Prints one table."""
-import json, sys, time, urllib.request
+import calendar, json, sys, time, urllib.request
 from collections import defaultdict
 
 BASE = "https://api.elections.kalshi.com/trade-api/v2"
@@ -41,7 +41,7 @@ def main():
             for m in v.get("markets", []):
                 if m.get("result") not in ("yes", "no") or not m.get("floor_strike"):
                     continue
-                c = int(time.mktime(time.strptime(m["close_time"][:19], "%Y-%m-%dT%H:%M:%S"))) - time.timezone
+                c = calendar.timegm(time.strptime(m["close_time"][:19], "%Y-%m-%dT%H:%M:%S"))
                 windows[c][name] = (m["ticker"], m["result"])
             cursor = v.get("cursor") or ""
             if not cursor:
