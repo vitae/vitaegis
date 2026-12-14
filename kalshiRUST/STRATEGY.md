@@ -1262,3 +1262,14 @@ Owner 12:06 UTC: "We can't risk losing $100 to make $15 unless it's guaranteed, 
 Paper Dec 11-14 by price: learn (0.45+ sigma) 80-89c won 17/20, break-even (-$2 at $100); 70-79c 22/28 +$206. Sure 93-97c at
 2+ sigma 16/16 (kept: the near-guaranteed case). Changes: LEARN_MAX_PRICE 0.79 (paper and real); REBUY_ON false (0/4 real,
 -$19); SHARP_REAL false (1/3 paper since Dec 11; sharp stays on paper). Late, Hermes still paper only.
+
+## Dec 14: paper combos across every 15-minute crypto and metals market (combo.rs)
+Owner 22:07 UTC: $5 combos every window for BTC+ETH, all 10, and as many legs as possible, measuring BTC ETH SOL XRP DOGE
+BNB HYPE ZEC NEAR gold silver copper platinum, goal 10/10; 22:09 UTC: "run them on paper first before going live with it".
+Study first (project files kalshirust/combos-dec14): each leg's favourite wins about as often as its price; BTC/ETH 15-min
+moves correlate 0.90, so same-direction combos win more often than the legs multiplied (80% vs 70c at 5 min). Edge exists
+only if Kalshi's makers price legs as independent. Built: every 2 s each 15-minute series' open window is read
+(kalshirust_markets_2s); 120 s before the close (COMBO_DECIDE_SECS) every leg's favourite is taken and four paper combos are
+recorded: btc_eth, top10, all, sure (legs at 90c+ mid). Each is priced by a real request for quote that is never accepted
+(create combo market, RFQ for $5, best NO bid -> YES price, delete); with no quote the price is the legs' asks multiplied
+(priced_by "legs"). Results in kalshirust_combos once every leg settles. No order path exists; COMBO_PAPER=false turns it off.

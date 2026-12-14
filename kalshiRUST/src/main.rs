@@ -14,7 +14,7 @@ use tokio_tungstenite::{connect_async, tungstenite::protocol::Message};
 use analytics::{ExecutionSignal, KalshiBookTop, KxBtc15mEngine};
 use models::{best_edge, clamp_binding, clamp_prob, prob_above, taker_fee, tradable_price, v2_fill_cost, v2_order_terms, Side};
 use paper::{Trade, TradeBook};
-use kalshi_btc_bot::{ext, gold, learn, online, reconcile, topup, ufc};
+use kalshi_btc_bot::{combo, ext, gold, learn, online, reconcile, topup, ufc};
 use scanner::ScanConfig;
 use std::collections::VecDeque;
 use supa::Supa;
@@ -2644,6 +2644,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Gold's 15-minute market: quotes and results on paper, no orders (gold.rs).
     tokio::spawn(gold::run(ctx.client.clone(), rest_base));
+
+    // Paper combos across every 15-minute crypto and metals market, priced by quotes that are never accepted (combo.rs).
+    if let Some(cfg) = combo::Config::from_env() {
+        tokio::spawn(combo::run(ctx.client.clone(), rest_base, ctx.api_key_id.clone(), ctx.pem_path.clone(), ctx.supa.clone(), cfg));
+    }
 
     // UFC picks from mma-ai.net, off unless UFC_COPY=true. Paper unless UFC_LIVE=true on a live bot.
     if env::var("UFC_COPY").map(|v| v.eq_ignore_ascii_case("true")).unwrap_or(false) {
