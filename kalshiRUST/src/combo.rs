@@ -1,10 +1,9 @@
 //! Combo (parlay) bets on Kalshi's 15-minute crypto and metals markets. Dec 14, the owner first asked for paper
-//! combos ("run them on paper first before going live with it"), then: "only bet real money on 7 legs ETH, SOL, XRP,
-//! DOGE, BNB, HYPE, ZEC". Every POLL_SECS the open window of every 15-minute series is read and written to
+//! combos ("run them on paper first before going live with it"), then real money on "our 8 best leg combo for $5". Every POLL_SECS the open window of every 15-minute series is read and written to
 //! `kalshirust_markets_2s`. DECIDE_SECS before the close each market's favourite is taken, saved to
 //! `kalshirust_combo_picks` (so markets are ranked by how often they are called right) and the combos are built.
 //! Each combo is priced by a real request for quote: the bot creates the combo market and asks Kalshi's makers for
-//! quotes. For a real-money combo (COMBO_LIVE_RULES, alt7) it accepts the cheapest quote when it is below the least
+//! quotes. For the real-money combo (COMBO_LIVE_RULES, best8_mixed) it accepts the cheapest quote when it is below the least
 //! likely leg's chance, within a daily loss stop; every other request is deleted without accepting. When no maker
 //! quotes, the paper price is the legs' asks multiplied. Results land in `kalshirust_combos` once every leg settles.
 
@@ -144,16 +143,21 @@ pub fn ranked(picks: &[Pick], stats: &HashMap<String, (u32, u32)>) -> Vec<Pick> 
 /// over 7 days that is not BTC, oil or one of these.
 pub const ALT7: &[&str] = &["ETH", "SOL", "XRP", "DOGE", "BNB", "HYPE", "ZEC"];
 
-/// The combos of one window, the real-money one first so a shared quote is taken by it (Dec 14, the owner: "only bet
-/// real money on 7 legs ETH, SOL, XRP, DOGE, BNB, HYPE, ZEC"): alt7. Paper: alt8 (alt7 plus the easiest other
-/// market), ETH + BTC, GOLD + SILVER, ETH + DOGE + BNB, BTC + GOLD, the best 8 of crypto and commodities, and "max"
-/// (every leg whose favourite is `max_p` or better). Oil joins no combo; its picks are only tracked. A combo needs
+/// The combos of one window, the real-money one first so a shared quote is taken by it (Dec 14 23:00 UTC, the owner:
+/// "select the 8 easiest ... bet $5 real money on that combo ... the only 2 live bets should be our btc 15 minute window
+/// for $20 bets and our 8 best leg combo", then "remove btc from the 8 combo bets"): best8_mixed, the 8 crypto or
+/// metals markets other than BTC called right most often over 7 days. Paper: alt7 (ETH SOL XRP DOGE BNB HYPE ZEC), alt8 (alt7 plus the easiest other market), ETH + BTC,
+/// GOLD + SILVER, ETH + DOGE + BNB, BTC + GOLD, and "max" (every leg whose favourite is `max_p` or better). Oil joins no combo; its picks are only tracked. A combo needs
 /// every leg it names to be open.
 pub fn build_combos(picks: &[Pick], max_p: f64, stats: &HashMap<String, (u32, u32)>, _commodities: &HashSet<String>) -> Vec<(&'static str, Vec<Pick>)> {
     let mut out = Vec::new();
     let by = |n: &str| picks.iter().find(|p| p.name == n).cloned();
     let named = |names: &[&str]| names.iter().map(|n| by(n)).collect::<Option<Vec<Pick>>>();
     let order = ranked(picks, stats);
+    let mixed: Vec<Pick> = order.iter().filter(|p| p.name != "BTC" && !OIL.contains(&p.name.as_str())).take(BEST_N).cloned().collect();
+    if mixed.len() >= 2 {
+        out.push(("best8_mixed", mixed));
+    }
     if let Some(mut c) = named(ALT7) {
         out.push(("alt7", c.clone()));
         if let Some(eighth) = order.iter().find(|p| p.name != "BTC" && !OIL.contains(&p.name.as_str()) && !ALT7.contains(&p.name.as_str())) {
@@ -165,10 +169,6 @@ pub fn build_combos(picks: &[Pick], max_p: f64, stats: &HashMap<String, (u32, u3
         if let Some(c) = named(names) {
             out.push((rule, c));
         }
-    }
-    let mixed: Vec<Pick> = order.into_iter().filter(|p| !OIL.contains(&p.name.as_str())).take(BEST_N).collect();
-    if mixed.len() >= 2 {
-        out.push(("best8_mixed", mixed));
     }
     let max: Vec<Pick> = picks.iter().filter(|p| p.p >= max_p && !OIL.contains(&p.name.as_str())).cloned().collect();
     if max.len() >= 2 {
@@ -305,7 +305,7 @@ pub fn hawaii_day_start(now: i64) -> i64 {
 
 impl Config {
     /// Off with COMBO_PAPER=false. COMBO_DECIDE_SECS (120), COMBO_STAKE_DOLLARS (5), COMBO_QUOTE_WAIT_MS (8000),
-    /// COMBO_MAX_P (0.90), COMBO_BACKFILL_DAYS (7, 0 = none). Real money: COMBO_LIVE_RULES (alt7; "" or
+    /// COMBO_MAX_P (0.90), COMBO_BACKFILL_DAYS (7, 0 = none). Real money: COMBO_LIVE_RULES (best8_mixed; "" or
     /// COMBO_LIVE=false = paper only), COMBO_LIVE_DAILY_STOP_DOLLARS (25), COMBO_ACCEPT_SIDE (no).
     pub fn from_env() -> Option<Self> {
         let on = std::env::var("COMBO_PAPER").map(|v| !v.eq_ignore_ascii_case("false")).unwrap_or(true);
@@ -314,7 +314,7 @@ impl Config {
             live_rules: if std::env::var("COMBO_LIVE").map(|v| v.eq_ignore_ascii_case("false")).unwrap_or(false) {
                 HashSet::new()
             } else {
-                std::env::var("COMBO_LIVE_RULES").unwrap_or_else(|_| "alt7".into()).split(',').map(|r| r.trim().to_string()).filter(|r| !r.is_empty()).collect()
+                std::env::var("COMBO_LIVE_RULES").unwrap_or_else(|_| "best8_mixed".into()).split(',').map(|r| r.trim().to_string()).filter(|r| !r.is_empty()).collect()
             },
             live_daily_stop: num("COMBO_LIVE_DAILY_STOP_DOLLARS", 25.0),
             accept_side: std::env::var("COMBO_ACCEPT_SIDE").ok().filter(|s| s == "yes" || s == "no").unwrap_or_else(|| "no".into()) })
@@ -988,7 +988,7 @@ mod tests {
         let none = HashMap::new();
         let c = build_combos(&picks, MAX_P, &none, &commodities());
         let names_of = |r: &str| c.iter().find(|(x, _)| *x == r).map(|(_, p)| p.iter().map(|p| p.name.clone()).collect::<Vec<_>>());
-        assert_eq!(c[0].0, "alt7", "the real-money combo is priced first");
+        assert_eq!(c[0].0, "best8_mixed", "the real-money combo is priced first");
         assert_eq!(names_of("alt7").unwrap(), vec!["ETH", "SOL", "XRP", "DOGE", "BNB", "HYPE", "ZEC"]);
         assert_eq!(names_of("alt8").unwrap(), vec!["ETH", "SOL", "XRP", "DOGE", "BNB", "HYPE", "ZEC", "NEAR"], "no record yet: the eighth is the next in the owner's order, never BTC");
         assert_eq!(names_of("btc_eth").unwrap(), vec!["ETH", "BTC"]);
@@ -1022,7 +1022,8 @@ mod tests {
         let names_of = |r: &str| c.iter().find(|(x, _)| *x == r).map(|(_, p)| p.iter().map(|p| p.name.clone()).collect::<Vec<_>>()).unwrap();
         assert_eq!(names_of("alt8")[7], "SILVER", "the easiest market that is not BTC");
         let mixed = names_of("best8_mixed");
-        assert_eq!(&mixed[..2], &["BTC".to_string(), "SILVER".to_string()]);
+        assert_eq!(mixed[0], "SILVER", "BTC is never in the best 8");
+        assert!(!mixed.contains(&"BTC".to_string()));
         assert!(!mixed.contains(&"SOL".to_string()), "the hardest market is left out");
         assert!(score(&stats, "UNSEEN") == 0.5, "no record is a coin flip");
     }

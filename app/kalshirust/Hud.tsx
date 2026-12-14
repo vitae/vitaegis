@@ -333,8 +333,8 @@ export default function Hud() {
             <Section
               id="combos"
               index="06"
-              title="Combos: 7 coins on real money, the rest on paper"
-              note="Kept apart from the BTC windows. Two minutes before every close the bot takes each 15-minute crypto and metals market's favourite and bets $5 on each combo: the 7 coins ETH SOL XRP DOGE BNB HYPE ZEC (real money when a maker quotes a fair price), the 7 coins plus the easiest other market, ETH + BTC, Gold + Silver, ETH + DOGE + BNB, BTC + Gold, the best 8 overall and every leg at 90¢+ (all paper). Oil is tracked on its own. Green legs landed, red legs missed."
+              title="Combos: best 8 on real money, the rest on paper"
+              note="Kept apart from the BTC windows. Two minutes before every close the bot takes each 15-minute crypto and metals market's favourite and bets $5 on each combo. Real money only on the best 8: the 8 markets called right most often over 7 days, no BTC or oil, bought when a maker quotes a fair price. Paper: the 7 coins ETH SOL XRP DOGE BNB HYPE ZEC, 7 coins + 1, ETH + BTC, Gold + Silver, ETH + DOGE + BNB, BTC + Gold and every leg at 90¢+. Oil is tracked on its own. Green legs landed, red legs missed."
             >
               <Combos />
             </Section>

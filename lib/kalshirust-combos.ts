@@ -18,16 +18,16 @@ export type ComboRule =
   | 'best8_crypto';
 
 /** Combos bet with real money (COMBO_LIVE_RULES in combo.rs). */
-export const LIVE_RULES = new Set<string>(['alt7']);
+export const LIVE_RULES = new Set<string>(['best8_mixed']);
 
 export const COMBO_RULES: { rule: ComboRule; label: string; about: string }[] = [
-  { rule: 'alt7', label: '7 coins (real money)', about: 'ETH SOL XRP DOGE BNB HYPE ZEC, $5 real money when a maker quotes a fair price' },
+  { rule: 'best8_mixed', label: 'Best 8 (real money)', about: 'The 8 markets called right most often over 7 days, no BTC or oil: $5 real money when a maker quotes a fair price' },
+  { rule: 'alt7', label: '7 coins', about: 'ETH SOL XRP DOGE BNB HYPE ZEC' },
   { rule: 'alt8', label: '7 coins + 1', about: 'The 7 coins plus the market called right most often that is not BTC or oil' },
   { rule: 'btc_eth', label: 'ETH + BTC', about: 'Ethereum and Bitcoin, each on its favourite side' },
   { rule: 'gold_silver', label: 'Gold + Silver', about: 'Gold and silver, when both are trading' },
   { rule: 'eth_doge_bnb', label: 'ETH + DOGE + BNB', about: 'Ethereum, Dogecoin and BNB' },
   { rule: 'btc_gold', label: 'BTC + Gold', about: 'Bitcoin and gold, when gold is trading' },
-  { rule: 'best8_mixed', label: 'Best 8 overall', about: 'The 8 crypto or metals markets called right most often over 7 days (no oil)' },
   { rule: 'max', label: 'Max we can call', about: 'Every market whose favourite trades at 90¢ or more (no oil)' },
   { rule: 'top10', label: 'All 10 (retired)', about: 'The first ten open markets; retired Dec 14' },
   { rule: 'all', label: 'Every market (retired)', about: 'Every open market; retired Dec 14' },
@@ -311,7 +311,7 @@ export function marketsFromPicks(picks: PickRow[]): MarketRecord[] {
   const rank = (n: string) => (OWNER_ORDER.indexOf(n) < 0 ? 99 : OWNER_ORDER.indexOf(n));
   out.sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || rank(a.name) - rank(b.name));
   const crypto = new Set(out.filter((m) => !m.commodity).slice(0, BEST_N).map((m) => m.name));
-  const mixed = new Set(out.slice(0, BEST_N).map((m) => m.name));
+  const mixed = new Set(out.filter((m) => m.name !== 'BTC' && !OIL.includes(m.name)).slice(0, BEST_N).map((m) => m.name));
   return out.map((m) => ({ ...m, inBestCrypto: crypto.has(m.name), inBestMixed: mixed.has(m.name) }));
 }
 
@@ -343,7 +343,7 @@ export function combosOf(window: PickRow[], order: string[], maxP = 0.9): [strin
     const c = named([...names]);
     if (c) out.push([rule, c]);
   }
-  const mixed = ranked.filter(noOil).slice(0, BEST_N);
+  const mixed = ranked.filter((p) => noOil(p) && p.name !== 'BTC').slice(0, BEST_N);
   if (mixed.length >= 2) out.push(['best8_mixed', mixed]);
   const own = (n: string) => (OWNER_ORDER.indexOf(n) < 0 ? 99 : OWNER_ORDER.indexOf(n));
   const max = [...window].sort((a, b) => own(a.name) - own(b.name)).filter((p) => noOil(p) && (p.p ?? 0) >= maxP);
