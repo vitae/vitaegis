@@ -311,14 +311,18 @@ export function marketsFromPicks(picks: PickRow[]): MarketRecord[] {
   const rank = (n: string) => (OWNER_ORDER.indexOf(n) < 0 ? 99 : OWNER_ORDER.indexOf(n));
   out.sort((a, b) => (b.score ?? 0) - (a.score ?? 0) || rank(a.name) - rank(b.name));
   const crypto = new Set(out.filter((m) => !m.commodity).slice(0, BEST_N).map((m) => m.name));
-  const mixed = new Set(out.filter((m) => m.name !== 'BTC' && !OIL.includes(m.name)).slice(0, BEST_N).map((m) => m.name));
+  const mixed = new Set(out.filter((m) => m.name !== 'BTC' && !OIL.includes(m.name) && !NEVER_IN_COMBOS.has(m.name)).slice(0, BEST_N).map((m) => m.name));
   return out.map((m) => ({ ...m, inBestCrypto: crypto.has(m.name), inBestMixed: mixed.has(m.name) }));
 }
 
 const ALT7 = ['ETH', 'SOL', 'XRP', 'DOGE', 'BNB', 'HYPE', 'ZEC'];
 
 /** The legs each combo would take from one window's picks, the same way the bot builds them (combo.rs). */
-export function combosOf(window: PickRow[], order: string[], maxP = 0.9): [string, PickRow[]][] {
+/** Markets kept out of every combo (combo.rs NEVER_IN_COMBOS); their picks are still tracked. */
+export const NEVER_IN_COMBOS = new Set(['COPPER']);
+
+export function combosOf(all: PickRow[], order: string[], maxP = 0.9): [string, PickRow[]][] {
+  const window = all.filter((p) => !NEVER_IN_COMBOS.has(p.name));
   const by = (n: string) => window.find((p) => p.name === n);
   const named = (ns: string[]) => {
     const ps = ns.map(by);

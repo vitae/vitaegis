@@ -142,6 +142,9 @@ pub fn ranked(picks: &[Pick], stats: &HashMap<String, (u32, u32)>) -> Vec<Pick> 
 /// can add that we can guess right. remove bitcoin from this combo"). The eighth is the market called right most often
 /// over 7 days that is not BTC, oil or one of these.
 pub const ALT7: &[&str] = &["ETH", "SOL", "XRP", "DOGE", "BNB", "HYPE", "ZEC"];
+/// Markets kept out of every combo; their picks are still tracked. Dec 14 23:53 UTC, the owner: "Remove copper from the
+/// combo bets all together".
+pub const NEVER_IN_COMBOS: &[&str] = &["COPPER"];
 
 /// The combos of one window, the real-money one first so a shared quote is taken by it (Dec 14 23:00 UTC, the owner:
 /// "select the 8 easiest ... bet $5 real money on that combo ... the only 2 live bets should be our btc 15 minute window
@@ -151,6 +154,8 @@ pub const ALT7: &[&str] = &["ETH", "SOL", "XRP", "DOGE", "BNB", "HYPE", "ZEC"];
 /// every leg it names to be open.
 pub fn build_combos(picks: &[Pick], max_p: f64, stats: &HashMap<String, (u32, u32)>, _commodities: &HashSet<String>) -> Vec<(&'static str, Vec<Pick>)> {
     let mut out = Vec::new();
+    let picks: Vec<Pick> = picks.iter().filter(|p| !NEVER_IN_COMBOS.contains(&p.name.as_str())).cloned().collect();
+    let picks = &picks[..];
     let by = |n: &str| picks.iter().find(|p| p.name == n).cloned();
     let named = |names: &[&str]| names.iter().map(|n| by(n)).collect::<Option<Vec<Pick>>>();
     let order = ranked(picks, stats);
@@ -1106,6 +1111,11 @@ mod tests {
         assert_eq!(names_of("max").unwrap(), vec!["BTC", "ETH", "SOL"]);
         assert_eq!(names_of("best8_mixed").unwrap().len(), 8);
         assert!(c.iter().all(|(_, p)| p.iter().all(|p| p.name != "BRENT")), "oil is tracked, never in a combo");
+        let mut with_copper = picks.clone();
+        with_copper.insert(0, favourite(&leg("COPPER", 0.98, 0.99)).unwrap());
+        let mut top: HashMap<String, (u32, u32)> = HashMap::new();
+        top.insert("COPPER".into(), (100, 100));
+        assert!(build_combos(&with_copper, MAX_P, &top, &commodities()).iter().all(|(_, p)| p.iter().all(|p| p.name != "COPPER")), "copper is never in a combo");
         for gone in ["all", "top10", "metals_oil", "best8_crypto"] {
             assert!(names_of(gone).is_none(), "{} retired", gone);
         }
