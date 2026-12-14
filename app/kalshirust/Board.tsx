@@ -145,7 +145,7 @@ export function ClassicSections({
     <>
       <Section
         id="windows"
-        index="06"
+        index="07"
         title="Windows and trades"
         note="Every 15-minute window the bot watched to its close, and every trade it placed: when it bought, whether it bet UP or DOWN, and what it made or lost."
       >
@@ -159,7 +159,7 @@ export function ClassicSections({
 
       <Section
         id="calls"
-        index="07"
+        index="08"
         title="Up or down calls"
         note={
           <>
@@ -174,7 +174,7 @@ export function ClassicSections({
 
       <Section
         id="patterns"
-        index="08"
+        index="09"
         fold
         title="Pattern lab"
         note="What the trades and the market's own history say about where the edge is and is not. This is the evidence for changing the bot's rules."
@@ -184,7 +184,7 @@ export function ClassicSections({
 
       <Section
         id="comeback"
-        index="09"
+        index="10"
         fold
         title="Comeback idea and the daily book"
         note="The comeback idea's trades as they land, its win rate against the one the chart predicted, and each day's profit or loss for real trades and the idea itself."
@@ -194,7 +194,7 @@ export function ClassicSections({
 
       <Section
         id="detail"
-        index="10"
+        index="11"
         fold
         title="Trade detail"
         note="Totals, the running profit and loss, and each trade with its charts."
@@ -209,7 +209,7 @@ export function ClassicSections({
 
       <Section
         id="system"
-        index="11"
+        index="12"
         fold
         title="Bot and exchange"
         note="What the bot sees right now, and its numbers checked against Kalshi's own records."
@@ -236,7 +236,7 @@ export function ClassicSections({
 
       <Section
         id="research"
-        index="12"
+        index="13"
         fold
         title="Research"
         note="The wider scan of Bitcoin markets, the model against the market, the backtest and the notes behind the rules."
@@ -249,7 +249,7 @@ export function ClassicSections({
 
       <Section
         id="hermes"
-        index="13"
+        index="14"
         fold
         title="Hermes: what the bot is learning"
         note="Every change the bot makes to its own rules from the data it gathers: what the hourly tuner switched on or off and the trades behind it, each rule's score on the bot's own record, and the tune Hermes has in force."
@@ -259,7 +259,7 @@ export function ClassicSections({
 
       <Section
         id="trends"
-        index="14"
+        index="15"
         fold
         title="Bitcoin Trends"
         note="What the Bitcoin chart data gathered since Nov 2 says, finding by finding, and the bot rule each one decides. Updated as the live record grows."
@@ -269,7 +269,7 @@ export function ClassicSections({
 
       <Section
         id="gold"
-        index="15"
+        index="16"
         fold
         title={
           <>
@@ -283,7 +283,7 @@ export function ClassicSections({
 
       <Section
         id="studies"
-        index="16"
+        index="17"
         fold
         title="Trading video studies"
         note="Five YouTube lessons on market structure, order flow and trading psychology, studied in detail: TTrades' fractal model, Afyz's continuation logic, the GxT universal sequence, Rande Howell on the trading mind and Chris Creamer's order-flow day trading, each mapped to 15-minute Bitcoin windows."

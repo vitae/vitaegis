@@ -5,6 +5,7 @@
 // /api/kalshirust every second and takes the bot's real-time heartbeat push in between.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Combos from './Combos';
 import {
   dollars,
   LIVE_TOPIC,
@@ -89,6 +90,7 @@ const NAV = [
   { id: 'model', title: 'Chart vs market' },
   { id: 'trades', title: 'Trades' },
   { id: 'rules', title: 'Rules' },
+  { id: 'combos', title: 'Combos' },
   { id: 'windows', title: 'Windows' },
   { id: 'calls', title: 'Up or down calls' },
   { id: 'patterns', title: 'Pattern lab' },
@@ -326,6 +328,19 @@ export default function Hud() {
               note="Each rule's record on each account, most profitable first."
             >
               <RuleTable trades={[...paperTrades, ...liveTrades]} />
+            </Section>
+
+            <Section
+              id="combos"
+              index="06"
+              title={
+                <>
+                  Combos on <Paper />
+                </>
+              }
+              note="Kept apart from the BTC windows. Two minutes before every close the bot takes each 15-minute crypto and metals market's favourite and records four $5 combos: BTC + ETH, all 10, the most legs it can call (favourites at 90¢+), and every market. Each is priced by a real Kalshi quote that is never accepted; when no maker quotes, the legs' prices are multiplied. Green legs landed, red legs missed."
+            >
+              <Combos />
             </Section>
 
             <ClassicSections data={data} now={now} config={config} />
