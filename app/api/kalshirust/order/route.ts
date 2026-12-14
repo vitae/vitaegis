@@ -14,6 +14,8 @@ const ID = /^[0-9a-f-]{36}$/;
  * With limitCents the bot waits until the side's ask is at that price or under, then buys at it.
  * With action 'cashout' the bot sells every live contract it holds on that side of the window, now.
  */
+const MANUAL_BUYS = false;
+
 export async function POST(req: NextRequest) {
   if (!adminAuthed(req)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   const db = supabaseAdmin();
@@ -41,6 +43,9 @@ export async function POST(req: NextRequest) {
       .single();
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     return NextResponse.json({ order: data });
+  }
+  if (!MANUAL_BUYS) {
+    return NextResponse.json({ error: 'Manual buys are turned off' }, { status: 403 });
   }
   if (typeof dollars !== 'number' || !STAKES.includes(dollars)) {
     return NextResponse.json({ error: 'dollars must be 5, 10 or 20' }, { status: 400 });

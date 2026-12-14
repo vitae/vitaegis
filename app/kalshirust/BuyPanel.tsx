@@ -19,6 +19,8 @@ interface Order {
   message: string | null;
 }
 
+const MANUAL_BUYS = false;
+
 const STAKES = [5, 10, 20];
 const POLL_MS = 700;
 const GIVE_UP_MS = 25_000;
@@ -353,40 +355,52 @@ export default function BuyPanel({
         </form>
       ) : (
         <div className="flex flex-wrap items-center gap-3">
-          <div
-            className="flex rounded-lg border border-white/15 text-sm font-semibold"
-            role="group"
-            aria-label="Stake"
-          >
-            {STAKES.map((s) => (
-              <button
-                key={s}
-                type="button"
-                aria-pressed={stake === s}
-                onClick={() => setStake(s)}
-                className={`px-4 py-2.5 first:rounded-l-lg last:rounded-r-lg ${stake === s ? 'bg-white text-black' : 'text-white/60 hover:text-white'}`}
+          {MANUAL_BUYS && (
+            <>
+              <div
+                className="flex rounded-lg border border-white/15 text-sm font-semibold"
+                role="group"
+                aria-label="Stake"
               >
-                ${s}
-              </button>
-            ))}
-          </div>
-          <label className="flex items-center gap-2 text-xs text-white/60">
-            Limit
-            <input
-              type="text"
-              inputMode="numeric"
-              maxLength={2}
-              placeholder="none"
-              aria-label="Limit price in cents, empty to buy at the current ask"
-              value={limitText}
-              onChange={(e) => setLimitText(e.target.value.replace(/\D/g, ''))}
-              className="w-16 rounded-lg border border-white/20 bg-black px-2 py-2.5 text-center text-sm text-white"
-            />
-            c
-          </label>
+                {STAKES.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    aria-pressed={stake === s}
+                    onClick={() => setStake(s)}
+                    className={`px-4 py-2.5 first:rounded-l-lg last:rounded-r-lg ${stake === s ? 'bg-white text-black' : 'text-white/60 hover:text-white'}`}
+                  >
+                    ${s}
+                  </button>
+                ))}
+              </div>
+              <label className="flex items-center gap-2 text-xs text-white/60">
+                Limit
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={2}
+                  placeholder="none"
+                  aria-label="Limit price in cents, empty to buy at the current ask"
+                  value={limitText}
+                  onChange={(e) => setLimitText(e.target.value.replace(/\D/g, ''))}
+                  className="w-16 rounded-lg border border-white/20 bg-black px-2 py-2.5 text-center text-sm text-white"
+                />
+                c
+              </label>
+            </>
+          )}
           <div className="flex basis-full flex-wrap gap-3">
-            {button('yes')}
-            {button('no')}
+            {MANUAL_BUYS ? (
+              <>
+                {button('yes')}
+                {button('no')}
+              </>
+            ) : (
+              <p className="basis-full text-xs text-white/60">
+                Manual buys are off. The bot still trades real money on its own.
+              </p>
+            )}
             {held.length === 0 && (
               <div className="flex-1 rounded-xl border border-white/15 bg-black/40 px-4 py-3 text-sm sm:flex-none sm:min-w-[13rem]">
                 <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-white/60">
