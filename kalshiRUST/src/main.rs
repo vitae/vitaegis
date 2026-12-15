@@ -2205,7 +2205,10 @@ async fn kalshi_post(client: &reqwest::Client, rest_base: &str, api_key_id: &str
 /// With AUTO_TOPUP on, moves cash from the main exchange to the BTC exchange once it falls under the floor (see topup.rs).
 /// Kalshi settles the transfer asynchronously, so it waits a few seconds before the caller reads the balance again.
 async fn auto_topup(ctx: &Ctx) {
-    let Some(cfg) = &ctx.topup else { return };
+    let reserve: f64 = env::var("COMBO_RESERVE_DOLLARS").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
+    if ctx.topup.is_none() && reserve <= 0.0 {
+        return;
+    }
     // A window's start is when Kalshi refuses reads for a few seconds, so the balance is asked for up to three times.
     let mut read = kalshi_get(&ctx.client, ctx.rest_base, &ctx.api_key_id, &ctx.pem_path, "/portfolio/balance").await;
     for wait in [2u64, 4] {
@@ -2219,9 +2222,20 @@ async fn auto_topup(ctx: &Ctx) {
         Ok(v) => v,
         Err(e) => return println!("[TOPUP] Could not read the balance ({}); no transfer", e),
     };
-    let (Some(main), Some(btc)) = (topup::exchange_balance(&v, topup::MAIN_EXCHANGE_INDEX), topup::exchange_balance(&v, BTC_EXCHANGE_INDEX)) else {
+    let (Some(mut main), Some(mut btc)) = (topup::exchange_balance(&v, topup::MAIN_EXCHANGE_INDEX), topup::exchange_balance(&v, BTC_EXCHANGE_INDEX)) else {
         return println!("[TOPUP] The balance has no per-exchange breakdown; no transfer");
     };
+    let combo = topup::exchange_balance(&v, topup::COMBO_EXCHANGE_INDEX).unwrap_or(0.0);
+    let (from_main, from_btc) = topup::reserve_plan(reserve, main, combo, btc);
+    for (dollars, from) in [(from_main, topup::MAIN_EXCHANGE_INDEX), (from_btc, BTC_EXCHANGE_INDEX)] {
+        if dollars > 0.0 && exchange_transfer(ctx, dollars, from, topup::COMBO_EXCHANGE_INDEX, &format!("combo reserve ${:.2}, exchange {} held ${:.2}", reserve, topup::COMBO_EXCHANGE_INDEX, combo)).await {
+            if from == BTC_EXCHANGE_INDEX { btc -= dollars } else { main -= dollars }
+        }
+    }
+    if reserve > 0.0 && combo + from_main + from_btc < reserve - topup::MIN_TRANSFER {
+        println!("[TOPUP] Combo reserve: exchange {} holds ${:.2} of ${:.2} after moves; nothing more can move without taking exchange {} under ${:.2}", topup::COMBO_EXCHANGE_INDEX, combo + from_main + from_btc, reserve, BTC_EXCHANGE_INDEX, topup::BTC_KEEP);
+    }
+    let Some(cfg) = &ctx.topup else { return };
     let moved = topup::moved_today(topup::LEDGER);
     let Some(dollars) = cfg.plan(main, btc, moved) else {
         if !cfg.sweep && btc < cfg.floor {
@@ -2229,20 +2243,29 @@ async fn auto_topup(ctx: &Ctx) {
         }
         return;
     };
+    exchange_transfer(ctx, dollars, topup::MAIN_EXCHANGE_INDEX, BTC_EXCHANGE_INDEX, &format!("exchange {} held ${:.2}; ${:.2} moved today, {}", BTC_EXCHANGE_INDEX, btc, moved + dollars, cfg.cap_label())).await;
+}
+
+/// One intra-account transfer, logged to topups.jsonl, the journal and the HUD. True once Kalshi accepts it.
+async fn exchange_transfer(ctx: &Ctx, dollars: f64, from: i64, to: i64, note: &str) -> bool {
     let id = topup::uuid_v4();
-    let body = topup::body(dollars, topup::MAIN_EXCHANGE_INDEX, BTC_EXCHANGE_INDEX, &id);
+    let body = topup::body(dollars, from, to, &id);
     match kalshi_post(&ctx.client, ctx.rest_base, &ctx.api_key_id, &ctx.pem_path, topup::PATH, &body).await {
         Ok(r) => {
             let transfer_id = r["transfer_id"].as_str().unwrap_or("unknown");
-            topup::record(topup::LEDGER, dollars, topup::MAIN_EXCHANGE_INDEX, BTC_EXCHANGE_INDEX, transfer_id, &id);
-            let msg = format!("Moved ${:.2} from exchange {} to exchange {} (it held ${:.2}); ${:.2} moved today, {}; transfer {}", dollars, topup::MAIN_EXCHANGE_INDEX, BTC_EXCHANGE_INDEX, btc, moved + dollars, cfg.cap_label(), transfer_id);
+            topup::record(topup::LEDGER, dollars, from, to, transfer_id, &id);
+            let msg = format!("Moved ${:.2} from exchange {} to exchange {} ({}); transfer {}", dollars, from, to, note, transfer_id);
             println!("[TOPUP] {}", msg);
             if let Some(s) = &ctx.supa {
                 s.event(json!({ "kind": "status", "source": "bot", "mode": ctx.mode_label(), "live": ctx.is_live(), "seconds_to_close": 0, "message": msg }));
             }
             sleep(Duration::from_secs(3)).await;
+            true
         }
-        Err(e) => println!("[TOPUP] Transfer of ${:.2} to exchange {} failed: {}", dollars, BTC_EXCHANGE_INDEX, e),
+        Err(e) => {
+            println!("[TOPUP] Transfer of ${:.2} from exchange {} to exchange {} failed: {}", dollars, from, to, e);
+            false
+        }
     }
 }
 
@@ -2424,6 +2447,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(t) if t.add > 0.0 => println!("[TOPUP] On: when exchange {} holds under ${:.2}, move ${:.2} from exchange {}; {} (${:.2} moved today)", BTC_EXCHANGE_INDEX, t.floor, t.add, topup::MAIN_EXCHANGE_INDEX, t.cap_label(), topup::moved_today(topup::LEDGER)),
         Some(t) => println!("[TOPUP] On: when exchange {} holds under ${:.2}, move up to ${:.2} from exchange {} to fill it to ${:.2}; {} (${:.2} moved today)", BTC_EXCHANGE_INDEX, t.floor, t.target, topup::MAIN_EXCHANGE_INDEX, t.target, t.cap_label(), topup::moved_today(topup::LEDGER)),
         None => println!("[TOPUP] Off (AUTO_TOPUP, TOPUP_FLOOR_DOLLARS, TOPUP_TARGET_DOLLARS or TOPUP_ADD_DOLLARS, TOPUP_DAILY_CAP_DOLLARS, TOPUP_SWEEP)"),
+    }
+    if let Some(r) = env::var("COMBO_RESERVE_DOLLARS").ok().and_then(|v| v.parse::<f64>().ok()).filter(|r| *r > 0.0) {
+        println!("[TOPUP] Combo reserve: keep exchange {} at ${:.2}, from exchange {} first, then exchange {} down to ${:.2}", topup::COMBO_EXCHANGE_INDEX, r, topup::MAIN_EXCHANGE_INDEX, BTC_EXCHANGE_INDEX, topup::BTC_KEEP);
     }
 
     {

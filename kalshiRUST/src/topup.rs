@@ -3,7 +3,9 @@
 //! than TOPUP_FLOOR_DOLLARS it is filled back to TOPUP_TARGET_DOLLARS, never moving more than TOPUP_DAILY_CAP_DOLLARS
 //! in a UTC day. With TOPUP_ADD_DOLLARS set it moves that fixed amount instead of filling to a target (Dec 8, the owner:
 //! "If exchange 2 goes under 50, add 49"). With TOPUP_SWEEP=true it moves everything on exchange 0 at every check, whatever
-//! exchange 2 holds (Dec 14, the owner: "Everything always should be moved to exchange shard 2 from exchange shard 0"). Every transfer is a line in topups.jsonl, which carries the daily cap across restarts.
+//! exchange 2 holds (Dec 14, the owner: "Everything always should be moved to exchange shard 2 from exchange shard 0"). With COMBO_RESERVE_DOLLARS set, exchange 1
+//! (where Kalshi lists combos) is kept at that amount, taken from exchange 0 first and then exchange 2, never leaving exchange 2
+//! under BTC_KEEP (Dec 15, the owner: "set $25 for combos"). Every transfer is a line in topups.jsonl, which carries the daily cap across restarts.
 
 use serde_json::{json, Value};
 use std::fs;
@@ -11,6 +13,10 @@ use std::io::Write;
 
 pub const LEDGER: &str = "topups.jsonl";
 pub const MAIN_EXCHANGE_INDEX: i64 = 0;
+/// The exchange Kalshi lists combo markets on.
+pub const COMBO_EXCHANGE_INDEX: i64 = 1;
+/// Filling the combo reserve never takes exchange 2 below this, one $5 BTC bet.
+pub const BTC_KEEP: f64 = 5.0;
 pub const PATH: &str = "/portfolio/intra_exchange_instance_transfer";
 /// No transfer below this many dollars, so a few cents of drift never trigger one.
 pub const MIN_TRANSFER: f64 = 1.0;
@@ -54,6 +60,23 @@ impl TopUp {
     }
 }
 
+fn cents_down(d: f64) -> f64 {
+    (d.max(0.0) * 100.0 + 1e-6).floor() / 100.0
+}
+
+/// Dollars to move into the combo exchange (from exchange 0, from exchange 2) to bring it to `reserve`. Nothing when it
+/// is within MIN_TRANSFER of the reserve; each leg under MIN_TRANSFER is dropped; exchange 2 keeps BTC_KEEP.
+pub fn reserve_plan(reserve: f64, main: f64, combo: f64, btc: f64) -> (f64, f64) {
+    let need = reserve - combo;
+    if reserve <= 0.0 || need < MIN_TRANSFER {
+        return (0.0, 0.0);
+    }
+    let from_main = cents_down(need.min(main));
+    let from_main = if from_main >= MIN_TRANSFER { from_main } else { 0.0 };
+    let from_btc = cents_down((need - from_main).min(btc - BTC_KEEP));
+    (from_main, if from_btc >= MIN_TRANSFER { from_btc } else { 0.0 })
+}
+
 /// The dollars on one exchange from a GET /portfolio/balance response, if the breakdown lists it.
 pub fn exchange_balance(v: &Value, index: i64) -> Option<f64> {
     let b = v["balance_breakdown"].as_array()?.iter().find(|b| b["exchange_index"].as_i64() == Some(index))?;
@@ -92,6 +115,7 @@ pub fn moved_on(ledger: &str, day: &str) -> f64 {
     ledger
         .lines()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|v| v["to"].as_i64() != Some(COMBO_EXCHANGE_INDEX))
         .filter(|v| v["ts"].as_str().map_or(false, |t| t.starts_with(day)))
         .filter_map(|v| v["dollars"].as_f64())
         .sum()
@@ -134,6 +158,23 @@ mod tests {
         let free = TopUp { daily_cap: 0.0, ..t };
         assert_eq!(free.plan(500.0, 41.42, 980.0), Some(49.0), "a cap of 0 is no cap");
         assert_eq!(free.cap_label(), "no daily limit");
+    }
+
+    #[test]
+    fn the_combo_reserve_comes_from_exchange_0_first_then_exchange_2_down_to_5_dollars() {
+        assert_eq!(reserve_plan(25.0, 0.0, 0.0, 19.63), (0.0, 14.63));
+        assert_eq!(reserve_plan(25.0, 100.0, 0.0, 19.63), (25.0, 0.0));
+        assert_eq!(reserve_plan(25.0, 10.0, 0.0, 50.0), (10.0, 15.0));
+        assert_eq!(reserve_plan(25.0, 0.5, 20.0, 50.0), (0.0, 5.0));
+        assert_eq!(reserve_plan(25.0, 100.0, 24.5, 50.0), (0.0, 0.0), "within $1 of the reserve");
+        assert_eq!(reserve_plan(25.0, 0.0, 0.0, 5.5), (0.0, 0.0), "exchange 2 keeps $5");
+        assert_eq!(reserve_plan(0.0, 100.0, 0.0, 50.0), (0.0, 0.0));
+    }
+
+    #[test]
+    fn combo_moves_do_not_count_toward_the_daily_cap() {
+        let ledger = "{\"ts\":\"2026-12-15T00:00:00+00:00\",\"dollars\":20.0,\"to\":2}\n{\"ts\":\"2026-12-15T00:01:00+00:00\",\"dollars\":25.0,\"to\":1}\n";
+        assert_eq!(moved_on(ledger, "2026-12-15"), 20.0);
     }
 
     #[test]
