@@ -232,8 +232,24 @@ impl TradeBook {
     }
 
     /// The daily stop counts the bot's own orders only: bets placed by hand in the same account do not trip it.
+    /// Dec 15 07:08 UTC, the owner: "stop after losing $100". The stop also trips once today's bot P&L falls `limit` below
+    /// its best point of the day, so a day that starts with wins still stops after $100 of losses from its high.
     pub fn daily_stopped(&self, limit: f64) -> bool {
-        limit > 0.0 && self.stop_pnl_today() <= -limit
+        limit > 0.0 && (self.stop_pnl_today() <= -limit || self.live_drawdown_today() >= limit - 1e-9)
+    }
+
+    /// How far today's realized bot P&L sits below its best running total since 00:00 UTC (0 at the day's start).
+    pub fn live_drawdown_today(&self) -> f64 {
+        let day_start = chrono::Utc::now().date_naive().and_hms_opt(0, 0, 0).map(|d| d.and_utc().timestamp()).unwrap_or(0);
+        let mut ts: Vec<(i64, f64)> = self.trades.iter().filter(|t| t.source == "bot" && t.live() && t.placed_ts >= day_start).filter_map(|t| t.pnl.map(|p| (t.placed_ts, p))).collect();
+        ts.sort_by_key(|(t, _)| *t);
+        let (mut run, mut peak, mut dd) = (0.0f64, 0.0f64, 0.0f64);
+        for (_, p) in ts {
+            run += p;
+            peak = peak.max(run);
+            dd = dd.max(peak - run);
+        }
+        dd
     }
 
     pub fn settled_bot_count(&self) -> usize {
