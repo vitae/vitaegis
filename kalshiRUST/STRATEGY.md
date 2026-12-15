@@ -1354,3 +1354,6 @@ window, capped at balance. Late and Hermes stay paper.
 Owner: "can we increase that percentage of wins while maintaining optimal profit?", then "do what is best". fitted_mid_skip:
 fitted's real leg skips 55-64c (research 87% -> 90%, +29% -> +33%/$, held before and after Dec 12). REAL_MAX_BETS_PER_WINDOW 2
 checked in enter() so one window can lose at most $40.
+
+## Dec 15 06:51 UTC: paper bets $1,000
+Owner: "on paper bet $1000 every time". SIM_STAKE_DOLLARS 1000, paper daily stop 30000 (scaled x10). Paper bankroll stays $10,000. Real stakes unchanged.
