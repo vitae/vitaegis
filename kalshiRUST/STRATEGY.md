@@ -1312,3 +1312,8 @@ $30 / 0.45 sigma filters meant they were only bought with BTC far behind the str
 - 01:22 UTC owner: "make the filter actually 80%": COMBO_LIVE_MIN_LEG_P 0.80 (298 windows, 91.6% all 5, legs 90.8c).
 - 01:23 UTC owner: "go live on this 5 leg combo for $20 a bet and stay live with BTC 15 minute windows for $5": COMBO_LIVE_STAKE_DOLLARS 20 (paper combos stay $5). Daily combo stop stays $25 (one $20 loss ends real combos for the Hawaii day).
 - 01:26 UTC owner: "change the 5 coin combo bet to $5 a bet": COMBO_LIVE_STAKE_DOLLARS default 5.
+
+## Dec 15: real money on the learning model only
+Owner 01:36 UTC: "let's only keep the learning model, remove gap, and remove sure... preventing losses is more important than
+large gains". REAL_RULES = ["learn"], checked in enter(): gap, sure, pullback and every other rule are off real money. Paper
+legs unchanged pending the owner's word on paper. Real-money combos (separate path) unaffected.

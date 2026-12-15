@@ -213,6 +213,11 @@ const LEARN_LIVE_TRIES: u32 = 3;
 /// the 04:15 UTC restart (owner 03:52: "leave late and hermes on paper, never live", "restart the bot").
 const LEARN_LIVE_MAX_BUYS: u32 = 3;
 const GAP_LIVE: bool = true;
+/// Dec 15 01:36 UTC, the owner: "let's only keep the learning model, remove gap, and remove sure... our goal is to make small
+/// guaranteed profits over time while minimizing losses". Every real-money BTC 15-minute order goes through enter(), which
+/// refuses any rule not listed here. All paper Dec 9-15: learn +$477 on 156 (+3.3%); gap -$840, sure -$250 (3 losses Dec 14
+/// at 95-97c), pullback -$57. Paper legs are unchanged. The real-money combos do not use enter() and are not affected.
+const REAL_RULES: &[&str] = &["learn"];
 
 /// Dec 12, owner: "if the bot buys up, above the strike target and the price falls below the strike target and increases
 /// our gains greatly, buy again at the best price for the highest profit since we already bet up". Once a window, on the
@@ -4012,6 +4017,10 @@ async fn enter(
         println!("[LIVE] {} {} signal skipped: {}", ticker, tag, waiting_message(*ctx.balance.lock().unwrap()));
         return false;
     }
+    if ctx.is_live() && !REAL_RULES.contains(&tag) {
+        println!("[LIVE] {} {} signal skipped: real money trades only {:?}", ticker, tag, REAL_RULES);
+        return false;
+    }
     if ctx.is_live() && cashed_out(ticker) {
         return false;
     }
@@ -5477,6 +5486,11 @@ mod tests {
         assert!((live_flat_stake(100.0) - 5.0).abs() < 1e-9);
         assert!((live_flat_stake(3.5) - 3.5).abs() < 1e-9);
         assert!(live_flat_stake(-1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn only_the_learning_model_trades_real_money() {
+        assert_eq!(REAL_RULES, &["learn"]);
     }
 
     #[test]
