@@ -217,7 +217,12 @@ const GAP_LIVE: bool = true;
 /// guaranteed profits over time while minimizing losses". Every real-money BTC 15-minute order goes through enter(), which
 /// refuses any rule not listed here. All paper Dec 9-15: learn +$477 on 156 (+3.3%); gap -$840, sure -$250 (3 losses Dec 14
 /// at 95-97c), pullback -$57. Paper legs are unchanged. The real-money combos do not use enter() and are not affected.
-const REAL_RULES: &[&str] = &["learn"];
+/// Dec 15 06:38 UTC, the owner: "make the best performing rules live. we want to maximize profit and minimize losses", after
+/// asking to hone in on fitted and chart. Research records since Dec 6-8 ($5 each): fitted 91 of 105 won (+29% on stake; first
+/// buy a window 81%, repeat buys 33 of 33); chart under 65c 56 of 73 (+28%), 65c and up lost. Both added, chart capped at
+/// CHART_REAL_MAX_PRICE.
+const REAL_RULES: &[&str] = &["learn", "fitted", "chart"];
+const CHART_REAL_MAX_PRICE: f64 = 0.64;
 
 /// Dec 12, owner: "if the bot buys up, above the strike target and the price falls below the strike target and increases
 /// our gains greatly, buy again at the best price for the highest profit since we already bet up". Once a window, on the
@@ -3476,6 +3481,17 @@ async fn run_window(
                         fitted_side = Some(side);
                         let p_side = match side { Side::Yes => p_fit, Side::No => 1.0 - p_fit };
                         shadow(ctx, &ticker, strike, close_ts, spot, side, price, Some(p_side), "fitted", &format!("paper fitted | {:.0}s left | bought at {:.0}c | fitted chance {:.0}% | edge {:+.1}c after 1c and the fee | BTC {:+.3}% from the strike | entry {} this window", rem, price * 100.0, p_side * 100.0, edge, (spot / strike - 1.0) * 100.0, st.2)).await;
+                        if leg_on(ctx, false) && window_side.map_or(true, |w| w == side.as_str()) {
+                            let real_ok = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
+                            let real = live_flat_stake(*ctx.balance.lock().unwrap());
+                            if real_ok && (real / price).floor() >= 1.0 {
+                                let e = models::Edge { side, price, cents: edge, p_yes: p_fit };
+                                let note = format!("fitted | {:.0}s left | bought at {:.0}c | fitted chance {:.0}% | edge {:+.1}c after 1c and the fee | BTC {:+.3}% from the strike | entry {} this window", rem, price * 100.0, p_side * 100.0, edge, (spot / strike - 1.0) * 100.0, st.2);
+                                if enter(ctx, &ticker, strike, close_ts, spot, p_fit, p_fit, 0.0, e, real, "BTC 15 min (fitted)", "fitted", &note).await {
+                                    window_side = Some(side.as_str());
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -3520,6 +3536,13 @@ async fn run_window(
                 let note = format!("chart rule | {:.0}s left | chart {:.0}% against an ask of {:.0}c | BTC {:+.3}% from the strike", rem, p_side * 100.0, edge.price * 100.0, (spot / strike - 1.0) * 100.0);
                 // Paper only since Dec 8, 11:00 UTC: its one real trade lost $14.12 and the weeks it was not chosen on lost.
                 shadow(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "chart", &format!("paper {}", note)).await;
+                if edge.price <= CHART_REAL_MAX_PRICE + 1e-9 && leg_on(ctx, false) && window_side.map_or(true, |w| w == edge.side.as_str()) {
+                    let real_ok = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
+                    let real = live_flat_stake(*ctx.balance.lock().unwrap());
+                    if real_ok && (real / edge.price).floor() >= 1.0 && enter(ctx, &ticker, strike, close_ts, spot, edge.p_yes, edge.p_yes, 0.0, edge, real, "BTC 15 min (chart)", "chart", &note).await {
+                        window_side = Some(edge.side.as_str());
+                    }
+                }
             }
         }
 
@@ -5491,7 +5514,7 @@ mod tests {
 
     #[test]
     fn only_the_learning_model_trades_real_money() {
-        assert_eq!(REAL_RULES, &["learn"]);
+        assert_eq!(REAL_RULES, &["learn", "fitted", "chart"]);
     }
 
     #[test]
