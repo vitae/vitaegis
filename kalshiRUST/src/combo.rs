@@ -329,10 +329,11 @@ const LIFT: &[(i64, f64)] = &[(60, 1.087), (120, 1.11), (180, 1.10), (240, 1.18)
 /// "have the bot decide when to buy the 8 leg combo for the most profit"). It buys at the first that is priced well.
 pub const EARLY_CHECKS: &[i64] = &[600, 480, 360, 240];
 /// Dec 15 01:15 UTC, the owner: "we want to make sure we win every time 5/5". Real money buys only when every leg's
-/// favourite is at least COMBO_LIVE_MIN_LEG_P (0.85): over 7 days at 2 minutes left, BTC ETH SOL XRP DOGE all landed in
-/// 94% of those windows (250 of 266) against 66% unfiltered. The price then sits near the chance, so the edge asked is
+/// favourite is at least COMBO_LIVE_MIN_LEG_P. At 0.85, over 7 days at 2 minutes left, BTC ETH SOL XRP DOGE all landed
+/// in 94% of those windows (250 of 266) against 66% unfiltered; 01:22 UTC the owner: "make the filter actually 80%"
+/// (298 windows, 91.6% all landed, legs price 90.8c). The price then sits near the chance, so the edge asked is
 /// small: COMBO_LIVE_MIN_EDGE (0.03).
-pub const LIVE_MIN_LEG_P: f64 = 0.85;
+pub const LIVE_MIN_LEG_P: f64 = 0.80;
 pub const LIVE_MIN_EDGE: f64 = 0.03;
 
 pub fn lift(secs_left: i64) -> f64 {
@@ -1225,7 +1226,8 @@ mod tests {
         assert!(live_cap(&sure, 840, 0.03) <= 0.97 + 1e-9);
         assert!(too_unsure(&sure, LIVE_MIN_LEG_P).is_none());
         let shaky = vec![sure[0].clone(), favourite(&leg("ETH", 0.80, 0.82)).unwrap()];
-        assert!(too_unsure(&shaky, LIVE_MIN_LEG_P).unwrap().contains("ETH only 81% sure"));
+        assert!(too_unsure(&shaky, 0.85).unwrap().contains("ETH only 81% sure"));
+        assert!(too_unsure(&shaky, LIVE_MIN_LEG_P).is_none(), "81% passes the 80% line");
     }
 
     #[test]
