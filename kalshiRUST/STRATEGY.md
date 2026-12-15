@@ -1395,3 +1395,4 @@ Fitted and chart showed no weak slice that held in both periods.
 - Dec 15 11:17 UTC, owner: "make it so no bets can be made from the hud at all". SITE_ORDERS_ON false: the bot no longer reads kalshirust_orders (no site buys, limit buys or cash-outs).
 - Dec 15 11:46 UTC, owner: "switch paper to $1000 bets". SIM_STAKE_DOLLARS 5,000 -> 1,000.
 - Dec 15 11:52 UTC, owner: "Yes both on real money". Real learn buys now also need a 60c+ ask (LEARN_PAPER_MIN_PRICE) and skip a window after 2+ strike crosses (CHOPPY_MAX_CROSSES), same as paper.
+- 18:35 UTC Dec 15 owner: keep BTC+ETH and BTC+Gold, add BTC+ETH+Gold, $1 each: new paper rule btc_eth_gold.

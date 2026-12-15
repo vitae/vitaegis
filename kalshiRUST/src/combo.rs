@@ -185,7 +185,7 @@ pub fn build_combos(picks: &[Pick], max_p: f64, stats: &HashMap<String, (u32, u3
         }
         out.push(("alt8", c));
     }
-    for (rule, names) in [("big4", &BIG5[1..]), ("btc_eth_metals", &["BTC", "ETH", "GOLD", "SILVER", "PLATINUM"][..]), ("btc_eth", &["ETH", "BTC"][..]), ("gold_silver", &["GOLD", "SILVER"][..]), ("eth_doge_bnb", &["ETH", "DOGE", "BNB"][..]), ("btc_gold", &["BTC", "GOLD"][..])] {
+    for (rule, names) in [("big4", &BIG5[1..]), ("btc_eth_metals", &["BTC", "ETH", "GOLD", "SILVER", "PLATINUM"][..]), ("btc_eth", &["ETH", "BTC"][..]), ("gold_silver", &["GOLD", "SILVER"][..]), ("eth_doge_bnb", &["ETH", "DOGE", "BNB"][..]), ("btc_gold", &["BTC", "GOLD"][..]), ("btc_eth_gold", &["BTC", "ETH", "GOLD"][..])] {
         if let Some(c) = named(names) {
             out.push((rule, c));
         }
@@ -1327,6 +1327,7 @@ mod tests {
         assert_eq!(names_of("gold_silver").unwrap(), vec!["GOLD", "SILVER"]);
         assert_eq!(names_of("eth_doge_bnb").unwrap(), vec!["ETH", "DOGE", "BNB"]);
         assert_eq!(names_of("btc_gold").unwrap(), vec!["BTC", "GOLD"]);
+        assert_eq!(names_of("btc_eth_gold").unwrap(), vec!["BTC", "ETH", "GOLD"]);
         assert_eq!(names_of("max").unwrap(), vec!["BTC", "ETH", "SOL"]);
         assert_eq!(names_of("best8_mixed").unwrap().len(), 8);
         assert!(c.iter().all(|(_, p)| p.iter().all(|p| p.name != "BRENT")), "oil is tracked, never in a combo");

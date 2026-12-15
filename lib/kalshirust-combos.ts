@@ -14,6 +14,7 @@ export type ComboRule =
   | 'gold_silver'
   | 'eth_doge_bnb'
   | 'btc_gold'
+  | 'btc_eth_gold'
   | 'best8_mixed'
   | 'max'
   | 'top10'
@@ -36,6 +37,7 @@ export const COMBO_RULES: { rule: ComboRule; label: string; about: string }[] = 
   { rule: 'gold_silver', label: 'Gold + Silver', about: 'Gold and silver, when both are trading' },
   { rule: 'eth_doge_bnb', label: 'ETH + DOGE + BNB', about: 'Ethereum, Dogecoin and BNB' },
   { rule: 'btc_gold', label: 'BTC + Gold', about: 'Bitcoin and gold, when gold is trading' },
+  { rule: 'btc_eth_gold', label: 'BTC + ETH + Gold', about: 'Bitcoin, Ethereum and gold, when gold is trading' },
   { rule: 'max', label: 'Max we can call', about: 'Every market whose favourite trades at 90¢ or more (no oil)' },
   { rule: 'top10', label: 'All 10 (retired)', about: 'The first ten open markets; retired Dec 14' },
   { rule: 'all', label: 'Every market (retired)', about: 'Every open market; retired Dec 14' },
@@ -357,6 +359,7 @@ export function combosOf(all: PickRow[], order: string[], maxP = 0.9): [string, 
     ['gold_silver', ['GOLD', 'SILVER']],
     ['eth_doge_bnb', ['ETH', 'DOGE', 'BNB']],
     ['btc_gold', ['BTC', 'GOLD']],
+    ['btc_eth_gold', ['BTC', 'ETH', 'GOLD']],
   ] as const) {
     const c = named([...names]);
     if (c) out.push([rule, c]);
