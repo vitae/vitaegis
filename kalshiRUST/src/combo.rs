@@ -323,6 +323,7 @@ pub struct Config {
     /// crypto combos fill in the last 30 s (median 18 s left, Dec 15 check); an 8 s wait at 2+ minutes never met one.
     pub late_secs: i64,
     pub late_until: i64,
+    pub live_floor: f64,
 }
 
 /// The highest price a real-money combo pays: below its least likely leg (every leg must land, so the combo can't be
@@ -401,6 +402,7 @@ impl Config {
             live_stake: num("COMBO_LIVE_STAKE_DOLLARS", 5.0),
             late_secs: num("COMBO_LATE_SECS", 60.0) as i64,
             late_until: num("COMBO_LATE_UNTIL_SECS", 20.0) as i64,
+            live_floor: num("COMBO_LIVE_FLOOR", LIVE_FLOOR),
             live_min_edge: num("COMBO_LIVE_MIN_EDGE", LIVE_MIN_EDGE),
             quote_paper: std::env::var("COMBO_QUOTE_PAPER").map(|v| v.eq_ignore_ascii_case("true")).unwrap_or(false),
             accept_side: std::env::var("COMBO_ACCEPT_SIDE").ok().filter(|s| s == "yes" || s == "no").unwrap_or_else(|| "no".into()) })
@@ -469,6 +471,35 @@ struct LiveAsk {
     max_price: f64,
     /// Keep the request open until this unix time instead of `quote_wait_ms`.
     until: Option<i64>,
+    /// The window's close, to re-read the legs just before buying.
+    close: i64,
+}
+
+/// Never pay less than this share of the legs' asks multiplied (COMBO_LIVE_FLOOR). Dec 15 05:30 UTC: the first real
+/// combo was sold to us at 41c while the legs said 93c; XRP flipped seconds later. A maker that cheap sees a leg turning.
+pub const LIVE_FLOOR: f64 = 0.80;
+
+/// The last check before accepting a quote, on the legs as they are now: every leg still on our side and sure enough,
+/// the quote under the cap the fresh legs give, and not suspiciously far below them.
+pub fn recheck(wanted: &[Pick], fresh: &[Pick], price: f64, secs_left: i64, min_p: f64, edge: f64, floor: f64) -> Result<(), String> {
+    for w in wanted {
+        match fresh.iter().find(|f| f.ticker == w.ticker) {
+            None => return Err(format!("{} could not be re-read", w.name)),
+            Some(f) if f.side != w.side => return Err(format!("{} turned to {}", w.name, f.side.to_uppercase())),
+            Some(f) if f.p < min_p => return Err(format!("{} now only {:.0}% sure", w.name, f.p * 100.0)),
+            _ => {}
+        }
+    }
+    let now: Vec<Pick> = wanted.iter().filter_map(|w| fresh.iter().find(|f| f.ticker == w.ticker).cloned()).collect();
+    let cap = live_cap(&now, secs_left, edge);
+    let legs = product(&now, |p| p.ask);
+    if price > cap {
+        return Err(format!("quote {:.3} above the {:.3} limit on the legs now", price, cap));
+    }
+    if price < floor * legs {
+        return Err(format!("quote {:.3} under {:.0}% of the legs' {:.3}: a maker that cheap sees a leg turning", price, floor * 100.0, legs));
+    }
+    Ok(())
 }
 
 /// Prices one combo by a request for quote that is never accepted. Every failure is a note, not an error.
@@ -533,7 +564,30 @@ async fn quote(api: &Api, cs: &[Collection], picks: &[Pick], cfg: &Config, live:
         }
         let mut accepted = false;
         if let Some(l) = &live {
+            let fresh_ok = match best_open_quote(&latest) {
+                Some((_, price)) if price <= l.max_price => {
+                    let tickers: Vec<&str> = out.picks.iter().map(|p| p.ticker.as_str()).collect();
+                    let fresh: Vec<Pick> = match api.public(&format!("/markets?tickers={}&limit=100", tickers.join(","))).await {
+                        Ok(v) => v["markets"].as_array().into_iter().flatten().filter_map(|m| {
+                            let t = m["ticker"].as_str()?;
+                            let name = out.picks.iter().find(|p| p.ticker == t)?.name.clone();
+                            favourite(&leg_from_market(&name, m)?)
+                        }).collect(),
+                        Err(_) => Vec::new(),
+                    };
+                    let left = l.close - chrono::Utc::now().timestamp();
+                    match recheck(&out.picks, &fresh, price, left, cfg.live_min_leg_p, cfg.live_min_edge, cfg.live_floor) {
+                        Ok(()) => true,
+                        Err(why) => {
+                            notes.push(format!("real money: skipped at {}s left, {}", left, why));
+                            false
+                        }
+                    }
+                }
+                _ => true,
+            };
             match best_open_quote(&latest) {
+                Some(_) if !fresh_ok => {}
                 Some((qid, price)) if price <= l.max_price => {
                     let body = json!({ "accepted_side": cfg.accept_side });
                     match api.signed(reqwest::Method::PUT, &format!("/communications/rfqs/{}/quotes/{}/accept", id, qid), Some(&body)).await {
@@ -950,7 +1004,7 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
                         let events: Vec<String> = combo.iter().map(|p| p.event.clone()).collect();
                         let cs = collections(&api, &events).await;
                         let cap = live_cap(&combo, left, cfg.live_min_edge);
-                        let q = quote(&api, &cs, &combo, &cfg, Some(LiveAsk { max_price: cap, until: None })).await;
+                        let q = quote(&api, &cs, &combo, &cfg, Some(LiveAsk { max_price: cap, until: None, close })).await;
                         let fill = q.fill.as_ref();
                         println!("[COMBO] {} check {}s left ({} legs, legs ask {:.3}, est. chance {:.3}, pays up to {:.3}): {}", rule, left, q.picks.len(), product(&q.picks, |p| p.ask), combo_chance(&q.picks, left), cap, if q.note.is_empty() { "-" } else { &q.note });
                         if let Some(f) = fill.filter(|f| f.status == "executed" && f.contracts > 0.0) {
@@ -994,7 +1048,7 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
                     (None, _) => println!("[COMBO] last real-money try {}s left: its legs are not all open", left),
                     (Some((rule, combo)), None) => {
                         let cap = live_cap(&combo, left, cfg.live_min_edge);
-                        let ask = LiveAsk { max_price: cap, until: Some(close - cfg.late_until) };
+                        let ask = LiveAsk { max_price: cap, until: Some(close - cfg.late_until), close };
                         println!("[COMBO] last real-money try {}s left: {} asks makers, open until {}s left, pays up to {:.3}", left, rule, cfg.late_until, cap);
                         let (api, cfg_c, tx) = (api.clone(), cfg.clone(), late_tx.clone());
                         tokio::spawn(async move {
@@ -1080,7 +1134,7 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
                             live_note = why;
                             None
                         } else {
-                            Some(LiveAsk { max_price: live_cap(&combo, left, cfg.live_min_edge), until: None })
+                            Some(LiveAsk { max_price: live_cap(&combo, left, cfg.live_min_edge), until: None, close })
                         };
                         let q = quote(&api, &cs, &combo, &cfg, live).await;
                         priced.insert(key.clone(), q);
@@ -1179,6 +1233,28 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn pk(name: &str, side: &'static str, p: f64, ask: f64) -> Pick {
+        Pick { name: name.into(), ticker: format!("T-{}", name), event: format!("E-{}", name), side, p, ask, strike: 1.0 }
+    }
+
+    #[test]
+    fn the_last_check_refuses_a_quote_far_under_the_legs() {
+        let legs = vec![pk("BTC", "no", 0.99, 0.995), pk("ETH", "no", 0.98, 0.99), pk("SOL", "no", 0.98, 0.99), pk("XRP", "no", 0.96, 0.97), pk("DOGE", "no", 0.99, 0.995)];
+        let e = recheck(&legs, &legs, 0.414, 15, 0.80, 0.03, 0.80).unwrap_err();
+        assert!(e.contains("sees a leg turning"), "{}", e);
+        assert!(recheck(&legs, &legs, 0.90, 15, 0.80, 0.03, 0.80).is_ok());
+    }
+
+    #[test]
+    fn the_last_check_refuses_a_leg_that_turned_or_slipped() {
+        let wanted = vec![pk("BTC", "no", 0.95, 0.96), pk("XRP", "no", 0.90, 0.91)];
+        let turned = vec![pk("BTC", "no", 0.95, 0.96), pk("XRP", "yes", 0.60, 0.61)];
+        assert!(recheck(&wanted, &turned, 0.5, 15, 0.80, 0.03, 0.80).unwrap_err().contains("XRP turned to YES"));
+        let slipped = vec![pk("BTC", "no", 0.95, 0.96), pk("XRP", "no", 0.70, 0.71)];
+        assert!(recheck(&wanted, &slipped, 0.5, 15, 0.80, 0.03, 0.80).unwrap_err().contains("XRP now only 70% sure"));
+        assert!(recheck(&wanted, &wanted[..1], 0.8, 15, 0.80, 0.03, 0.80).unwrap_err().contains("could not be re-read"));
+    }
 
     #[test]
     fn quote_check_reads_our_own_requests() {
