@@ -2244,9 +2244,6 @@ async fn auto_topup(ctx: &Ctx) {
         println!("[TOPUP] Combo reserve: exchange {} holds ${:.2} of ${:.2} after moves; nothing more can move without taking exchange {} under ${:.2}", topup::COMBO_EXCHANGE_INDEX, combo + from_main + from_btc, reserve, BTC_EXCHANGE_INDEX, topup::BTC_KEEP);
     }
     let Some(cfg) = &ctx.topup else { return };
-    if let Some(d) = topup::combo_sweep(cfg.sweep, reserve, combo) {
-        exchange_transfer(ctx, d, topup::COMBO_EXCHANGE_INDEX, BTC_EXCHANGE_INDEX, &format!("sweep: combos on paper, exchange {} held ${:.2}", topup::COMBO_EXCHANGE_INDEX, combo)).await;
-    }
     let moved = topup::moved_today(topup::LEDGER);
     let Some(dollars) = cfg.plan(main, btc, moved) else {
         if !cfg.sweep && btc < cfg.floor {
