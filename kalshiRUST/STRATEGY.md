@@ -1298,3 +1298,9 @@ Real rules: learning model (0.45+ sigma, 79c max), gap, pullback, sure. Rebuy of
   quotes (COMBO_QUOTE_PAPER=true to restore) so the checks fit Kalshi's 5,000 combo markets a week.
 - Paper account, HUD and combo tables count from 23:45 UTC Dec 14 (owner: "clear all tables to start from scratch").
   Picks history (the ranking) is kept.
+
+## Dec 15: learning model buys favourites only
+
+Owner: "Remove the underdog". LEARN_MIN_PRICE 0.20 -> 0.50, so learn buys (paper and real) and rebuys take only the
+side asking 50-79c. Underdog learn buys Dec 11-14 won 3 of 12 on paper (-26% on stake) and 3 of 9 real (-54%); the
+$30 / 0.45 sigma filters meant they were only bought with BTC far behind the strike.

@@ -181,7 +181,9 @@ const LEARN_MIN_SECS_LEFT: f64 = 60.0;
 const LEARN_MAX_SECS_LEFT: f64 = 840.0;
 const LEARN_BET_MIN_SECS_LEFT: f64 = 120.0;
 const LEARN_BET_MAX_SECS_LEFT: f64 = 720.0;
-const LEARN_MIN_PRICE: f64 = 0.20;
+/// Dec 15, owner: "Remove the underdog". The learning model buys only the favourite, paper and real: its buys under 50c
+/// won 3 of 12 on paper and 3 of 9 real Dec 11-14.
+const LEARN_MIN_PRICE: f64 = 0.50;
 /// Dec 14 12:06 UTC, owner: "We can't risk losing $100 to make $15 unless it's guaranteed, fix our rules so we have less
 /// losses". Paper learn buys Dec 11-14 at 0.45+ sigma: 80-89c won 17 of 20 (85%, needs ~85%), -$2 at $100; 70-79c won 22 of
 /// 28 (+$206). No learning-model buy above 79c, paper or real.
@@ -5200,11 +5202,12 @@ mod tests {
         assert!((learn_net_edge(0.70, &e) - (0.10 - 0.07 * 0.6 * 0.4)).abs() < 1e-9);
         assert!(learn_far(50_030.0, 50_000.0, Some(0.45)) && learn_far(49_960.0, 50_000.0, Some(1.0)));
         assert!(!learn_far(50_100.0, 50_000.0, Some(0.44)) && !learn_far(50_100.0, 50_000.0, None));
-        assert!(rebuy_entry(0.52, Side::Yes, 0.42, 0.60, 0.40).is_some(), "18c under the buy, 2c off the low, 8c of edge");
-        assert!(rebuy_entry(0.52, Side::Yes, 0.50, 0.60, 0.40).is_none(), "only 10c under the buy");
-        assert!(rebuy_entry(0.52, Side::Yes, 0.42, 0.60, 0.42).is_none(), "still at its low");
-        assert!(rebuy_entry(0.44, Side::Yes, 0.42, 0.60, 0.40).is_none(), "the model no longer rates it");
-        assert!(rebuy_entry(0.48, Side::No, 0.42, 0.60, 0.40).is_some() && rebuy_entry(0.30, Side::Yes, 0.15, 0.60, 0.10).is_none());
+        assert!(rebuy_entry(0.64, Side::Yes, 0.55, 0.73, 0.53).is_some(), "18c under the buy, 2c off the low, 8c of edge");
+        assert!(rebuy_entry(0.64, Side::Yes, 0.63, 0.73, 0.53).is_none(), "only 10c under the buy");
+        assert!(rebuy_entry(0.64, Side::Yes, 0.55, 0.73, 0.55).is_none(), "still at its low");
+        assert!(rebuy_entry(0.57, Side::Yes, 0.55, 0.73, 0.53).is_none(), "the model no longer rates it");
+        assert!(rebuy_entry(0.36, Side::No, 0.55, 0.73, 0.53).is_some() && rebuy_entry(0.52, Side::Yes, 0.42, 0.60, 0.40).is_none());
+        assert!(learn_entry(0.45, 0.29, 0.30).is_none(), "under 50c is the underdog");
         assert!(!learn_far(50_029.0, 50_000.0, Some(1.0)) && !learn_far(49_985.0, 50_000.0, Some(1.0)) && !learn_far(0.0, 50_000.0, Some(1.0)));
         let e = gap_entry(0.80, 0.59, 0.60).unwrap();
         assert_eq!(e.side, Side::Yes);
