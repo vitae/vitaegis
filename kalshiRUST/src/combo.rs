@@ -297,6 +297,7 @@ pub fn settle(picks: &[(String, String)], results: &HashMap<String, (String, Opt
     Some((won, if won { contracts - cost } else { -cost }))
 }
 
+#[derive(Clone)]
 pub struct Config {
     pub max_p: f64,
     pub decide_secs: i64,
@@ -317,6 +318,11 @@ pub struct Config {
     /// combo for $20 a bet"; 01:26 UTC: "change the 5 coin combo bet to $5 a bet".
     pub live_stake: f64,
     pub live_min_edge: f64,
+    /// Last real-money try (COMBO_LATE_SECS, 0 = off): with this many seconds left the bot asks makers once more and
+    /// keeps the request open, checking every second, until `late_until` seconds before the close. Traded 15-minute
+    /// crypto combos fill in the last 30 s (median 18 s left, Dec 15 check); an 8 s wait at 2+ minutes never met one.
+    pub late_secs: i64,
+    pub late_until: i64,
 }
 
 /// The highest price a real-money combo pays: below its least likely leg (every leg must land, so the combo can't be
@@ -393,6 +399,8 @@ impl Config {
             live_daily_stop: num("COMBO_LIVE_DAILY_STOP_DOLLARS", 25.0),
             live_min_leg_p: num("COMBO_LIVE_MIN_LEG_P", LIVE_MIN_LEG_P),
             live_stake: num("COMBO_LIVE_STAKE_DOLLARS", 5.0),
+            late_secs: num("COMBO_LATE_SECS", 60.0) as i64,
+            late_until: num("COMBO_LATE_UNTIL_SECS", 20.0) as i64,
             live_min_edge: num("COMBO_LIVE_MIN_EDGE", LIVE_MIN_EDGE),
             quote_paper: std::env::var("COMBO_QUOTE_PAPER").map(|v| v.eq_ignore_ascii_case("true")).unwrap_or(false),
             accept_side: std::env::var("COMBO_ACCEPT_SIDE").ok().filter(|s| s == "yes" || s == "no").unwrap_or_else(|| "no".into()) })
@@ -459,6 +467,8 @@ struct Fill {
 /// Live limits for one quote: the most it may pay. None = paper.
 struct LiveAsk {
     max_price: f64,
+    /// Keep the request open until this unix time instead of `quote_wait_ms`.
+    until: Option<i64>,
 }
 
 /// Prices one combo by a request for quote that is never accepted. Every failure is a note, not an error.
@@ -497,11 +507,13 @@ async fn quote(api: &Api, cs: &[Collection], picks: &[Pick], cfg: &Config, live:
         }
     };
     if let Some(id) = rfq {
-        let until = std::time::Instant::now() + Duration::from_millis(cfg.quote_wait_ms);
+        let hold = live.as_ref().and_then(|l| l.until).map(|t| (t - chrono::Utc::now().timestamp()).max(0) as u64 * 1000);
+        let until = std::time::Instant::now() + Duration::from_millis(hold.unwrap_or(cfg.quote_wait_ms));
+        let poll = if hold.is_some() { 1000 } else { 400 };
         let mut latest: Vec<Value> = Vec::new();
         let mut read_err: Option<String> = None;
         while std::time::Instant::now() < until {
-            tokio::time::sleep(Duration::from_millis(400)).await;
+            tokio::time::sleep(Duration::from_millis(poll)).await;
             let read = api.signed(reqwest::Method::GET, &quotes_path(&id), None).await;
             if let Err(e) = &read {
                 read_err.get_or_insert_with(|| e.chars().take(120).collect());
@@ -827,8 +839,8 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
     let mut live_rules: Vec<&String> = cfg.live_rules.iter().collect();
     live_rules.sort();
     println!(
-        "[COMBO] Combos on: ${:.2} each on paper, decided {}s before the close. REAL MONEY ${:.2} on {} (accept side {}, daily stop ${:.0}, every leg {:.0}%+); the rest paper",
-        cfg.stake, cfg.decide_secs, cfg.live_stake, if live_rules.is_empty() { "none".to_string() } else { live_rules.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ") }, cfg.accept_side, cfg.live_daily_stop, cfg.live_min_leg_p * 100.0
+        "[COMBO] Combos on: ${:.2} each on paper, decided {}s before the close. REAL MONEY ${:.2} on {} (accept side {}, daily stop ${:.0}, every leg {:.0}%+, last try from {}s to {}s left); the rest paper",
+        cfg.stake, cfg.decide_secs, cfg.live_stake, if live_rules.is_empty() { "none".to_string() } else { live_rules.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ") }, cfg.accept_side, cfg.live_daily_stop, cfg.live_min_leg_p * 100.0, cfg.late_secs, cfg.late_until
     );
     let mut series = series_list(&api).await;
     let mut series_at = chrono::Utc::now().timestamp();
@@ -856,6 +868,8 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
     let mut live_off: Option<String> = None;
     let mut bought: HashSet<i64> = HashSet::new();
     let mut early_done: HashSet<(i64, i64)> = HashSet::new();
+    let mut late_done: HashSet<i64> = HashSet::new();
+    let (late_tx, mut late_rx) = tokio::sync::mpsc::unbounded_channel::<(&'static str, Vec<Pick>, Quote, i64, i64, f64)>();
     let mut rows: Vec<Value> = Vec::new();
     let (mut flushed, mut settled_at, mut pruned) = (0i64, 0i64, 0i64);
     loop {
@@ -936,7 +950,7 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
                         let events: Vec<String> = combo.iter().map(|p| p.event.clone()).collect();
                         let cs = collections(&api, &events).await;
                         let cap = live_cap(&combo, left, cfg.live_min_edge);
-                        let q = quote(&api, &cs, &combo, &cfg, Some(LiveAsk { max_price: cap })).await;
+                        let q = quote(&api, &cs, &combo, &cfg, Some(LiveAsk { max_price: cap, until: None })).await;
                         let fill = q.fill.as_ref();
                         println!("[COMBO] {} check {}s left ({} legs, legs ask {:.3}, est. chance {:.3}, pays up to {:.3}): {}", rule, left, q.picks.len(), product(&q.picks, |p| p.ask), combo_chance(&q.picks, left), cap, if q.note.is_empty() { "-" } else { &q.note });
                         if let Some(f) = fill.filter(|f| f.status == "executed" && f.contracts > 0.0) {
@@ -960,6 +974,59 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
                 }
                 early_done.retain(|(c, _)| *c > now - 7_200);
                 bought.retain(|c| *c > now - 7_200);
+            }
+        }
+        if let (Some(close), false) = (close, cfg.live_rules.is_empty()) {
+            let left = close - now;
+            if cfg.late_secs > 0 && left <= cfg.late_secs && left > cfg.late_until + 5 && !bought.contains(&close) && late_done.insert(close) {
+                if hawaii_day_start(now) != live_day {
+                    live_day = hawaii_day_start(now);
+                    live_pnl = 0.0;
+                }
+                let open_cost: f64 = owed.iter().filter(|p| p.live).map(|p| p.contracts * p.price + p.fee).sum();
+                let blocked = live_off.clone().map(|w| format!("real money off: {}", w)).or_else(|| ((-live_pnl).max(0.0) + open_cost + cfg.live_stake > cfg.live_daily_stop).then(|| "daily stop".to_string()));
+                let picks: Vec<Pick> = series.iter().filter_map(|s| legs.get(&s.name)).filter(|l| l.close_ts == close).filter_map(favourite).collect();
+                let commodities: HashSet<String> = series.iter().filter(|s| s.commodity).map(|s| s.name.clone()).collect();
+                let best = build_combos(&picks, cfg.max_p, &stats, &commodities).into_iter().find(|(r, _)| cfg.live_rules.contains(*r));
+                let blocked = blocked.or_else(|| best.as_ref().and_then(|(_, c)| too_unsure(c, cfg.live_min_leg_p)));
+                match (best, blocked) {
+                    (_, Some(why)) => println!("[COMBO] last real-money try {}s left: {}", left, why),
+                    (None, _) => println!("[COMBO] last real-money try {}s left: its legs are not all open", left),
+                    (Some((rule, combo)), None) => {
+                        let cap = live_cap(&combo, left, cfg.live_min_edge);
+                        let ask = LiveAsk { max_price: cap, until: Some(close - cfg.late_until) };
+                        println!("[COMBO] last real-money try {}s left: {} asks makers, open until {}s left, pays up to {:.3}", left, rule, cfg.late_until, cap);
+                        let (api, cfg_c, tx) = (api.clone(), cfg.clone(), late_tx.clone());
+                        tokio::spawn(async move {
+                            let events: Vec<String> = combo.iter().map(|p| p.event.clone()).collect();
+                            let cs = collections(&api, &events).await;
+                            let q = quote(&api, &cs, &combo, &cfg_c, Some(ask)).await;
+                            let _ = tx.send((rule, combo, q, close, left, cap));
+                        });
+                    }
+                }
+                late_done.retain(|c| *c > now - 7_200);
+            }
+        }
+        while let Ok((rule, combo, q, close, left, cap)) = late_rx.try_recv() {
+            let fill = q.fill.as_ref();
+            println!("[COMBO] {} last try from {}s left ({} legs, legs ask {:.3}, pays up to {:.3}, {} quotes): {}", rule, left, q.picks.len(), product(&q.picks, |p| p.ask), cap, q.quotes, if q.note.is_empty() { "-" } else { &q.note });
+            if let Some(f) = fill.filter(|f| f.status == "executed" && f.contracts > 0.0) {
+                bought.insert(close);
+                println!("[COMBO] REAL MONEY {} {} legs, last try: bought {:.2} at {:.3} (quote {})", rule, q.picks.len(), f.contracts, f.price, f.quote_id);
+                if f.side_ok == Some(false) {
+                    live_off = Some(format!("the {} fill came back as NO, check COMBO_ACCEPT_SIDE", rule));
+                    eprintln!("[COMBO] REAL MONEY STOPPED: accepting side {} bought NO", cfg.accept_side);
+                }
+                if let Some((row, pending)) = combo_row(rule, &q, combo.len(), chrono::Utc::now().timestamp(), close, left, cfg.live_stake, fill, "") {
+                    append(&row);
+                    if let Some(s) = &supa {
+                        if let Err(e) = s.insert_into(COMBOS_TABLE, &[row], false).await {
+                            eprintln!("[COMBO] combo not saved: {}", e);
+                        }
+                    }
+                    owed.push(pending);
+                }
             }
         }
         if let Some(close) = close {
@@ -1013,7 +1080,7 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
                             live_note = why;
                             None
                         } else {
-                            Some(LiveAsk { max_price: live_cap(&combo, left, cfg.live_min_edge) })
+                            Some(LiveAsk { max_price: live_cap(&combo, left, cfg.live_min_edge), until: None })
                         };
                         let q = quote(&api, &cs, &combo, &cfg, live).await;
                         priced.insert(key.clone(), q);
