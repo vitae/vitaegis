@@ -3,6 +3,7 @@ pub mod combo;
 pub mod ext;
 pub mod gold;
 pub mod learn;
+pub mod maker_loop;
 pub mod models;
 pub mod online;
 pub mod paper;

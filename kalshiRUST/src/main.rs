@@ -14,7 +14,7 @@ use tokio_tungstenite::{connect_async, tungstenite::protocol::Message};
 use analytics::{ExecutionSignal, KalshiBookTop, KxBtc15mEngine};
 use models::{best_edge, clamp_binding, clamp_prob, prob_above, taker_fee, tradable_price, v2_fill_cost, v2_order_terms, Side};
 use paper::{Trade, TradeBook};
-use kalshi_btc_bot::{combo, ext, gold, learn, online, reconcile, topup, ufc};
+use kalshi_btc_bot::{combo, ext, gold, learn, maker_loop, online, reconcile, topup, ufc};
 use scanner::ScanConfig;
 use std::collections::VecDeque;
 use supa::Supa;
@@ -671,6 +671,19 @@ struct Ctx {
     learner: std::sync::Mutex<online::Learner>,
     /// What the HUD's learning log has already been told (learn.rs).
     learn: std::sync::Mutex<learn::Journal>,
+    /// Real-money entries rest post-only bids through maker_loop instead of buying at the ask; None unless USE_MAKER_LOOP=true.
+    maker: Option<maker_loop::MakerConfig>,
+    /// The open window's feeds for the maker loop.
+    maker_feeds: std::sync::Mutex<Option<MakerFeeds>>,
+}
+
+/// What run_window shares with a maker loop it did not start: the latest tick and book, and a fill channel per loop.
+struct MakerFeeds {
+    ticker: String,
+    tick: tokio::sync::watch::Receiver<maker_loop::MarketTick>,
+    book: tokio::sync::watch::Receiver<maker_loop::OrderBookTop>,
+    fills: Vec<tokio::sync::mpsc::Sender<maker_loop::FillEvent>>,
+    busy: Arc<AtomicBool>,
 }
 
 /// Dollars for a settlement trade. A flat stake when the mode's Kelly multiple is 0
@@ -2500,7 +2513,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         quote: std::sync::Mutex::new(None),
         learner: std::sync::Mutex::new(online::Learner::load(LEARNER_FILE)),
         learn: Default::default(),
+        maker: maker_loop::MakerConfig::from_env(),
+        maker_feeds: std::sync::Mutex::new(None),
     });
+    match &ctx.maker {
+        Some(m) => println!("[MAKER] On: real-money entries rest post-only bids up to {}c, 1c under the ask, cushion max(${:.0}, {:.1} x 1-min sigma x sqrt(min left)), lockout {:.0}s, feed age {} ms, requote debounce {} ms", m.max_entry_cents, m.min_cushion_dollars, m.vol_multiplier, m.final_lockout_secs, m.max_feed_age_ms, m.requote_debounce_ms),
+        None => println!("[MAKER] Off (USE_MAKER_LOOP): real-money entries buy at the ask, immediate-or-cancel"),
+    }
     match &ctx.topup {
         Some(t) if t.sweep => println!("[TOPUP] On: sweep everything on exchange {} to exchange {} at every window; {} (${:.2} moved today)", topup::MAIN_EXCHANGE_INDEX, BTC_EXCHANGE_INDEX, t.cap_label(), topup::moved_today(topup::LEDGER)),
         Some(t) if t.add > 0.0 => println!("[TOPUP] On: when exchange {} holds under ${:.2}, move ${:.2} from exchange {}; {} (${:.2} moved today)", BTC_EXCHANGE_INDEX, t.floor, t.add, topup::MAIN_EXCHANGE_INDEX, t.cap_label(), topup::moved_today(topup::LEDGER)),
@@ -3099,6 +3118,13 @@ async fn run_window(
         .await?;
     let mut book = Book::default();
     let mut book_notes = 0u32;
+    let mut spot_at = tokio::time::Instant::now();
+    let maker_tx = ctx.maker.map(|_| {
+        let (tick_tx, tick) = tokio::sync::watch::channel(maker_loop::MarketTick { spot: 0.0, brti_avg_60s: None, sigma_1m: None, at: spot_at });
+        let (book_tx, book) = tokio::sync::watch::channel(maker_loop::OrderBookTop::default());
+        *ctx.maker_feeds.lock().unwrap() = Some(MakerFeeds { ticker: ticker.clone(), tick, book, fills: Vec::new(), busy: Arc::new(AtomicBool::new(false)) });
+        (tick_tx, book_tx)
+    });
 
     let mut yes_ask: Option<f64> = None;
     let mut yes_bid: Option<f64> = None;
@@ -3254,6 +3280,14 @@ async fn run_window(
                                 }
                             } else if v["type"].as_str() == Some("fill") && v["msg"]["market_ticker"].as_str().map_or(true, |t| t == ticker) {
                                 fav_wake.notify_one();
+                                if let (Some(f), Some(feeds)) = (maker_loop::fill_event_from_ws(&v), ctx.maker_feeds.lock().unwrap().as_mut()) {
+                                    feeds.fills.retain(|tx| !tx.is_closed());
+                                    for tx in &feeds.fills {
+                                        if tx.try_send(f.clone()).is_err() {
+                                            eprintln!("[!] {} | maker fill channel full: fill on {} left to the REST read", ticker, f.order_id);
+                                        }
+                                    }
+                                }
                             }
                         }
                         true
@@ -3264,8 +3298,17 @@ async fn run_window(
             _ = tick.tick() => false,
             _ = tokio::time::sleep_until(owed_at), if eval_owed => false,
             // Coinbase ticks drive the settlement engine: the book lags them by a second or more.
-            changed = spot_rx.changed() => { if changed.is_err() { break; } true },
+            changed = spot_rx.changed() => { if changed.is_err() { break; } spot_at = tokio::time::Instant::now(); true },
         };
+        if let Some((tick_tx, book_tx)) = &maker_tx {
+            let now_s = chrono::Utc::now().timestamp();
+            let spot = *spot_rx.borrow();
+            let sigma_1m = ctx.vol.lock().unwrap().sigma_per_sec_over(now_s, 60, 30).map(|s| s * 60f64.sqrt() * spot);
+            let brti_avg_60s = { let b = ctx.brti.lock().unwrap(); b.rolling.last().copied().filter(|_| b.fresh(now_s)) };
+            let _ = tick_tx.send(maker_loop::MarketTick { spot, brti_avg_60s, sigma_1m, at: spot_at });
+            let top = maker_loop::OrderBookTop { yes_bid_cents: yes_bid.map(|b| (b * 100.0).round() as u32), yes_ask_cents: yes_ask.map(|a| (a * 100.0).round() as u32) };
+            book_tx.send_if_modified(|b| if *b != top { *b = top; true } else { false });
+        }
 
         let now = chrono::Utc::now().timestamp();
         let rem = (close_ts - now) as f64;
@@ -4118,6 +4161,9 @@ async fn enter(
         return false;
     }
     let dollars = if ctx.is_live() { live_flat_stake(*ctx.balance.lock().unwrap()) } else { dollars };
+    if ctx.is_live() && ctx.maker.is_some() {
+        return start_maker_entry(ctx, ticker, strike, close_ts, spot, p_yes, p_gbm, momentum, edge, dollars, title, tag, note);
+    }
     let limit = if !ctx.is_live() { edge.price } else if tag == "dip" || tag == "chart" { dip_limit(edge.price) } else if matches!(tag, "comeback" | "comeback8" | "hermes") { comeback_limit(edge.price, edge.cents) } else { ioc_limit(edge.price) };
     let mut count = (dollars / limit).floor() as u32;
     let mut price = edge.price;
@@ -4724,6 +4770,150 @@ async fn rest_fav(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, spot
         );
     });
     true
+}
+
+/// Hand a real-money entry to maker_loop on its own task. True when the loop started; the trade is recorded when it
+/// ends, for what filled. One maker loop at a time per window, so the window's side and bet slots stay right.
+#[allow(clippy::too_many_arguments)]
+fn start_maker_entry(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, spot: f64, p_yes: f64, p_gbm: f64, momentum: f64, edge: models::Edge, dollars: f64, title: &str, tag: &str, note: &str) -> bool {
+    let Some(mut cfg) = ctx.maker else { return false };
+    cfg.max_entry_cents = cfg.max_entry_cents.min((edge.price * 100.0).round() as u32);
+    let (tick, book, fill_rx, busy) = {
+        let mut feeds = ctx.maker_feeds.lock().unwrap();
+        let Some(f) = feeds.as_mut().filter(|f| f.ticker == ticker) else {
+            println!("[MAKER] {} {} skipped: no feeds for this window", ticker, tag);
+            return false;
+        };
+        if f.busy.swap(true, Ordering::SeqCst) {
+            println!("[MAKER] {} {} skipped: a maker order is already working this window", ticker, tag);
+            return false;
+        }
+        let (tx, rx) = tokio::sync::mpsc::channel(256);
+        f.fills.push(tx);
+        (f.tick.clone(), f.book.clone(), rx, f.busy.clone())
+    };
+    let target = (dollars / edge.price).floor() as u32;
+    if target == 0 {
+        busy.store(false, Ordering::SeqCst);
+        return false;
+    }
+    let deadline = tokio::time::Instant::now() + Duration::from_secs((close_ts - chrono::Utc::now().timestamp()).max(0) as u64);
+    let params = maker_loop::MakerParams { ticker: ticker.to_string(), side: edge.side, strike, deadline, target_contracts: target, tag: tag.to_string() };
+    println!("[SIGNAL] {} | {} maker buy {} x{} at most {}c (ask {:.1}c, ${:.2}) | edge {:+.2}c | {} | {}", ticker, tag, edge.side.as_str().to_uppercase(), target, cfg.max_entry_cents, edge.price * 100.0, dollars, edge.cents, note, ctx.mode_label());
+    let (ctx, ticker, title, note, tag) = (ctx.clone(), ticker.to_string(), title.to_string(), note.to_string(), tag.to_string());
+    tokio::spawn(async move {
+        let client = LiveKalshi { ctx: ctx.clone(), close_ts };
+        let placed_ts = chrono::Utc::now().timestamp();
+        let out = maker_loop::run_maker_loop(&client, cfg, params, tick, book, fill_rx).await;
+        busy.store(false, Ordering::SeqCst);
+        let filled = out.filled_fp as f64 / 100.0;
+        let summary = format!("maker: {} filled of {}, {} orders, {} requotes, avg {}, ask at signal {:.1}c, ended {:?}", filled, target, out.orders.len(), out.requotes, out.avg_price().map_or("-".into(), |p| format!("{:.2}c", p * 100.0)), edge.price * 100.0, out.exit);
+        println!("[MAKER] {} | {}", ticker, summary);
+        if let Some(s) = &ctx.supa {
+            s.event(json!({ "kind": "maker", "source": "bot", "mode": ctx.mode_label(), "live": true, "ticker": ticker, "rule": tag, "filled": filled, "target": target,
+                "orders": out.orders.len(), "requotes": out.requotes, "avg_price": out.avg_price(), "ask_at_signal": edge.price, "exit": format!("{:?}", out.exit), "message": summary }));
+            if let Some(id) = &out.unconfirmed {
+                s.event(json!({ "kind": "error", "mode": ctx.mode_label(), "live": true, "ticker": ticker, "message": format!("maker order {} could not be confirmed cancelled: check it on Kalshi (it expires at the window close)", id) }));
+            }
+        }
+        if out.filled_fp == 0 {
+            return;
+        }
+        let price = out.avg_price().unwrap_or(edge.price);
+        ctx.spend(out.cost + out.fees);
+        ctx.book.lock().await.record(
+            Trade {
+                mode: ctx.mode_label(),
+                source: "bot".into(),
+                ticker: ticker.clone(),
+                title,
+                side: edge.side.as_str().into(),
+                price,
+                count: (filled.round() as u32).max(1),
+                cost: out.cost,
+                fee: out.fees,
+                model_prob: p_yes,
+                gbm_prob: p_gbm,
+                momentum,
+                edge_cents: edge.cents,
+                spot,
+                strike,
+                placed_ts,
+                close_ts,
+                client_order_id: out.client_order_ids.first().cloned().unwrap_or_default(),
+                order_id: out.orders.last().cloned(),
+                result: None,
+                pnl: None,
+                note: String::new(),
+                exit: None,
+            },
+            ctx.supa.as_ref(),
+            &format!("{} | {}", note, summary),
+        );
+    });
+    true
+}
+
+/// maker_loop's Kalshi calls on the bot's signed REST client. Orders also carry `expiration_time` = the window
+/// close, so one the bot loses track of still leaves the book.
+struct LiveKalshi {
+    ctx: Arc<Ctx>,
+    close_ts: i64,
+}
+
+impl maker_loop::KalshiClient for LiveKalshi {
+    async fn place_post_only_limit(&self, ticker: &str, side: Side, price_cents: u32, count_fp: u32, client_order_id: &str) -> Result<Option<String>, String> {
+        let ctx = &self.ctx;
+        if !ctx.funded() {
+            return Err(waiting_message(*ctx.balance.lock().unwrap()));
+        }
+        if blocked_by_cashout(CASHED_OUT.lock().unwrap().as_deref(), ticker, client_order_id) {
+            return Err("the owner cashed out of this window".into());
+        }
+        let path = "/trade-api/v2/portfolio/events/orders";
+        let ts = chrono::Utc::now().timestamp_millis().to_string();
+        let signature = sign_message(&ctx.pem_path, &format!("{}POST{}", ts, path)).map_err(|e| e.to_string())?;
+        let (book_side, price) = v2_order_terms(side, price_cents as f64 / 100.0);
+        let body = json!({
+            "ticker": ticker,
+            "client_order_id": client_order_id,
+            "side": book_side,
+            "count": maker_loop::fp_string(count_fp),
+            "price": price,
+            "time_in_force": "good_till_canceled",
+            "post_only": true,
+            "expiration_time": self.close_ts,
+            "self_trade_prevention_type": "taker_at_cross",
+        });
+        let resp = ctx
+            .client
+            .post(format!("{}/portfolio/events/orders", ctx.rest_base))
+            .header("KALSHI-ACCESS-KEY", &ctx.api_key_id)
+            .header("KALSHI-ACCESS-SIGNATURE", &signature)
+            .header("KALSHI-ACCESS-TIMESTAMP", &ts)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        let status = resp.status();
+        let v: serde_json::Value = resp.json().await.unwrap_or(json!({}));
+        if maker_loop::is_post_only_cross(status.as_u16(), &v) {
+            return Ok(None);
+        }
+        if !status.is_success() {
+            return Err(format!("{} {}", status, v));
+        }
+        v["order_id"].as_str().map(|id| Some(id.to_string())).ok_or_else(|| format!("no order_id in order response: {}", v))
+    }
+
+    async fn cancel_order(&self, ticker: &str, order_id: &str) -> Result<(), String> {
+        cancel_order(&self.ctx, ticker, order_id).await
+    }
+
+    async fn fetch_order_filled_count(&self, order_id: &str) -> Result<maker_loop::OrderStatus, String> {
+        let s = order_state(&self.ctx, order_id).await?;
+        Ok(maker_loop::OrderStatus { filled_fp: maker_loop::fp(s.filled), resting: s.resting })
+    }
 }
 
 /// A resting order as Kalshi reports it.
