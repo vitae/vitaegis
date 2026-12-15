@@ -260,6 +260,24 @@ const LEARN_MIN_ENGINE_Z: f64 = 0.45;
 fn learn_far(spot: f64, strike: f64, z: Option<f64>) -> bool {
     spot > 0.0 && strike > 0.0 && (spot - strike).abs() >= LEARN_MIN_STRIKE_DOLLARS && z.map_or(false, |z| z >= LEARN_MIN_ENGINE_Z)
 }
+
+/// Dec 15 (owner chose "Skip choppy windows (paper)"): paper learning-model buys skip a window once BTC has crossed the
+/// strike CHOPPY_MAX_CROSSES times. A cross is BTC going from more than CHOPPY_BAND_DOLLARS above the strike to more than
+/// that below, or back. Learn buys Dec 11-15 after 2+ crosses won 63% (8, -8c per $1) and 71% (42, -4c) vs 74% (+7c)
+/// and 76% (+10c) otherwise. Real buys are unchanged and note the cross count, so both legs can be compared.
+const CHOPPY_BAND_DOLLARS: f64 = 10.0;
+const CHOPPY_MAX_CROSSES: u32 = 2;
+
+fn count_strike_cross(last: &mut Option<i8>, crosses: &mut u32, spot: f64, strike: f64) {
+    if spot <= 0.0 || strike <= 0.0 {
+        return;
+    }
+    let side = if spot > strike + CHOPPY_BAND_DOLLARS { 1 } else if spot < strike - CHOPPY_BAND_DOLLARS { -1 } else { return };
+    if last.map_or(false, |l| l != side) {
+        *crosses += 1;
+    }
+    *last = Some(side);
+}
 /// Dec 9 (owner: "hone every rule", "maximizing wins and minimizing losses"), from the $5 paper records Dec 5-9 split
 /// at Dec 8 12:00 UTC: pullback buys with 10+ minutes left lost on both halves (-12% and -6% at 50-69c and 70-84c,
 /// then -57% and -25%; 104 buys, -$91) while 5-10 minutes made +$35 then -$14; comeback8 in the last 5 minutes made money on
@@ -3102,6 +3120,8 @@ async fn run_window(
     let mut rebuy_done = false;
     let mut rebuy_low: Option<f64> = None;
     let mut learn_p: Option<f64> = None;
+    let mut strike_side: Option<i8> = None;
+    let mut strike_crosses = 0u32;
     let mut quote_samples: VecDeque<(i64, f64, f64)> = VecDeque::new();
     if let Some(s) = &ctx.supa {
         let tune = fs::read_to_string(env::var("HERMES_TUNE_PATH").unwrap_or_else(|_| HERMES_TUNE_PATH.into())).ok();
@@ -3251,6 +3271,7 @@ async fn run_window(
         eval_owed = false;
         let no_ask = yes_bid.map(|b| 1.0 - b);
         let spot = *spot_rx.borrow();
+        count_strike_cross(&mut strike_side, &mut strike_crosses, spot, strike);
         let mode = ctx.mode();
         let gap_p = if (GAP_MIN_SECS_LEFT..=GAP_MAX_SECS_LEFT).contains(&rem) {
             let v = ctx.vol.lock().unwrap();
@@ -3601,7 +3622,7 @@ async fn run_window(
                     if (LEARN_MIN_SECS_LEFT..=LEARN_MAX_SECS_LEFT).contains(&rem) {
                         learn_samples.push(smp);
                     }
-                    if learn_buys < LEARN_MAX_BUYS && leg_on(ctx, true) && (LEARN_BET_MIN_SECS_LEFT..=LEARN_BET_MAX_SECS_LEFT).contains(&rem) {
+                    if learn_buys < LEARN_MAX_BUYS && strike_crosses < CHOPPY_MAX_CROSSES && leg_on(ctx, true) && (LEARN_BET_MIN_SECS_LEFT..=LEARN_BET_MAX_SECS_LEFT).contains(&rem) {
                         let entry = learn_entry(p, bid, ask).filter(|_| learn_far(spot, strike, learn_z)).map(|e| (e, learn_net_edge(p, &e)));
                         let better = |e: &models::Edge, net: f64| learn_buys == 0 || (learn_side == Some(e.side) && net >= learn_best + LEARN_REBUY_STEP - 1e-9 && now - learn_last_buy >= LEARN_REBUY_GAP_SECS);
                         if let Some((edge, net)) = entry.filter(|(e, net)| better(e, *net)) {
@@ -3632,8 +3653,8 @@ async fn run_window(
                             let allowed = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
                             if (dollars / edge.price).floor() >= 1.0 && allowed {
                                 let p_side = match edge.side { Side::Yes => p, Side::No => 1.0 - p };
-                                let note = format!("learning model buy {} | {:.0}s left | model {:.0}% against an ask of {:.0}c (market mid {:.0}c), {:.1}c over ask and fee | BTC {:+.0} from the strike",
-                                    learn_live_buys + 1, rem, p_side * 100.0, edge.price * 100.0, (bid + ask) / 2.0 * 100.0, net * 100.0, spot - strike);
+                                let note = format!("learning model buy {} | {:.0}s left | model {:.0}% against an ask of {:.0}c (market mid {:.0}c), {:.1}c over ask and fee | BTC {:+.0} from the strike | strike crossed {} times",
+                                    learn_live_buys + 1, rem, p_side * 100.0, edge.price * 100.0, (bid + ask) / 2.0 * 100.0, net * 100.0, spot - strike, strike_crosses);
                                 learn_live_tries += 1;
                                 learn_live_last = now;
                                 if enter(ctx, &ticker, strike, close_ts, spot, p, p, 0.0, edge, dollars, "BTC 15 min (learn)", "learn", &note).await {
@@ -5231,6 +5252,15 @@ mod tests {
         let ran_up = gap_p_up(100.1, 100.0, 600.0, s, s, [100.1, 100.1, 100.1, 99.9]).unwrap();
         assert!(ran_up < above);
         assert!(gap_p_up(100.0, 100.0, 600.0, s, s, [0.0, 100.0, 100.0, 100.0]).is_none());
+    }
+
+    #[test]
+    fn strike_crosses_count_only_moves_past_the_band() {
+        let (mut last, mut n) = (None, 0u32);
+        for spot in [100_020.0, 100_005.0, 99_995.0, 100_008.0, 99_985.0, 100_011.0, 99_000.0, 0.0] {
+            count_strike_cross(&mut last, &mut n, spot, 100_000.0);
+        }
+        assert_eq!(n, 3);
     }
 
     #[test]

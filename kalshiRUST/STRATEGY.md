@@ -1371,3 +1371,11 @@ Owner: "bet $50 each time real money". LIVE_STAKE_DOLLARS 50, capped at balance,
 Owner: "stop after losing $100". .env DAILY_LOSS_LIMIT_DOLLARS 100 (07:15 restart); daily_stopped now also trips when today's bot P&L is $100 below its best point of the UTC day (live_drawdown_today).
 
 - Dec 15 07:29 UTC, owner: "change our bets to $100". LIVE_STAKE_DOLLARS 50 -> 100 (real money, capped at balance). Owner typed "restart" after being told it means real-money $100 bets.
+## Dec 15 07:28 UTC: paper learning model skips choppy windows
+Owner asked to trade calm days and skip choppy ones, paper first. Tested on Supabase status ticks Dec 5-15 (a cross = BTC
+moving from more than $10 above the strike to more than $10 below, or back). Choppy days (trailing 1 h / 4 h crosses) did
+not hurt: learn won 82-88% after choppy hours vs 69-72% after calm ones (Dec 13-15), fitted the same; choppiness is not
+predictable ahead either. Choppy windows did: learn buys after 2+ crosses in the window won 63% (8, -8c per $1) before
+Dec 13 and 71% (42, -4c) after, vs 74% (+7c) and 76% (+10c). Buying at the 15-minute high or low was inconsistent; not used.
+Owner chose "Skip choppy windows (paper)": paper learn buys stop once the window has 2 crosses (CHOPPY_MAX_CROSSES); real
+learn buys are unchanged and their note records "strike crossed N times" so the two legs can be compared after ~3 days.
