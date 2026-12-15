@@ -19,7 +19,7 @@ interface Order {
   message: string | null;
 }
 
-const MANUAL_BUYS = false;
+const HUD_ORDERS = false;
 
 const STAKES = [5, 10, 20];
 const POLL_MS = 700;
@@ -319,7 +319,7 @@ export default function BuyPanel({
 
   return (
     <div className="mt-4 rounded-xl border border-white/10 bg-white/[0.03] p-3">
-      {!key ? (
+      {HUD_ORDERS && !key ? (
         <form
           className="flex flex-wrap items-center gap-2"
           onSubmit={(e) => {
@@ -355,7 +355,7 @@ export default function BuyPanel({
         </form>
       ) : (
         <div className="flex flex-wrap items-center gap-3">
-          {MANUAL_BUYS && (
+          {HUD_ORDERS && (
             <>
               <div
                 className="flex rounded-lg border border-white/15 text-sm font-semibold"
@@ -391,7 +391,7 @@ export default function BuyPanel({
             </>
           )}
           <div className="flex basis-full flex-wrap gap-3">
-            {MANUAL_BUYS ? (
+            {HUD_ORDERS ? (
               <>
                 {button('yes')}
                 {button('no')}
@@ -441,7 +441,7 @@ export default function BuyPanel({
                 </div>
               );
             })}
-            {held.length === 0 && (
+            {HUD_ORDERS && held.length === 0 && (
               <button
                 type="button"
                 disabled
@@ -453,25 +453,34 @@ export default function BuyPanel({
                 </span>
               </button>
             )}
-            {held.map((h) => (
-              <button
-                key={h.side}
-                type="button"
-                disabled={busy || closed || h.cashCents == null}
-                onClick={() => void cashOut(h)}
-                className="flex-1 rounded-xl bg-vitae-yellow px-4 py-3 text-left text-base font-bold uppercase tracking-[0.12em] text-black shadow-[0_0_24px_rgba(255,255,0,0.35)] transition hover:brightness-110 disabled:opacity-40 sm:flex-none sm:min-w-[15rem]"
-              >
-                {`$ Cash out ${h.side === 'yes' ? 'UP' : 'DOWN'} ×${h.count}`}
-                <span className="mt-1 block text-xs font-semibold normal-case tracking-normal">
-                  {h.cashCents == null
-                    ? 'Now: no bid yet'
-                    : `Now: ${dollars(h.cashCents)} (${signedDollars(h.cashCents - h.betCents)})`}
-                </span>
-                <span className="block text-xs font-semibold normal-case tracking-normal opacity-80">
-                  {`Max if held and it wins: ${dollars(h.payoutCents)} (${signedDollars(h.payoutCents - h.betCents)})`}
-                </span>
-              </button>
-            ))}
+            {held.map((h) => {
+              const Tag = HUD_ORDERS ? 'button' : 'div';
+              return (
+                <Tag
+                  key={h.side}
+                  {...(HUD_ORDERS
+                    ? {
+                        type: 'button' as const,
+                        disabled: busy || closed || h.cashCents == null,
+                        onClick: () => void cashOut(h),
+                      }
+                    : {})}
+                  className={`flex-1 rounded-xl px-4 py-3 text-left text-base font-bold uppercase tracking-[0.12em] sm:flex-none sm:min-w-[15rem] ${HUD_ORDERS ? 'bg-vitae-yellow text-black shadow-[0_0_24px_rgba(255,255,0,0.35)] transition hover:brightness-110 disabled:opacity-40' : 'border border-vitae-yellow/40 bg-black/40 text-vitae-yellow'}`}
+                >
+                  {HUD_ORDERS
+                    ? `$ Cash out ${h.side === 'yes' ? 'UP' : 'DOWN'} ×${h.count}`
+                    : `${h.side === 'yes' ? 'UP' : 'DOWN'} ×${h.count} if sold`}
+                  <span className="mt-1 block text-xs font-semibold normal-case tracking-normal">
+                    {h.cashCents == null
+                      ? 'Now: no bid yet'
+                      : `Now: ${dollars(h.cashCents)} (${signedDollars(h.cashCents - h.betCents)})`}
+                  </span>
+                  <span className="block text-xs font-semibold normal-case tracking-normal opacity-80">
+                    {`Max if held and it wins: ${dollars(h.payoutCents)} (${signedDollars(h.payoutCents - h.betCents)})`}
+                  </span>
+                </Tag>
+              );
+            })}
           </div>
           {waiting && (
             <button
@@ -489,11 +498,13 @@ export default function BuyPanel({
         className={`mt-2 text-xs ${note ? (note.ok ? 'text-vitae-green' : 'text-vitae-red') : 'text-white/60'}`}
       >
         {note?.text ??
-          (closed
-            ? 'Waiting for the next window.'
-            : limit == null
-              ? 'Real money. One tap sends it at the current ask.'
-              : `Real money. One tap waits for ${limit}c or less this window, then buys at it.`)}
+          (!HUD_ORDERS
+            ? 'Betting from the HUD is off. The bot trades on its own.'
+            : closed
+              ? 'Waiting for the next window.'
+              : limit == null
+                ? 'Real money. One tap sends it at the current ask.'
+                : `Real money. One tap waits for ${limit}c or less this window, then buys at it.`)}
       </p>
     </div>
   );
