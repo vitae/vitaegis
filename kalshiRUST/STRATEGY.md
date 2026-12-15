@@ -1327,3 +1327,9 @@ balance). Combo stakes and paper $100 unchanged.
 
 ## Dec 15 05:42 UTC: real BTC bets $20
 Owner: "set bet to $20 for btc 15 min". LIVE_STAKE_DOLLARS 20 (learning model only, capped at balance).
+
+## Dec 15: the learn loop had been crashing since Dec 10
+
+`research/learn/learn.js` (every 15 minutes on the VPS) last wrote REPORT.md on Dec 10 01:37 UTC: `coverage()` in
+`backtest.js` spread every quote timestamp into `Math.min`/`Math.max`, which overflows the call stack once the quote
+file is large enough (495 crashes logged). It now loops. Hermes's reports used 5-day-old rule scores in the meantime.

@@ -25,7 +25,7 @@ const expect = (g) => (g.pn ? `${Math.round(100 * g.e / g.pn)}% expected, z ${g.
 let book = 'no trades log under ' + DATA, drift = '', logFrom = '', cbAll = null;
 try {
   const trades = tradeFiles().flatMap((f) => fs.readFileSync(f, 'utf8').split('\n')).filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter((t) => t && t.pnl != null);
-  logFrom = new Date(Math.min(...trades.map((t) => t.close_ts)) * 1000).toISOString().slice(0, 10);
+  logFrom = new Date(trades.reduce((m, t) => Math.min(m, t.close_ts), Infinity) * 1000).toISOString().slice(0, 10);
   const ruleOf = (t) => (t.source === 'shadow' ? 'paper ' : 'live ') + (((t.title || '').match(/\((?:paper: )?(.+)\)/) || [])[1] || t.title || String(t.client_order_id).split('-')[0]);
   const pSide = (t) => (t.model_prob == null ? null : t.side === 'yes' ? t.model_prob : 1 - t.model_prob); // model_prob is always P(yes)
   const now = Date.now() / 1000; const periods = { 'last 24h': now - 86400, 'last 7 days': now - 7 * 86400, 'all': 0 };

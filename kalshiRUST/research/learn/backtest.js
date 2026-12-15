@@ -82,9 +82,9 @@ function load({ rebuild = false } = {}) {
   return cache;
 }
 function coverage(quotes) {
-  const w = new Set(quotes.map((q) => q.ticker)); const ts = quotes.map((q) => q.t);
+  const w = new Set(quotes.map((q) => q.ticker)); let first = Infinity, last = -Infinity; for (const q of quotes) { if (q.t < first) first = q.t; if (q.t > last) last = q.t; }
   const wins = (f) => new Set(quotes.filter(f).map((q) => q.ticker)).size;
-  return { quotes: quotes.length, windows: w.size, first: new Date(Math.min(...ts) * 1000).toISOString().slice(0, 16) + 'Z', last: new Date(Math.max(...ts) * 1000).toISOString().slice(0, 16) + 'Z', train: wins((q) => q.train), test: wins((q) => !q.train), recent: wins((q) => q.recent) };
+  return { quotes: quotes.length, windows: w.size, first: new Date(first * 1000).toISOString().slice(0, 16) + 'Z', last: new Date(last * 1000).toISOString().slice(0, 16) + 'Z', train: wins((q) => q.train), test: wins((q) => !q.train), recent: wins((q) => q.recent) };
 }
 
 // $5 at the ask (whole contracts), the Kalshi fee rounded up to the cent, settled by the bot's own close.
