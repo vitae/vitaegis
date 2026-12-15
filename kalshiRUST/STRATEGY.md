@@ -1389,3 +1389,4 @@ buys at 50-59c lost in both (3 of 6, -14c per $1; 8 of 25, -15c); without them l
 after Dec 13. Owner chose "Yes, paper trial of 60c floor": LEARN_PAPER_MIN_PRICE 0.60 on the paper leg only; real keeps 50c.
 Fitted and chart showed no weak slice that held in both periods.
 - Dec 15 08:25 UTC, owner card "Fitted's 2nd buy only, max $40": real money still 1 bet/window, except fitted may add a 2nd $20 real bet when the window's real bet is already fitted (real_slot_open, FITTED_REAL_MAX_BUYS 2). Research fitted repeat buys 32/32 in 22 windows Dec 9-15, both halves. Learn 2nd buys not allowed (real 6/9, -$3.25).
+- Dec 15 08:51 UTC, owner: "bet max every time for real money and bet 5000 for paper". Real stake = 97% of the balance (LIVE_FEE_ROOM), paper SIM_STAKE_DOLLARS 5,000 on the $10,000 paper account. Fitted 2nd real bet stays allowed but has little cash left.

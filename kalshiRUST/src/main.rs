@@ -1002,7 +1002,8 @@ fn rules_line_safe() -> String {
 const SIM_BANKROLL_DEFAULT: f64 = 10_000.0;
 /// Dec 15 06:51 UTC, the owner: "on paper bet $1000 every time". Stake and daily stop x10.
 const SIM_DAILY_LOSS_LIMIT_DEFAULT: f64 = 30_000.0;
-const SIM_STAKE_DOLLARS: f64 = 1_000.0;
+/// Dec 15 08:51 UTC, the owner: "bet 5000 for paper hands". 1,000 became 5,000.
+const SIM_STAKE_DOLLARS: f64 = 5_000.0;
 /// The simulated account restarts at $10,000 from here (Dec 15 03:00 UTC; owner 02:44: "restart the bot and the hud and clear tables").
 /// Older sim trades stay in the records but no longer count toward its balance, stop or form.
 const SIM_START_TS: i64 = 1_797_303_600;
@@ -1458,11 +1459,13 @@ const LATE_LIVE: bool = false;
 /// Dec 13, the owner: "put the bets back on $5". 20 became 5; where a comment above says $20 it is this constant.
 /// Dec 14 22:39 UTC, the owner: "up the stakes on the btc 15 min window to $20 bets". 5 became 20.
 /// Dec 14 23:53 UTC, the owner: "Set the btc bets to $5 real money". 20 became 5.
-/// Dec 15 05:08 UTC, the owner: "Make each bet $10 on the 15 minute Bitcoin window"; 05:42 UTC: "set bet to $20 for btc 15 min"; 06:56 UTC: "bet $40 with real money live"; 07:00 UTC: "can we do $30 bets?"; 07:03 UTC: "bet $50 each time real money"; 07:29 UTC: "change our bets to $100"; 07:47 UTC: "make the next bet $50"; 07:57 UTC: "change live bets to $20".
-const LIVE_STAKE_DOLLARS: f64 = 20.0;
+/// Dec 15 05:08 UTC, the owner: "Make each bet $10 on the 15 minute Bitcoin window"; 05:42 UTC: "set bet to $20 for btc 15 min"; 06:56 UTC: "bet $40 with real money live"; 07:00 UTC: "can we do $30 bets?"; 07:03 UTC: "bet $50 each time real money"; 07:29 UTC: "change our bets to $100"; 07:47 UTC: "make the next bet $50"; 07:57 UTC: "change live bets to $20"; 08:51 UTC: "let's bet max every time for real money": every real order is the whole
+/// balance, less LIVE_FEE_ROOM for the fee.
+const LIVE_STAKE_DOLLARS: f64 = f64::INFINITY;
+const LIVE_FEE_ROOM: f64 = 0.97;
 
 fn live_flat_stake(balance: f64) -> f64 {
-    LIVE_STAKE_DOLLARS.min(balance.max(0.0))
+    LIVE_STAKE_DOLLARS.min(balance.max(0.0) * LIVE_FEE_ROOM)
 }
 
 fn pullback_far_enough(secs_left: f64, z: Option<f64>) -> bool {
@@ -5568,9 +5571,9 @@ mod tests {
     }
 
     #[test]
-    fn every_real_order_is_twenty_dollars_up_to_the_balance() {
-        assert!((live_flat_stake(250.0) - 20.0).abs() < 1e-9);
-        assert!((live_flat_stake(3.5) - 3.5).abs() < 1e-9);
+    fn every_real_order_is_the_balance_less_fee_room() {
+        assert!((live_flat_stake(250.0) - 242.5).abs() < 1e-9);
+        assert!((live_flat_stake(3.5) - 3.395).abs() < 1e-9);
         assert!(live_flat_stake(-1.0).abs() < 1e-9);
     }
 
