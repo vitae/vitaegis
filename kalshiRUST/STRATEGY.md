@@ -1360,3 +1360,6 @@ Owner: "on paper bet $1000 every time". SIM_STAKE_DOLLARS 1000, paper daily stop
 
 ## Dec 15 06:56 UTC: real BTC bets $40
 Owner: "bet $40 with real money live". LIVE_STAKE_DOLLARS 40, capped at the balance; max 2 real bets a window.
+
+## Dec 15 07:00 UTC: real BTC bets $30
+Owner: "can we do $30 bets?". LIVE_STAKE_DOLLARS 30.
