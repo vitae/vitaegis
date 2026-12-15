@@ -1397,3 +1397,10 @@ Fitted and chart showed no weak slice that held in both periods.
 - Dec 15 11:52 UTC, owner: "Yes both on real money". Real learn buys now also need a 60c+ ask (LEARN_PAPER_MIN_PRICE) and skip a window after 2+ strike crosses (CHOPPY_MAX_CROSSES), same as paper.
 - 18:35 UTC Dec 15 owner: keep BTC+ETH and BTC+Gold, add BTC+ETH+Gold, $1 each: new paper rule btc_eth_gold.
 - 18:46 UTC Dec 15 owner: "run all of the ones that were profitable and bet $1 on each", then card "Real money, $1 each": COMBO_RULES and COMBO_LIVE_RULES default big5,btc_eth,btc_gold,btc_eth_gold,max (others no longer recorded); real $1 each, bought once per rule per window, last 2 minutes, legs 80%+, never above legs, 80% floor recheck. Needs COMBO_LIVE=false removed from VPS .env.
+
+## Dec 15 18:56 UTC: paper learning model skips the trend side in calm hours
+Bets joined to kalshirust_window_chop (calm = the 4 windows before averaged 1.5 strike crosses or fewer; trend = BTC's move
+over the 3 windows before). Learn buys in calm hours that went with the trend won 71% (38, -7c per $1) before Dec 13 and
+61% (62, +15c) after; against it 88% (17, +10c) and 81% (43, +29c). Owner chose "Yes, paper trial": paper learn skips the
+trend side in a calm hour (calm_trend_skip, CALM_MAX_CROSSES 1.5, CALM_TREND_WINDOWS 3). The bot fills the cross history as
+windows run, so no skip in the first hour after a restart. Real buys unchanged. Review after ~3 days.

@@ -284,6 +284,27 @@ const CHOPPY_BAND_DOLLARS: f64 = 10.0;
 const LEARN_PAPER_MIN_PRICE: f64 = 0.60;
 const CHOPPY_MAX_CROSSES: u32 = 2;
 
+/// Dec 15 18:56 UTC (owner chose "Yes, paper trial"): in a calm hour (the 4 windows before averaged CALM_MAX_CROSSES
+/// strike crosses or fewer) paper learning-model buys skip the side BTC moved over the 3 windows before. Learn buys in
+/// calm hours Dec 8-15 that went with that move won 71% (38, -7c per $1) before Dec 13 and 61% (62, +15c) after; against
+/// it 88% (17, +10c) and 81% (43, +29c). Real buys are unchanged.
+const CALM_MAX_CROSSES: f64 = 1.5;
+const CALM_TREND_WINDOWS: i64 = 3;
+
+/// Strike crosses of recent windows by close time, filled as windows run; empty after a restart, so no calm read for
+/// the first hour.
+type ChopHistory = std::collections::BTreeMap<i64, u32>;
+
+fn calm_hour(hist: &ChopHistory, close_ts: i64) -> bool {
+    let prev: Vec<u32> = (1..=4).filter_map(|k| hist.get(&(close_ts - k * 900)).copied()).collect();
+    prev.len() == 4 && prev.iter().sum::<u32>() as f64 / 4.0 <= CALM_MAX_CROSSES
+}
+
+fn calm_trend_skip(hist: &ChopHistory, close_ts: i64, trend: Option<f64>, side: Side) -> bool {
+    let Some(t) = trend.filter(|t| *t != 0.0) else { return false };
+    calm_hour(hist, close_ts) && (t > 0.0) == (side == Side::Yes)
+}
+
 fn count_strike_cross(last: &mut Option<i8>, crosses: &mut u32, spot: f64, strike: f64) {
     if spot <= 0.0 || strike <= 0.0 {
         return;
@@ -667,6 +688,8 @@ struct Ctx {
     balance: std::sync::Mutex<f64>,
     /// Strikes of recent windows for the hour trend.
     strikes: std::sync::Mutex<Strikes>,
+    /// Strike crosses of recent windows, for the paper learn calm-hour skip.
+    chop: std::sync::Mutex<ChopHistory>,
     /// Refills the BTC exchange from the main balance; None unless AUTO_TOPUP=true.
     topup: Option<topup::TopUp>,
     /// The open window's top of book, for the site's Buy buttons.
@@ -2597,6 +2620,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         sim_daily_loss_limit: env::var("SIM_DAILY_LOSS_LIMIT_DOLLARS").ok().and_then(|v| v.parse().ok()).unwrap_or(SIM_DAILY_LOSS_LIMIT_DEFAULT),
         balance: std::sync::Mutex::new(balance),
         strikes: std::sync::Mutex::new(strikes),
+        chop: std::sync::Mutex::new(ChopHistory::new()),
         topup: topup::TopUp::from_env(),
         quote: std::sync::Mutex::new(None),
         learner: std::sync::Mutex::new(online::Learner::load(LEARNER_FILE)),
@@ -3257,6 +3281,7 @@ async fn run_window(
     let mut learn_p: Option<f64> = None;
     let mut strike_side: Option<i8> = None;
     let mut strike_crosses = 0u32;
+    let mut chop_told: Option<u32> = None;
     let mut quote_samples: VecDeque<(i64, f64, f64)> = VecDeque::new();
     if let Some(s) = &ctx.supa {
         let tune = fs::read_to_string(env::var("HERMES_TUNE_PATH").unwrap_or_else(|_| HERMES_TUNE_PATH.into())).ok();
@@ -3429,6 +3454,14 @@ async fn run_window(
         let no_ask = yes_bid.map(|b| 1.0 - b);
         let spot = *spot_rx.borrow();
         count_strike_cross(&mut strike_side, &mut strike_crosses, spot, strike);
+        if chop_told != Some(strike_crosses) {
+            chop_told = Some(strike_crosses);
+            let mut h = ctx.chop.lock().unwrap();
+            h.insert(close_ts, strike_crosses);
+            while h.len() > 12 {
+                h.pop_first();
+            }
+        }
         let mode = ctx.mode();
         let gap_p = if (GAP_MIN_SECS_LEFT..=GAP_MAX_SECS_LEFT).contains(&rem) {
             let v = ctx.vol.lock().unwrap();
@@ -3779,8 +3812,16 @@ async fn run_window(
                     if (LEARN_MIN_SECS_LEFT..=LEARN_MAX_SECS_LEFT).contains(&rem) {
                         learn_samples.push(smp);
                     }
+                    let calm_trend = {
+                        let v = ctx.vol.lock().unwrap();
+                        let open = close_ts - 900;
+                        match (v.close_ago(now, now - open), v.close_ago(now, now - open + CALM_TREND_WINDOWS * 900)) {
+                            (Some(a), Some(b)) => Some(a - b),
+                            _ => None,
+                        }
+                    };
                     if learn_buys < LEARN_MAX_BUYS && strike_crosses < CHOPPY_MAX_CROSSES && leg_on(ctx, true) && (LEARN_BET_MIN_SECS_LEFT..=LEARN_BET_MAX_SECS_LEFT).contains(&rem) {
-                        let entry = learn_entry(p, bid, ask).filter(|e| learn_far(spot, strike, learn_z) && e.price >= LEARN_PAPER_MIN_PRICE - 1e-9).map(|e| (e, learn_net_edge(p, &e)));
+                        let entry = learn_entry(p, bid, ask).filter(|e| learn_far(spot, strike, learn_z) && e.price >= LEARN_PAPER_MIN_PRICE - 1e-9 && !calm_trend_skip(&ctx.chop.lock().unwrap(), close_ts, calm_trend, e.side)).map(|e| (e, learn_net_edge(p, &e)));
                         let better = |e: &models::Edge, net: f64| learn_buys == 0 || (learn_side == Some(e.side) && net >= learn_best + LEARN_REBUY_STEP - 1e-9 && now - learn_last_buy >= LEARN_REBUY_GAP_SECS);
                         if let Some((edge, net)) = entry.filter(|(e, net)| better(e, *net)) {
                             let (balance, allowed) = sim_state(ctx).await;
@@ -5578,6 +5619,21 @@ mod tests {
         let ran_up = gap_p_up(100.1, 100.0, 600.0, s, s, [100.1, 100.1, 100.1, 99.9]).unwrap();
         assert!(ran_up < above);
         assert!(gap_p_up(100.0, 100.0, 600.0, s, s, [0.0, 100.0, 100.0, 100.0]).is_none());
+    }
+
+    #[test]
+    fn calm_trend_skip_needs_a_calm_hour_and_the_trend_side() {
+        let mut h = ChopHistory::new();
+        for (k, c) in [(1, 1), (2, 2), (3, 1), (4, 2)] {
+            h.insert(9_000 - k * 900, c);
+        }
+        assert!(calm_trend_skip(&h, 9_000, Some(-80.0), Side::No));
+        assert!(!calm_trend_skip(&h, 9_000, Some(-80.0), Side::Yes));
+        assert!(!calm_trend_skip(&h, 9_000, None, Side::No));
+        h.insert(9_000 - 900, 3);
+        assert!(!calm_trend_skip(&h, 9_000, Some(-80.0), Side::No));
+        h.remove(&(9_000 - 900));
+        assert!(!calm_trend_skip(&h, 9_000, Some(-80.0), Side::No));
     }
 
     #[test]
