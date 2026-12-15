@@ -43,6 +43,16 @@ describe('chopSummary', () => {
     ]);
   });
 
+  it('labels each window by the hour before it, the open one included', () => {
+    const windows = [win(0, 1), win(1, 1), win(2, 2), win(3, 2), win(4, 6), win(5, 4)];
+    const out = chopSummary(windows, [], t0 + 5 * 900_000 + 60_000);
+    expect(out.labels).toEqual({
+      [t0 + 4 * 900_000]: 'calm',
+      [t0 + 5 * 900_000]: 'choppy',
+      [t0 + 6 * 900_000]: 'choppy',
+    });
+  });
+
   it('gives no label when an hour window is missing', () => {
     expect(chopSummary([win(0, 1), win(2, 1)], [], t0 + 3 * 900_000).label).toBeNull();
   });

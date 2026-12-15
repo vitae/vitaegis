@@ -44,6 +44,7 @@ import {
   type TradeRecord,
 } from '@/lib/kalshirust-scoreboard';
 import { ledgerRows, type LedgerRow } from '@/lib/kalshirust-patterns';
+import type { ChopLabel } from '@/lib/kalshirust-chop';
 import { supabaseBrowser } from '@/lib/supabase-browser';
 import kalshiStyles from '../kalshi/kalshi.module.css';
 import {
@@ -1024,6 +1025,39 @@ const FILTERS: Record<Filter, string> = {
   hand: 'Manual',
 };
 
+const CHOP_TONE: Record<ChopLabel, string> = {
+  calm: 'text-vitae-green',
+  normal: 'text-white/70',
+  choppy: 'text-vitae-red',
+};
+const CHOP_TEXT: Record<ChopLabel, string> = { calm: 'Calm', normal: 'Normal', choppy: 'Choppy' };
+const CHOP_MS = 60_000;
+
+/** Calm, normal or choppy for each recent window, keyed by its close in ms (the hour before it opened). */
+function useChopLabels(): Record<number, ChopLabel> {
+  const [labels, setLabels] = useState<Record<number, ChopLabel>>({});
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const res = await fetch('/api/kalshirust/chop');
+        if (!res.ok) return;
+        const body = (await res.json()) as { labels?: Record<number, ChopLabel> };
+        if (!cancelled && body.labels) setLabels(body.labels);
+      } catch {
+        /* keep the last labels */
+      }
+    };
+    void load();
+    const timer = window.setInterval(() => void load(), CHOP_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+  return labels;
+}
+
 function TradeList({
   trades,
   ledger,
@@ -1037,6 +1071,7 @@ function TradeList({
 }) {
   const [filter, setFilter] = useState<Filter>('all');
   const windowsByTicker = useMemo(() => new Map(ledger.map((w) => [w.ticker, w])), [ledger]);
+  const chop = useChopLabels();
   const rows = trades
     .filter((t) =>
       filter === 'paper'
@@ -1073,11 +1108,12 @@ function TradeList({
         </p>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[1120px] text-sm">
+          <table className="w-full min-w-[1200px] text-sm">
             <thead className="text-left text-[10px] uppercase tracking-[0.15em] text-white/50">
               <tr>
                 <Th>Bought</Th>
                 <Th>Window</Th>
+                <Th>Market</Th>
                 <Th>Rule</Th>
                 <Th right>Strike target</Th>
                 <Th right>Actual price</Th>
@@ -1103,6 +1139,18 @@ function TradeList({
                     <Td className="text-white/70">{hst(t.at, true)}</Td>
                     <Td>
                       <TickerLink ticker={t.ticker} />
+                    </Td>
+                    <Td>
+                      {(() => {
+                        const label = t.closeTime ? chop[Date.parse(t.closeTime)] : undefined;
+                        return label ? (
+                          <span className={`text-xs font-semibold ${CHOP_TONE[label]}`}>
+                            {CHOP_TEXT[label]}
+                          </span>
+                        ) : (
+                          <span className="text-white/40">—</span>
+                        );
+                      })()}
                     </Td>
                     <Td className={color}>
                       {hand ? 'Manual' : ruleOf(t)}

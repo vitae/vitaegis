@@ -53,9 +53,13 @@ export interface ChopSummary {
   /** BTC's move over the 3 settled windows before the next close, in dollars (null if one is missing). */
   trendDollars: number | null;
   trendRecord: TrendRow[];
+  /** Calm, normal or choppy for each window of the last LABEL_WINDOWS (and the one now open), keyed by its close in ms:
+   * the label of the hour before it opened, as a bet on it saw the market. */
+  labels: Record<number, ChopLabel>;
 }
 
 const TREND_WINDOWS = 3;
+const LABEL_WINDOWS = 192;
 
 export const CALM_MAX = 1.5;
 export const CHOPPY_MIN = 2.75;
@@ -154,5 +158,13 @@ export function chopSummary(
     score,
     trendDollars: trendBefore(new Map(sorted.map((w) => [Date.parse(w.close_time), w])), nextClose),
     trendRecord: trendRecord(sorted, trendBets),
+    labels: Object.fromEntries(
+      [...sorted.slice(-LABEL_WINDOWS).map((w) => Date.parse(w.close_time)), nextClose].flatMap(
+        (c) => {
+          const avg = hourBefore(byClose, c);
+          return avg === null ? [] : [[c, chopLabel(avg)]];
+        },
+      ),
+    ),
   };
 }
