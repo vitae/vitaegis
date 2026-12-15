@@ -1333,3 +1333,11 @@ Owner: "set bet to $20 for btc 15 min". LIVE_STAKE_DOLLARS 20 (learning model on
 `research/learn/learn.js` (every 15 minutes on the VPS) last wrote REPORT.md on Dec 10 01:37 UTC: `coverage()` in
 `backtest.js` spread every quote timestamp into `Math.min`/`Math.max`, which overflows the call stack once the quote
 file is large enough (495 crashes logged). It now loops. Hermes's reports used 5-day-old rule scores in the meantime.
+
+Same day, memory: the first run after the fix peaked at 459 MB on the 909 MB box. `build()` read quotes.csv whole and
+wrote features.json as one string, `load()` parsed it whole, and `refresh.js` read all of quotes.csv and the whole
+journal since the last run. Now quotes.csv and features.json are read a line at a time (features.json is still one
+JSON array, one quote a line), `refresh.js` reads only the tail of quotes.csv and greps the journal for `[TICK]`.
+On 150,000 synthetic quotes the rebuild peaks at 228 MB instead of 435 MB with identical scores; 400,000 quotes fit
+under the 300 MB heap cap where the old code died. Also `learn.js` now reads archived trade logs
+(`<stamp>-trades.jsonl`), which it skipped, so the 7-day trade table was only today's trades.

@@ -16,14 +16,17 @@ const closeTime = (ticker) => { // the ticker's clock is New York time
   closeCache.set(ticker, t); return t;
 };
 const lines = (f) => fs.readFileSync(f, 'utf8').split('\n').filter(Boolean);
+// The last lines of a file without reading it whole (quotes.csv is tens of MB).
+const tail = (f, bytes = 1 << 18) => { const fd = fs.openSync(f, 'r'); try { const size = fs.fstatSync(fd).size; const n = Math.min(bytes, size); const b = Buffer.alloc(n); fs.readSync(fd, b, 0, n, size - n); const ls = b.toString('utf8').split('\n'); if (n < size) ls.shift(); return ls.filter(Boolean); } finally { fs.closeSync(fd); } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function quotes() {
-  const f = dir + 'quotes.csv'; const all = lines(f); const last = all[all.length - 1].split(',');
+  const f = dir + 'quotes.csv'; const all = tail(f); const last = all[all.length - 1].split(',');
   const lastT = Date.parse(last[1]) / 1000; const lastTicker = last[0];
   const seen = new Set(all.filter((l) => l.startsWith(lastTicker + ',')).map((l) => { const v = l.split(','); return v[0] + '|' + v[2]; }));
   let out;
-  try { out = execFileSync('journalctl', ['-u', 'kalshi-bot', '-o', 'short-unix', '--no-pager', '--since', '@' + Math.floor(lastT - 120)], { encoding: 'utf8', maxBuffer: 1 << 30 }); }
+  // grep keeps only the quote lines: after days without a run the whole journal does not fit in memory.
+  try { out = execFileSync('sh', ['-c', `journalctl -u kalshi-bot -o short-unix --no-pager --since @${Math.floor(lastT - 120)} | grep -F '[TICK]' || true`], { encoding: 'utf8', maxBuffer: 1 << 28 }); }
   catch (e) { return `quotes: journal unavailable (${String(e.message).split('\n')[0]})`; }
   const re = /^(\d+\.\d+) \S+ \S+ \[TICK\] (KXBTC15M-\S+) \| (\d+)s left \| spot ([\d.]+) vs strike ([\d.]+) .*\| yes (\d+)c\/(\d+)c/;
   const rows = [];
@@ -45,7 +48,7 @@ function closes() {
 }
 
 async function candles() {
-  const f = dir + 'candles.csv'; const all = lines(f); const lastC = +all[all.length - 1].split(',')[0];
+  const f = dir + 'candles.csv'; const all = tail(f, 1 << 12); const lastC = +all[all.length - 1].split(',')[0];
   const end = Math.floor(Date.now() / 1000 / 60) * 60; const rows = new Map(); let failed = 0;
   for (let t = lastC + 60; t < end; t += 300 * 60) {
     const e = Math.min(t + 300 * 60, end);

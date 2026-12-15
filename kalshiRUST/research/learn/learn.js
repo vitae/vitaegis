@@ -5,7 +5,7 @@ const fs = require('fs');
 const { spawnSync } = require('child_process');
 const dir = __dirname + '/';
 const DATA = process.env.KR_CALIB_DIR || '/var/lib/kalshirust';
-const tradeFiles = () => [DATA, DATA + '/archive'].flatMap((d) => { try { return fs.readdirSync(d).filter((x) => /^trades.*\.jsonl$/.test(x)).map((x) => d + '/' + x); } catch { return []; } });
+const tradeFiles = () => [DATA, DATA + '/archive'].flatMap((d) => { try { return fs.readdirSync(d).filter((x) => /^(\d{8}T\d{6}Z-)?trades.*\.jsonl$/.test(x)).map((x) => d + '/' + x); } catch { return []; } });
 const t0 = Date.now();
 const log = dir + 'learn.log';
 if (fs.existsSync(log) && fs.statSync(log).size > 1 << 20) fs.writeFileSync(log, fs.readFileSync(log, 'utf8').split('\n').slice(-300).join('\n'));

@@ -10,6 +10,17 @@
 const fs = require('fs');
 const dir = __dirname + '/';
 const csv = (f) => { const [h, ...rows] = fs.readFileSync(dir + f, 'utf8').trim().split('\n'); const k = h.split(','); return rows.map((r) => { const v = r.split(','); const o = {}; k.forEach((kk, i) => (o[kk] = v[i])); return o; }); };
+// One line at a time without holding the file: quotes.csv and features.json outgrew the box's memory cap read whole.
+function eachLine(f, fn) {
+  const fd = fs.openSync(f, 'r'); const buf = Buffer.allocUnsafe(1 << 20); let rest = ''; let n;
+  try {
+    while ((n = fs.readSync(fd, buf, 0, buf.length, null)) > 0) {
+      const parts = (rest + buf.toString('utf8', 0, n)).split('\n'); rest = parts.pop();
+      for (const l of parts) fn(l);
+    }
+    if (rest) fn(rest);
+  } finally { fs.closeSync(fd); }
+}
 const mean = (a) => a.reduce((s, x) => s + x, 0) / a.length;
 const std = (a) => { const m = mean(a); return Math.sqrt(mean(a.map((x) => (x - m) ** 2))); };
 function Phi(z) { const t = 1 / (1 + 0.2316419 * Math.abs(z)); const d = 0.3989423 * Math.exp(-z * z / 2); let p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274)))); return z > 0 ? 1 - p : p; }
@@ -41,13 +52,20 @@ function build() {
     if (official.has(r.ticker)) { lab.official++; if (official.get(r.ticker) !== mine) lab.disagree.push(r.ticker); won.set(r.ticker, official.get(r.ticker)); } else { lab.fallback++; won.set(r.ticker, mine); }
   }
   fs.writeFileSync(dir + 'labels.json', JSON.stringify(lab));
-  const quotes = [];
-  for (const q of csv('quotes.csv')) {
-    if (!won.has(q.ticker)) continue;
+  const quotes = []; let cols = null; const names = new Map();
+  const out = fs.openSync(dir + 'features.json.tmp', 'w'); let pending = [];
+  const flush = () => { if (pending.length) { fs.writeSync(out, pending.join('')); pending = []; } };
+  eachLine(dir + 'quotes.csv', (line) => {
+    if (!cols) { cols = line.split(','); return; }
+    if (!line) return;
+    const v = line.split(','); const q = {}; for (let i = 0; i < cols.length; i++) q[cols[i]] = v[i];
+    if (!won.has(q.ticker)) return;
+    if (!names.has(q.ticker)) names.set(q.ticker, q.ticker);
+    q.ticker = names.get(q.ticker);
     const t = Date.parse(q.created_at) / 1000; const spot = +q.spot, strike = +q.strike;
-    if (!(spot > 0 && strike > 0)) continue;
+    if (!(spot > 0 && strike > 0)) return;
     const minute = Math.floor(t / 60) * 60 - 60;
-    const s60 = series(minute, 61); if (!s60) continue;
+    const s60 = series(minute, 61); if (!s60) return;
     const closes = s60.map((c) => c.c);
     const ret = (k) => (spot / closes[closes.length - 1 - k] - 1) * 100;
     const lr = closes.slice(1).map((c, i) => Math.log(c / closes[i]));
@@ -62,11 +80,27 @@ function build() {
     const vw = s60.slice(-30); const vwap = vw.reduce((s, c) => s + c.c * c.v, 0) / Math.max(vw.reduce((s, c) => s + c.v, 0), 1e-9);
     const ema = (n) => { const k = 2 / (n + 1); let e = closes[0]; for (const c of closes) e = c * k + e * (1 - k); return e; };
     const open = lastCandle(closeTime(q.ticker) - 900);
-    quotes.push({ ticker: q.ticker, t, rem, spot, strike, ya: +q.yes_ask_cents, na: +q.no_ask_cents, yb: +q.yes_bid_cents, yesWon: won.get(q.ticker), train: closeTime(q.ticker) < SPLIT,
+    const row = { ticker: q.ticker, t, rem, spot, strike, ya: +q.yes_ask_cents, na: +q.no_ask_cents, yb: +q.yes_bid_cents, yesWon: won.get(q.ticker), train: closeTime(q.ticker) < SPLIT,
       d: d * 100, z, r1: ret(1), r3: ret(3), r5: ret(5), r15: ret(15), r30: ret(30), r60: ret(60), vol15: vol15 * 100, vol60: vol60 * 100, rangepos, streak, vwapdev: (spot / vwap - 1) * 100, ema: (ema(10) / ema(30) - 1) * 100,
-      nearHi15: (hi15 - spot) / spot * 100, nearLo15: (spot - lo15) / spot * 100, openMove: open ? (spot / open.o - 1) * 100 : null, hour: new Date(t * 1000).getUTCHours() });
-  }
-  fs.writeFileSync(dir + 'features.json', JSON.stringify(quotes));
+      nearHi15: (hi15 - spot) / spot * 100, nearLo15: (spot - lo15) / spot * 100, openMove: open ? (spot / open.o - 1) * 100 : null, hour: new Date(t * 1000).getUTCHours() };
+    pending.push((quotes.length ? ',\n' : '[\n') + JSON.stringify(row)); quotes.push(row);
+    if (pending.length >= 2000) flush();
+  });
+  // features.json stays one JSON array, written one quote a line so load() can read it back a line at a time.
+  pending.push(quotes.length ? '\n]\n' : '[]\n'); flush(); fs.closeSync(out);
+  fs.renameSync(dir + 'features.json.tmp', dir + 'features.json');
+  return quotes;
+}
+
+function readFeatures(fj) {
+  const quotes = []; const names = new Map();
+  eachLine(fj, (line) => {
+    if (line.length < 3) return;
+    if (line.startsWith('[{')) { for (const q of JSON.parse(line)) quotes.push(q); return; } // the old one-line file
+    const q = JSON.parse(line.endsWith(',') ? line.slice(0, -1) : line);
+    if (!names.has(q.ticker)) names.set(q.ticker, q.ticker);
+    q.ticker = names.get(q.ticker); quotes.push(q);
+  });
   return quotes;
 }
 
@@ -76,7 +110,7 @@ function load({ rebuild = false } = {}) {
   const fj = dir + 'features.json';
   const newest = Math.max(...['quotes.csv', 'closes.csv', 'candles.csv', 'results.csv'].filter((f) => fs.existsSync(dir + f)).map((f) => fs.statSync(dir + f).mtimeMs));
   const fresh = fs.existsSync(fj) && fs.statSync(fj).mtimeMs >= newest;
-  cache = !rebuild && fresh ? JSON.parse(fs.readFileSync(fj, 'utf8')) : build();
+  cache = !rebuild && fresh ? readFeatures(fj) : build();
   const cut = Date.now() / 1000 - RECENT_DAYS * 86400;
   for (const q of cache) q.recent = closeTime(q.ticker) >= cut;
   return cache;
