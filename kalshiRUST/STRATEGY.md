@@ -1357,3 +1357,6 @@ checked in enter() so one window can lose at most $40.
 
 ## Dec 15 06:51 UTC: paper bets $1,000
 Owner: "on paper bet $1000 every time". SIM_STAKE_DOLLARS 1000, paper daily stop 30000 (scaled x10). Paper bankroll stays $10,000. Real stakes unchanged.
+
+## Dec 15 06:56 UTC: real BTC bets $40
+Owner: "bet $40 with real money live". LIVE_STAKE_DOLLARS 40, capped at the balance; max 2 real bets a window.
