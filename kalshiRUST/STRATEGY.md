@@ -1380,3 +1380,4 @@ Dec 13 and 71% (42, -4c) after, vs 74% (+7c) and 76% (+10c). Buying at the 15-mi
 Owner chose "Skip choppy windows (paper)": paper learn buys stop once the window has 2 crosses (CHOPPY_MAX_CROSSES); real
 learn buys are unchanged and their note records "strike crossed N times" so the two legs can be compared after ~3 days.
 - Dec 15 07:47 UTC, owner: "make the next bet $50". LIVE_STAKE_DOLLARS 100 -> 50.
+- Dec 15 07:48 UTC, owner yes to one real bet per window: REAL_MAX_BETS_PER_WINDOW 2 -> 1 (stake stays $50).
