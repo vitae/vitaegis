@@ -1,8 +1,8 @@
-﻿use kalshi_btc_bot::{analytics, models, paper, scanner, settle, supa, vol};
+﻿use kalshi_btc_bot::{analytics, guard, models, paper, scanner, settle, supa, vol};
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::json;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 use std::{env, fs};
@@ -526,6 +526,8 @@ const STAKE_FRACTION_DEFAULT: f64 = 0.15;
 const TOTAL_LOSS_LIMIT_DEFAULT: f64 = 30.0;
 /// A live bot with less than this in the account waits for the deposit instead of trading paper.
 const MIN_LIVE_BALANCE: f64 = 5.0;
+/// A Kalshi socket that has said nothing this long is treated as dead (ticker, book and pings all count).
+const KALSHI_WS_SILENCE: Duration = Duration::from_secs(20);
 /// A live order's limit sits this far above the ask it was priced on. The signals are rises, so
 /// the ask keeps moving while the order is in flight: 7 of 7 live orders at the exact ask got no
 /// fill. The order still fills at the book's price, and paying 2c more keeps the rule positive.
@@ -1480,6 +1482,90 @@ const LIVE_FEE_ROOM: f64 = 0.94;
 
 fn live_flat_stake(balance: f64) -> f64 {
     LIVE_STAKE_DOLLARS.min(balance.max(0.0) * LIVE_FEE_ROOM)
+}
+
+/// Dec 15 audit: whole-balance bets have negative expected log growth even at the learning model's best record
+/// (87% at ~73c: -0.12 a bet), so one loss takes ~94% of the account. Dec 15 11:36 UTC, the owner: "Keep the bets at 50%
+/// of the max": each real bet is REAL_MAX_SHARE of the max bet (live_flat_stake), about 47% of the balance; growth stays
+/// positive while the rule wins about 80% or more at ~73c. REAL_SIZING=kelly instead sizes at quarter Kelly on the smaller
+/// of the model's chance and the Wilson lower bound of the rule's record, at most 10% of the balance (guard.rs);
+/// REAL_SIZING=max restores whole-balance bets.
+const REAL_PRIOR_RECORD: &[(&str, (usize, usize))] = &[("learn", (48, 55)), ("fitted", (91, 105)), ("chart", (56, 73))];
+const LOSS_PAUSE_WINDOWS: i64 = 3;
+const BASIS_ALLOW_DOLLARS: f64 = 10.0;
+/// Minimum cushion past the strike in one-minute-volatility sigmas of the time left, after BASIS_ALLOW_DOLLARS.
+/// Dec 11-15 record (real + paper, 50c+): fitted 0.5-0.75 won 9 of 12 (+11%), 0.75+ won 66 of 69 (+28%); learn showed
+/// no gain from a higher cushion (under 0.5 won 48 of 60, +31%), so it only has to be on its side of the strike.
+fn min_cushion_z(tag: &str) -> f64 {
+    match tag {
+        "fitted" => 0.75,
+        "chart" => 0.5,
+        _ => 0.0,
+    }
+}
+
+const REAL_MAX_SHARE: f64 = 0.5;
+
+fn real_stake(trades: &[paper::Trade], tag: &str, balance: f64, p_side: f64, price: f64) -> f64 {
+    match env::var("REAL_SIZING").as_deref() {
+        Ok("max") => return live_flat_stake(balance),
+        Ok("kelly") => {}
+        _ => return live_flat_stake(balance) * REAL_MAX_SHARE,
+    }
+    let rec = live_results(trades, tag);
+    let prior = REAL_PRIOR_RECORD.iter().find(|(r, _)| *r == tag).map_or((0, 0), |(_, p)| *p);
+    let p = guard::sizing_p(p_side, (rec.iter().filter(|w| **w).count(), rec.len()), prior);
+    guard::stake(balance, p, price, &guard::DEFAULT_SIZING)
+}
+
+/// Close time of the newest real bot loss, for the pause after a loss.
+fn last_real_loss_close(trades: &[paper::Trade]) -> Option<i64> {
+    trades.iter().filter(|t| t.live() && t.source == "bot" && t.pnl.map_or(false, |p| p < 0.0)).map(|t| t.close_ts).max()
+}
+
+/// Unix ms of the newest Coinbase price, for the feed check.
+static SPOT_AT_MS: AtomicI64 = AtomicI64::new(0);
+
+/// Every check a real order must pass before it is sent, or the reason it may not go.
+fn real_entry_problem(ctx: &Ctx, ticker: &str, tag: &str, strike: f64, close_ts: i64, spot: f64, side: Side, trades: &[paper::Trade]) -> Option<String> {
+    let now = chrono::Utc::now().timestamp();
+    if guard::loss_pause(last_real_loss_close(trades), now, LOSS_PAUSE_WINDOWS) {
+        return Some(format!("paused for {} windows after the last real loss", LOSS_PAUSE_WINDOWS));
+    }
+    let (book_age_ms, spread) = match ctx.quote.lock().unwrap().as_ref().filter(|q| q.ticker == ticker) {
+        Some(q) => (Some(q.at.elapsed().as_millis() as i64), q.yes_bid.zip(q.yes_ask).map(|(b, a)| a - b)),
+        None => (None, None),
+    };
+    let (brti_lag, basis, rolling, raw, as_of) = {
+        let b = ctx.brti.lock().unwrap();
+        ((b.as_of > 0).then(|| now - b.as_of), b.basis(), b.rolling.last().copied(), b.raw.clone(), b.as_of)
+    };
+    let spot_at = SPOT_AT_MS.load(Ordering::Relaxed);
+    let health = guard::FeedHealth {
+        spot_age_ms: (spot_at > 0).then(|| chrono::Utc::now().timestamp_millis() - spot_at),
+        book_age_ms,
+        brti_lag_secs: brti_lag,
+        spread,
+        basis: basis.map(|b| -b),
+    };
+    if let Some(p) = guard::feed_problem(&health, &guard::DEFAULT_FEED_LIMITS) {
+        return Some(format!("feed check: {}", p));
+    }
+    let sigma = {
+        let v = ctx.vol.lock().unwrap();
+        match (v.sigma_per_sec_over(now, 15, 10), v.sigma_per_sec(now)) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        }
+    };
+    let Some(sigma) = sigma else { return Some("no one-minute volatility yet".into()) };
+    let rem = (close_ts - now) as f64;
+    let yes = side == Side::Yes;
+    match guard::cushion_z(spot, strike, yes, rem, sigma, BASIS_ALLOW_DOLLARS) {
+        Some(z) if z >= min_cushion_z(tag) => {}
+        z => return Some(format!("cushion {} sigmas, needs {:.2}", z.map_or("n/a".into(), |z| format!("{:.2}", z)), min_cushion_z(tag))),
+    }
+    guard::final_minute_problem(rem, spot, strike, yes, rolling, &raw, as_of, close_ts, sigma * spot * 60f64.sqrt())
 }
 
 fn pullback_far_enough(secs_left: f64, z: Option<f64>) -> bool {
@@ -2605,11 +2691,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let (mut w, mut r) = stream.split();
                     let sub = json!({ "type": "subscribe", "product_ids": ["BTC-USD"], "channels": ["ticker"] });
                     if w.send(Message::Text(sub.to_string())).await.is_ok() {
-                        while let Some(Ok(Message::Text(txt))) = r.next().await {
+                        // A half-open socket used to freeze the price silently; 10 s without a message reconnects.
+                        while let Ok(Some(Ok(Message::Text(txt)))) = tokio::time::timeout(Duration::from_secs(10), r.next()).await {
                             if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
                                 let f = |k: &str| v[k].as_str().and_then(|s| s.parse::<f64>().ok());
                                 if let Some(p) = f("price") {
                                     let _ = spot_tx.send(p);
+                                    SPOT_AT_MS.store(chrono::Utc::now().timestamp_millis(), Ordering::Relaxed);
                                     {
                                         let mut vs = vol.lock().unwrap();
                                         let now = chrono::Utc::now().timestamp();
@@ -3230,11 +3318,16 @@ async fn run_window(
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut last_eval = Instant::now().checked_sub(EVAL_MIN_GAP).unwrap_or_else(Instant::now);
     let mut eval_owed = false;
+    let mut last_msg = Instant::now();
 
     loop {
+        if last_msg.elapsed() > KALSHI_WS_SILENCE {
+            return Err(format!("no Kalshi message for {} s: reconnecting", KALSHI_WS_SILENCE.as_secs()).into());
+        }
         let owed_at = tokio::time::Instant::from_std(last_eval + EVAL_MIN_GAP);
         let from_feed = tokio::select! {
             msg = read.next() => {
+                last_msg = Instant::now();
                 match msg {
                     None => break,
                     Some(Err(e)) => return Err(e.into()),
@@ -4160,7 +4253,24 @@ async fn enter(
         println!("[SIGNAL] {} | {} {} @ {:.1}c skipped: this window already bet {}", ticker, tag, edge.side.as_str().to_uppercase(), edge.price * 100.0, held.to_uppercase());
         return false;
     }
-    let dollars = if ctx.is_live() { live_flat_stake(*ctx.balance.lock().unwrap()) } else { dollars };
+    let dollars = if ctx.is_live() {
+        let b = ctx.book.lock().await;
+        if let Some(why) = real_entry_problem(ctx, ticker, tag, strike, close_ts, spot, edge.side, &b.trades) {
+            println!("[LIVE] {} {} {} @ {:.1}c skipped: {}", ticker, tag, edge.side.as_str().to_uppercase(), edge.price * 100.0, why);
+            if let Some(s) = &ctx.supa {
+                s.event(json!({ "kind": "skip", "mode": ctx.mode_label(), "live": true, "ticker": ticker, "message": format!("{} skipped: {}", tag, why) }));
+            }
+            return false;
+        }
+        let p_side = match edge.side { Side::Yes => p_yes, Side::No => 1.0 - p_yes };
+        real_stake(&b.trades, tag, *ctx.balance.lock().unwrap(), p_side, edge.price)
+    } else {
+        dollars
+    };
+    if ctx.is_live() && (dollars / edge.price).floor() < 1.0 {
+        println!("[LIVE] {} {} skipped: no stake at {:.0}c on the sizing chance", ticker, tag, edge.price * 100.0);
+        return false;
+    }
     if ctx.is_live() && ctx.maker.is_some() {
         return start_maker_entry(ctx, ticker, strike, close_ts, spot, p_yes, p_gbm, momentum, edge, dollars, title, tag, note);
     }

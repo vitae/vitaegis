@@ -2,6 +2,7 @@ pub mod analytics;
 pub mod combo;
 pub mod ext;
 pub mod gold;
+pub mod guard;
 pub mod learn;
 pub mod maker_loop;
 pub mod models;
