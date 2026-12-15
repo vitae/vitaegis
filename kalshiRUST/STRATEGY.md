@@ -1342,3 +1342,4 @@ On 150,000 synthetic quotes the rebuild peaks at 228 MB instead of 435 MB with i
 under the 300 MB heap cap where the old code died. Also `learn.js` now reads archived trade logs
 (`<stamp>-trades.jsonl`), which it skipped, so the 7-day trade table was only today's trades.
 - 06:17 UTC Dec 15: second real combo (06:15 window) bought at 6 min left at 81c vs legs 72c, SOL flipped, -$5. Owner: combo bets $1 (real and paper), and "yes do whatever you recommend" to: real buys only in the last 2 minutes (EARLY_CHECKS empty) and never above the legs asks multiplied (live_cap).
+- 06:32 UTC Dec 15 owner: "keep it at $20 and cancel combo bets, keep all combo bets on paper": COMBO_LIVE_RULES default empty (no real combos); BTC real $20 unchanged. COMBO_RESERVE_DOLLARS removed from VPS .env so exchange 1 stops pulling from the BTC exchange.

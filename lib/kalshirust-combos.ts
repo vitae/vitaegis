@@ -22,10 +22,10 @@ export type ComboRule =
   | 'best8_crypto';
 
 /** Combos bet with real money (COMBO_LIVE_RULES in combo.rs). */
-export const LIVE_RULES = new Set<string>(['big5']);
+export const LIVE_RULES = new Set<string>([]);
 
 export const COMBO_RULES: { rule: ComboRule; label: string; about: string }[] = [
-  { rule: 'big5', label: 'BTC ETH SOL XRP DOGE (real money)', about: '$1 real money when every leg is 80%+ sure and a maker quotes a fair price' },
+  { rule: 'big5', label: 'BTC ETH SOL XRP DOGE', about: 'The five most traded coins (paper; real money stopped Dec 15)' },
   { rule: 'big3', label: 'BTC SOL XRP', about: 'BTC, SOL and XRP' },
   { rule: 'btc_eth_metals', label: 'BTC ETH Gold Silver Platinum', about: 'Bitcoin, Ethereum and the three metals, when the metals are trading' },
   { rule: 'big4', label: 'ETH SOL XRP DOGE', about: 'The same coins without BTC' },

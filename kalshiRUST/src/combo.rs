@@ -389,7 +389,7 @@ pub fn hawaii_day_start(now: i64) -> i64 {
 
 impl Config {
     /// Off with COMBO_PAPER=false. COMBO_DECIDE_SECS (120), COMBO_STAKE_DOLLARS (1), COMBO_QUOTE_WAIT_MS (8000),
-    /// COMBO_MAX_P (0.90), COMBO_BACKFILL_DAYS (7, 0 = none). Real money: COMBO_LIVE_RULES (big5; "" or
+    /// COMBO_MAX_P (0.90), COMBO_BACKFILL_DAYS (7, 0 = none). Real money: COMBO_LIVE_RULES (none since Dec 15 06:32 UTC, owner: "keep all combo bets on paper"; e.g. big5; "" or
     /// COMBO_LIVE=false = paper only), COMBO_LIVE_DAILY_STOP_DOLLARS (25), COMBO_ACCEPT_SIDE (no).
     pub fn from_env() -> Option<Self> {
         let on = std::env::var("COMBO_PAPER").map(|v| !v.eq_ignore_ascii_case("false")).unwrap_or(true);
@@ -398,7 +398,7 @@ impl Config {
             live_rules: if std::env::var("COMBO_LIVE").map(|v| v.eq_ignore_ascii_case("false")).unwrap_or(false) {
                 HashSet::new()
             } else {
-                std::env::var("COMBO_LIVE_RULES").unwrap_or_else(|_| "big5".into()).split(',').map(|r| r.trim().to_string()).filter(|r| !r.is_empty()).collect()
+                std::env::var("COMBO_LIVE_RULES").unwrap_or_default().split(',').map(|r| r.trim().to_string()).filter(|r| !r.is_empty()).collect()
             },
             live_daily_stop: num("COMBO_LIVE_DAILY_STOP_DOLLARS", 25.0),
             live_min_leg_p: num("COMBO_LIVE_MIN_LEG_P", LIVE_MIN_LEG_P),
