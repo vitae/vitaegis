@@ -224,7 +224,8 @@ const GAP_LIVE: bool = true;
 const REAL_RULES: &[&str] = &["learn", "fitted", "chart"];
 const CHART_REAL_MAX_PRICE: f64 = 0.64;
 /// Dec 15 06:44 UTC (owner: "do what is best"): at most this many real bot bets a window, whatever the rule.
-const REAL_MAX_BETS_PER_WINDOW: usize = 2;
+/// Dec 15 07:48 UTC, the owner said yes to one real bet a window: 2 became 1.
+const REAL_MAX_BETS_PER_WINDOW: usize = 1;
 /// Dec 15 (owner: "can we increase that percentage of wins while maintaining optimal profit?"): fitted's real leg skips
 /// asks of 55c-64c. Research: 105 bets 87% +29%/$; without 55-64c 89 bets 90% +33%/$, better before and after Dec 12
 /// (71% -> 73%, 94% -> 98%). The research record keeps every buy.
