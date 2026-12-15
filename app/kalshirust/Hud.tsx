@@ -336,7 +336,7 @@ export default function Hud() {
               id="combos"
               index="06"
               title="Combos: BTC ETH SOL XRP DOGE on real money, the rest on paper"
-              note="Kept apart from the BTC windows. Two minutes before every close the bot takes each 15-minute crypto and metals market's favourite and bets $5 on paper on each combo. Real money only on BTC ETH SOL XRP DOGE, when every leg is 80%+ sure and a maker quotes a fair price (the bot checks at 10, 8, 6, 4 and 2 minutes left). Paper: BTC SOL XRP, BTC ETH Gold Silver Platinum, the best 8 (no BTC, oil or copper), ETH SOL XRP DOGE, the 7 coins ETH SOL XRP DOGE BNB HYPE ZEC, 7 coins + 1, ETH + BTC, Gold + Silver, ETH + DOGE + BNB, BTC + Gold and every leg at 90¢+. Oil is tracked on its own. Green legs landed, red legs missed."
+              note="Kept apart from the BTC windows. Two minutes before every close the bot takes each 15-minute crypto and metals market's favourite and bets $1 on paper on each combo. Real money ($1) only on BTC ETH SOL XRP DOGE, when every leg is 80%+ sure and a maker quotes a fair price (the bot checks at 2 minutes left and again from 60 to 20 seconds left, never above the legs' own price). Paper: BTC SOL XRP, BTC ETH Gold Silver Platinum, the best 8 (no BTC, oil or copper), ETH SOL XRP DOGE, the 7 coins ETH SOL XRP DOGE BNB HYPE ZEC, 7 coins + 1, ETH + BTC, Gold + Silver, ETH + DOGE + BNB, BTC + Gold and every leg at 90¢+. Oil is tracked on its own. Green legs landed, red legs missed."
             >
               <Combos />
             </Section>

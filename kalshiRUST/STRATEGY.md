@@ -1341,3 +1341,4 @@ JSON array, one quote a line), `refresh.js` reads only the tail of quotes.csv an
 On 150,000 synthetic quotes the rebuild peaks at 228 MB instead of 435 MB with identical scores; 400,000 quotes fit
 under the 300 MB heap cap where the old code died. Also `learn.js` now reads archived trade logs
 (`<stamp>-trades.jsonl`), which it skipped, so the 7-day trade table was only today's trades.
+- 06:17 UTC Dec 15: second real combo (06:15 window) bought at 6 min left at 81c vs legs 72c, SOL flipped, -$5. Owner: combo bets $1 (real and paper), and "yes do whatever you recommend" to: real buys only in the last 2 minutes (EARLY_CHECKS empty) and never above the legs asks multiplied (live_cap).

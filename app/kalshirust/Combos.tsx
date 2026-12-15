@@ -1,7 +1,7 @@
 'use client';
 
 // Paper combo bets on Kalshi's 15-minute crypto and metals markets, kept apart from the BTC windows above. The bot
-// picks every market's favourite 2 minutes before the close and records a $5 paper bet on each combo per window, priced
+// picks every market's favourite 2 minutes before the close and records a $1 paper bet on each combo per window, priced
 // by a real quote it never accepts. Each leg shows whether it landed, so a missed combo shows which legs missed.
 
 import { useEffect, useMemo, useState } from 'react';

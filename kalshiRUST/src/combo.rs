@@ -315,7 +315,7 @@ pub struct Config {
     pub quote_paper: bool,
     pub live_min_leg_p: f64,
     /// Dollars per real-money combo (COMBO_LIVE_STAKE_DOLLARS). Dec 15 01:23 UTC, the owner: "go live on this 5 leg
-    /// combo for $20 a bet"; 01:26 UTC: "change the 5 coin combo bet to $5 a bet".
+    /// combo for $20 a bet"; 01:26 UTC: "change the 5 coin combo bet to $5 a bet"; 06:16 UTC: "change the combo bets to $1".
     pub live_stake: f64,
     pub live_min_edge: f64,
     /// Last real-money try (COMBO_LATE_SECS, 0 = off): with this many seconds left the bot asks makers once more and
@@ -337,7 +337,9 @@ pub fn live_price_cap(picks: &[Pick], margin: f64, cap: f64) -> f64 {
 const LIFT: &[(i64, f64)] = &[(60, 1.087), (120, 1.11), (180, 1.10), (240, 1.18), (300, 1.22), (360, 1.46), (480, 1.66), (600, 2.25), (720, 2.85), (840, 3.84)];
 /// Seconds left at which the real-money combo asks makers for a quote before the usual decision (Dec 14, the owner:
 /// "have the bot decide when to buy the 8 leg combo for the most profit"). It buys at the first that is priced well.
-pub const EARLY_CHECKS: &[i64] = &[600, 480, 360, 240];
+/// Real-money checks before the 2-minute decision. None since Dec 15 06:17 UTC: both early real combos lost to a coin
+/// flipping late, one bought at 6 min left above the legs' price; the owner chose "only in the last 2 minutes".
+pub const EARLY_CHECKS: &[i64] = &[];
 /// Dec 15 01:15 UTC, the owner: "we want to make sure we win every time 5/5". Real money buys only when every leg's
 /// favourite is at least COMBO_LIVE_MIN_LEG_P. At 0.85, over 7 days at 2 minutes left, BTC ETH SOL XRP DOGE all landed
 /// in 94% of those windows (250 of 266) against 66% unfiltered; 01:22 UTC the owner: "make the filter actually 80%"
@@ -368,8 +370,9 @@ pub fn combo_chance(picks: &[Pick], secs_left: i64) -> f64 {
 
 /// The most a real-money combo pays at `secs_left`: its estimated chance less `edge` of profit, and the
 /// least-likely-leg cap.
+/// Never above the legs' asks multiplied either (owner, Dec 15 06:17 UTC: "never above the legs' price").
 pub fn live_cap(picks: &[Pick], secs_left: i64, edge: f64) -> f64 {
-    (combo_chance(picks, secs_left) / (1.0 + edge)).min(live_price_cap(picks, 0.01, 0.99))
+    (combo_chance(picks, secs_left) / (1.0 + edge)).min(live_price_cap(picks, 0.01, 0.99)).min(product(picks, |p| p.ask))
 }
 
 /// Why a real-money combo is too unsure to buy: a leg under `min_p`. None when every leg is sure enough.
@@ -385,13 +388,13 @@ pub fn hawaii_day_start(now: i64) -> i64 {
 }
 
 impl Config {
-    /// Off with COMBO_PAPER=false. COMBO_DECIDE_SECS (120), COMBO_STAKE_DOLLARS (5), COMBO_QUOTE_WAIT_MS (8000),
+    /// Off with COMBO_PAPER=false. COMBO_DECIDE_SECS (120), COMBO_STAKE_DOLLARS (1), COMBO_QUOTE_WAIT_MS (8000),
     /// COMBO_MAX_P (0.90), COMBO_BACKFILL_DAYS (7, 0 = none). Real money: COMBO_LIVE_RULES (big5; "" or
     /// COMBO_LIVE=false = paper only), COMBO_LIVE_DAILY_STOP_DOLLARS (25), COMBO_ACCEPT_SIDE (no).
     pub fn from_env() -> Option<Self> {
         let on = std::env::var("COMBO_PAPER").map(|v| !v.eq_ignore_ascii_case("false")).unwrap_or(true);
         let num = |k: &str, d: f64| std::env::var(k).ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(d);
-        on.then(|| Config { max_p: num("COMBO_MAX_P", MAX_P), decide_secs: num("COMBO_DECIDE_SECS", 120.0) as i64, stake: num("COMBO_STAKE_DOLLARS", 5.0), quote_wait_ms: num("COMBO_QUOTE_WAIT_MS", 8000.0) as u64, backfill_days: num("COMBO_BACKFILL_DAYS", 7.0) as i64,
+        on.then(|| Config { max_p: num("COMBO_MAX_P", MAX_P), decide_secs: num("COMBO_DECIDE_SECS", 120.0) as i64, stake: num("COMBO_STAKE_DOLLARS", 1.0), quote_wait_ms: num("COMBO_QUOTE_WAIT_MS", 8000.0) as u64, backfill_days: num("COMBO_BACKFILL_DAYS", 7.0) as i64,
             live_rules: if std::env::var("COMBO_LIVE").map(|v| v.eq_ignore_ascii_case("false")).unwrap_or(false) {
                 HashSet::new()
             } else {
@@ -399,7 +402,7 @@ impl Config {
             },
             live_daily_stop: num("COMBO_LIVE_DAILY_STOP_DOLLARS", 25.0),
             live_min_leg_p: num("COMBO_LIVE_MIN_LEG_P", LIVE_MIN_LEG_P),
-            live_stake: num("COMBO_LIVE_STAKE_DOLLARS", 5.0),
+            live_stake: num("COMBO_LIVE_STAKE_DOLLARS", 1.0),
             late_secs: num("COMBO_LATE_SECS", 60.0) as i64,
             late_until: num("COMBO_LATE_UNTIL_SECS", 20.0) as i64,
             live_floor: num("COMBO_LIVE_FLOOR", LIVE_FLOOR),
@@ -1236,6 +1239,14 @@ mod tests {
 
     fn pk(name: &str, side: &'static str, p: f64, ask: f64) -> Pick {
         Pick { name: name.into(), ticker: format!("T-{}", name), event: format!("E-{}", name), side, p, ask, strike: 1.0 }
+    }
+
+    #[test]
+    fn real_money_never_pays_above_the_legs() {
+        let legs = vec![pk("BTC", "no", 0.95, 0.96), pk("ETH", "no", 0.9, 0.91), pk("SOL", "no", 0.85, 0.86)];
+        let asks = 0.96 * 0.91 * 0.86;
+        assert!(live_cap(&legs, 360, 0.03) <= asks + 1e-9);
+        assert!(EARLY_CHECKS.is_empty());
     }
 
     #[test]
