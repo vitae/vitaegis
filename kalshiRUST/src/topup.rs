@@ -77,6 +77,13 @@ pub fn reserve_plan(reserve: f64, main: f64, combo: f64, btc: f64) -> (f64, f64)
     (from_main, if from_btc >= MIN_TRANSFER { from_btc } else { 0.0 })
 }
 
+/// With the sweep on and no combo reserve, exchange 1 is swept into exchange 2 too (Dec 15 06:39 UTC, the owner, combos on
+/// paper: "move all of our money into shard 2 from shard 0 and shard 1"). Dollars to move, or None.
+pub fn combo_sweep(sweep: bool, reserve: f64, combo: f64) -> Option<f64> {
+    let d = cents_down(combo);
+    (sweep && reserve <= 0.0 && d >= MIN_TRANSFER).then_some(d)
+}
+
 /// The dollars on one exchange from a GET /portfolio/balance response, if the breakdown lists it.
 pub fn exchange_balance(v: &Value, index: i64) -> Option<f64> {
     let b = v["balance_breakdown"].as_array()?.iter().find(|b| b["exchange_index"].as_i64() == Some(index))?;
@@ -161,7 +168,15 @@ mod tests {
     }
 
     #[test]
-    fn the_combo_reserve_comes_from_exchange_0_first_then_exchange_2_down_to_5_dollars() {
+    fn the_sweep_empties_exchange_1_only_without_a_combo_reserve() {
+        assert_eq!(combo_sweep(true, 0.0, 46.667), Some(46.66));
+        assert_eq!(combo_sweep(true, 25.0, 46.66), None);
+        assert_eq!(combo_sweep(false, 0.0, 46.66), None);
+        assert_eq!(combo_sweep(true, 0.0, 0.5), None);
+    }
+
+    #[test]
+        fn the_combo_reserve_comes_from_exchange_0_first_then_exchange_2_down_to_5_dollars() {
         assert_eq!(reserve_plan(25.0, 0.0, 0.0, 19.63), (0.0, 14.63));
         assert_eq!(reserve_plan(25.0, 100.0, 0.0, 19.63), (25.0, 0.0));
         assert_eq!(reserve_plan(25.0, 10.0, 0.0, 50.0), (10.0, 15.0));
