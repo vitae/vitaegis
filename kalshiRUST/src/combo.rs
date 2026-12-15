@@ -314,7 +314,7 @@ pub struct Config {
     pub quote_paper: bool,
     pub live_min_leg_p: f64,
     /// Dollars per real-money combo (COMBO_LIVE_STAKE_DOLLARS). Dec 15 01:23 UTC, the owner: "go live on this 5 leg
-    /// combo for $20 a bet".
+    /// combo for $20 a bet"; 01:26 UTC: "change the 5 coin combo bet to $5 a bet".
     pub live_stake: f64,
     pub live_min_edge: f64,
 }
@@ -392,7 +392,7 @@ impl Config {
             },
             live_daily_stop: num("COMBO_LIVE_DAILY_STOP_DOLLARS", 25.0),
             live_min_leg_p: num("COMBO_LIVE_MIN_LEG_P", LIVE_MIN_LEG_P),
-            live_stake: num("COMBO_LIVE_STAKE_DOLLARS", 20.0),
+            live_stake: num("COMBO_LIVE_STAKE_DOLLARS", 5.0),
             live_min_edge: num("COMBO_LIVE_MIN_EDGE", LIVE_MIN_EDGE),
             quote_paper: std::env::var("COMBO_QUOTE_PAPER").map(|v| v.eq_ignore_ascii_case("true")).unwrap_or(false),
             accept_side: std::env::var("COMBO_ACCEPT_SIDE").ok().filter(|s| s == "yes" || s == "no").unwrap_or_else(|| "no".into()) })
