@@ -1363,3 +1363,6 @@ Owner: "bet $40 with real money live". LIVE_STAKE_DOLLARS 40, capped at the bala
 
 ## Dec 15 07:00 UTC: real BTC bets $30
 Owner: "can we do $30 bets?". LIVE_STAKE_DOLLARS 30.
+
+## Dec 15 07:03 UTC: real BTC bets $50
+Owner: "bet $50 each time real money". LIVE_STAKE_DOLLARS 50, capped at balance, 2 real bets a window max.
