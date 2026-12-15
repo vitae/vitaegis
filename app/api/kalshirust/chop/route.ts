@@ -6,10 +6,11 @@ export const dynamic = 'force-dynamic';
 
 const TTL_MS = 60_000;
 const DAYS = 7;
+const SCORE_HOURS = 6;
 let cache: { at: number; body: unknown } | null = null;
 
 /** Calm vs choppy gauge: strike crosses per window over the last hour against the 7-day normal, and how the bot's
- * live bets and paper-account bets did under each label. Public, read only, cached 60 s. */
+ * live bets (manual bets excluded) and paper-account bets did under each label over the last SCORE_HOURS hours. Public, read only, cached 60 s. */
 export async function GET() {
   const headers = { 'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=120' };
   if (cache && Date.now() - cache.at < TTL_MS) return NextResponse.json(cache.body, { headers });
@@ -32,13 +33,14 @@ export async function GET() {
     if (!data || data.length < 1000) break;
   }
 
+  const scoreSince = new Date(Date.now() - SCORE_HOURS * 3_600_000).toISOString();
   const bets: ChopBet[] = [];
   for (let from = 0; ; from += 1000) {
     const { data, error } = await db
       .from('kalshirust_events')
       .select('close_time, source, client_order_id, pnl_cents, cost_cents')
       .eq('kind', 'settle')
-      .gte('created_at', since)
+      .gte('created_at', scoreSince)
       .or('source.eq.bot,client_order_id.like.sim-%')
       .not('pnl_cents', 'is', null)
       .order('created_at', { ascending: true })
@@ -57,7 +59,7 @@ export async function GET() {
     if (!data || data.length < 1000) break;
   }
 
-  const body = { asOf: new Date().toISOString(), days: DAYS, ...chopSummary(windows, bets, Date.now()) };
+  const body = { asOf: new Date().toISOString(), days: DAYS, scoreHours: SCORE_HOURS, ...chopSummary(windows, bets, Date.now()) };
   cache = { at: Date.now(), body };
   return NextResponse.json(body, { headers });
 }

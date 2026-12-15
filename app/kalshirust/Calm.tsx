@@ -17,7 +17,7 @@ const LABEL_TONE: Record<ChopLabel, string> = {
 const LABEL_TEXT: Record<ChopLabel, string> = { calm: 'Calm', normal: 'Normal', choppy: 'Choppy' };
 
 export default function Calm() {
-  const [data, setData] = useState<(ChopSummary & { asOf: string; days: number }) | null>(null);
+  const [data, setData] = useState<(ChopSummary & { asOf: string; days: number; scoreHours: number }) | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -84,9 +84,9 @@ export default function Calm() {
       </div>
 
       <div>
-        <SubHead>How the bot&apos;s bets did under each label (last {data.days} days)</SubHead>
+        <SubHead>How the bot&apos;s bets did under each label (last {data.scoreHours} hours)</SubHead>
         <p className="mt-1 text-xs text-white/60">
-          Each bet takes the label of the hour before its window. This is the check on whether calm stretches really are
+          Each bet takes the label of the hour before its window. Manual bets are left out. This is the check on whether calm stretches really are
           easier to call; so far they have not been.
         </p>
         <div className="mt-3 overflow-x-auto">
