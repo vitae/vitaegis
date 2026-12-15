@@ -226,6 +226,17 @@ const CHART_REAL_MAX_PRICE: f64 = 0.64;
 /// Dec 15 06:44 UTC (owner: "do what is best"): at most this many real bot bets a window, whatever the rule.
 /// Dec 15 07:48 UTC, the owner said yes to one real bet a window: 2 became 1.
 const REAL_MAX_BETS_PER_WINDOW: usize = 1;
+/// Dec 15 08:25 UTC, owner card "Fitted's 2nd buy only, max $40": a second real bet is allowed only when the window's one real
+/// bet is fitted and fitted buys again (side is held by the window lock). Fitted research repeat buys won 32 of 32, Dec 9-15.
+const FITTED_REAL_MAX_BUYS: usize = 2;
+
+fn real_slot_open(held_ids: &[String], tag: &str) -> bool {
+    let held = held_ids.len();
+    if held < REAL_MAX_BETS_PER_WINDOW {
+        return true;
+    }
+    tag == "fitted" && held < FITTED_REAL_MAX_BUYS && held_ids.iter().all(|id| id.starts_with("fitted-"))
+}
 /// Dec 15 (owner: "can we increase that percentage of wins while maintaining optimal profit?"): fitted's real leg skips
 /// asks of 55c-64c. Research: 105 bets 87% +29%/$; without 55-64c 89 bets 90% +33%/$, better before and after Dec 12
 /// (71% -> 73%, 94% -> 98%). The research record keeps every buy.
@@ -4080,8 +4091,9 @@ async fn enter(
         return false;
     }
     if ctx.is_live() {
-        let held = { let b = ctx.book.lock().await; b.trades.iter().filter(|t| t.live() && t.source == "bot" && t.ticker == ticker).count() };
-        if held >= REAL_MAX_BETS_PER_WINDOW {
+        let held_ids: Vec<String> = { let b = ctx.book.lock().await; b.trades.iter().filter(|t| t.live() && t.source == "bot" && t.ticker == ticker).map(|t| t.client_order_id.clone()).collect() };
+        let held = held_ids.len();
+        if !real_slot_open(&held_ids, tag) {
             println!("[LIVE] {} {} signal skipped: {} real bets already this window", ticker, tag, held);
             return false;
         }
@@ -5560,6 +5572,17 @@ mod tests {
         assert!((live_flat_stake(250.0) - 20.0).abs() < 1e-9);
         assert!((live_flat_stake(3.5) - 3.5).abs() < 1e-9);
         assert!(live_flat_stake(-1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn only_fitted_may_add_a_second_real_bet_after_its_own() {
+        let f = vec!["fitted-KXBTC15M-26DEC150300-00-1".to_string()];
+        let l = vec!["learn-KXBTC15M-26DEC150300-00-1".to_string()];
+        assert!(real_slot_open(&[], "learn") && real_slot_open(&[], "fitted"));
+        assert!(real_slot_open(&f, "fitted"));
+        assert!(!real_slot_open(&f, "learn") && !real_slot_open(&l, "fitted") && !real_slot_open(&l, "learn"));
+        let ff = vec![f[0].clone(), f[0].clone()];
+        assert!(!real_slot_open(&ff, "fitted"));
     }
 
     #[test]
