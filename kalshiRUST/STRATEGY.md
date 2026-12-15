@@ -1369,3 +1369,5 @@ Owner: "bet $50 each time real money". LIVE_STAKE_DOLLARS 50, capped at balance,
 
 ## Dec 15 07:20 UTC: daily stop counts losses from the day high
 Owner: "stop after losing $100". .env DAILY_LOSS_LIMIT_DOLLARS 100 (07:15 restart); daily_stopped now also trips when today's bot P&L is $100 below its best point of the UTC day (live_drawdown_today).
+
+- Dec 15 07:29 UTC, owner: "change our bets to $100". LIVE_STAKE_DOLLARS 50 -> 100 (real money, capped at balance). Owner typed "restart" after being told it means real-money $100 bets.
