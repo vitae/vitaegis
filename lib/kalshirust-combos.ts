@@ -4,6 +4,7 @@
  * multiplied when no maker quoted), and once every leg settles, each leg's result. No combo order is ever placed. */
 
 export type ComboRule =
+  | 'big3'
   | 'big5'
   | 'big4'
   | 'alt7'
@@ -20,10 +21,11 @@ export type ComboRule =
   | 'best8_crypto';
 
 /** Combos bet with real money (COMBO_LIVE_RULES in combo.rs). */
-export const LIVE_RULES = new Set<string>(['big5']);
+export const LIVE_RULES = new Set<string>(['big3']);
 
 export const COMBO_RULES: { rule: ComboRule; label: string; about: string }[] = [
-  { rule: 'big5', label: 'BTC ETH SOL XRP DOGE (real money)', about: 'The only 15-minute coins Kalshi makers have priced in a combo: $5 real money when a maker quotes a fair price' },
+  { rule: 'big3', label: 'BTC SOL XRP (real money)', about: 'BTC, SOL and XRP: $5 real money when a maker quotes a fair price' },
+  { rule: 'big5', label: 'BTC ETH SOL XRP DOGE', about: 'The only 15-minute coins Kalshi makers have priced in a combo' },
   { rule: 'big4', label: 'ETH SOL XRP DOGE', about: 'The same coins without BTC' },
   { rule: 'best8_mixed', label: 'Best 8', about: 'The 8 markets called right most often over 7 days, no BTC, oil or copper' },
   { rule: 'alt7', label: '7 coins', about: 'ETH SOL XRP DOGE BNB HYPE ZEC' },
@@ -336,6 +338,8 @@ export function combosOf(all: PickRow[], order: string[], maxP = 0.9): [string, 
   const ranked = [...window].sort((a, b) => pos(a.name) - pos(b.name));
   const noOil = (p: PickRow) => !OIL.includes(p.name);
   const out: [string, PickRow[]][] = [];
+  const big3 = named(['BTC', 'SOL', 'XRP']);
+  if (big3) out.push(['big3', big3]);
   const big5 = named(['BTC', 'ETH', 'SOL', 'XRP', 'DOGE']);
   if (big5) out.push(['big5', big5]);
   const alt = named(ALT7);

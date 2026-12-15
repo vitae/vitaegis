@@ -1,9 +1,9 @@
 //! Combo (parlay) bets on Kalshi's 15-minute crypto and metals markets. Dec 14, the owner first asked for paper
-//! combos ("run them on paper first before going live with it"), then real money on one $5 combo (big5 since Dec 15). Every POLL_SECS the open window of every 15-minute series is read and written to
+//! combos ("run them on paper first before going live with it"), then real money on one $5 combo (big3, BTC SOL XRP, since Dec 15 01:13 UTC). Every POLL_SECS the open window of every 15-minute series is read and written to
 //! `kalshirust_markets_2s`. DECIDE_SECS before the close each market's favourite is taken, saved to
 //! `kalshirust_combo_picks` (so markets are ranked by how often they are called right) and the combos are built.
 //! Each combo is priced by a real request for quote: the bot creates the combo market and asks Kalshi's makers for
-//! quotes. For the real-money combo (COMBO_LIVE_RULES, big5) it accepts the cheapest quote when it is below the least
+//! quotes. For the real-money combo (COMBO_LIVE_RULES, big3) it accepts the cheapest quote when it is below the least
 //! likely leg's chance, within a daily loss stop; every other request is deleted without accepting. When no maker
 //! quotes, the paper price is the legs' asks multiplied. Results land in `kalshirust_combos` once every leg settles.
 
@@ -148,6 +148,8 @@ pub const NEVER_IN_COMBOS: &[&str] = &["COPPER"];
 /// The only 15-minute coins any Kalshi maker has priced in a combo (Dec 15 check of 3,000 combo markets: one traded,
 /// BTC ETH SOL XRP DOGE). big5 is those five, big4 the same without BTC.
 pub const BIG5: &[&str] = &["BTC", "ETH", "SOL", "XRP", "DOGE"];
+/// Dec 15 01:13 UTC, the owner: "remove ETH and DOGE since they keep getting guessed wrong". The real-money combo.
+pub const BIG3: &[&str] = &["BTC", "SOL", "XRP"];
 
 /// The combos of one window, the real-money one first so a shared quote is taken by it. Dec 15 01:02 UTC, the owner
 /// chose real money on big5 (BTC ETH SOL XRP DOGE, the only 15-minute set a maker has priced); best8_mixed went back
@@ -164,6 +166,9 @@ pub fn build_combos(picks: &[Pick], max_p: f64, stats: &HashMap<String, (u32, u3
     let by = |n: &str| picks.iter().find(|p| p.name == n).cloned();
     let named = |names: &[&str]| names.iter().map(|n| by(n)).collect::<Option<Vec<Pick>>>();
     let order = ranked(picks, stats);
+    if let Some(c) = named(BIG3) {
+        out.push(("big3", c));
+    }
     if let Some(c) = named(BIG5) {
         out.push(("big5", c));
     }
@@ -356,7 +361,7 @@ pub fn hawaii_day_start(now: i64) -> i64 {
 
 impl Config {
     /// Off with COMBO_PAPER=false. COMBO_DECIDE_SECS (120), COMBO_STAKE_DOLLARS (5), COMBO_QUOTE_WAIT_MS (8000),
-    /// COMBO_MAX_P (0.90), COMBO_BACKFILL_DAYS (7, 0 = none). Real money: COMBO_LIVE_RULES (big5; "" or
+    /// COMBO_MAX_P (0.90), COMBO_BACKFILL_DAYS (7, 0 = none). Real money: COMBO_LIVE_RULES (big3; "" or
     /// COMBO_LIVE=false = paper only), COMBO_LIVE_DAILY_STOP_DOLLARS (25), COMBO_ACCEPT_SIDE (no).
     pub fn from_env() -> Option<Self> {
         let on = std::env::var("COMBO_PAPER").map(|v| !v.eq_ignore_ascii_case("false")).unwrap_or(true);
@@ -365,7 +370,7 @@ impl Config {
             live_rules: if std::env::var("COMBO_LIVE").map(|v| v.eq_ignore_ascii_case("false")).unwrap_or(false) {
                 HashSet::new()
             } else {
-                std::env::var("COMBO_LIVE_RULES").unwrap_or_else(|_| "big5".into()).split(',').map(|r| r.trim().to_string()).filter(|r| !r.is_empty()).collect()
+                std::env::var("COMBO_LIVE_RULES").unwrap_or_else(|_| "big3".into()).split(',').map(|r| r.trim().to_string()).filter(|r| !r.is_empty()).collect()
             },
             live_daily_stop: num("COMBO_LIVE_DAILY_STOP_DOLLARS", 25.0),
             quote_paper: std::env::var("COMBO_QUOTE_PAPER").map(|v| v.eq_ignore_ascii_case("true")).unwrap_or(false),
@@ -1109,7 +1114,8 @@ mod tests {
         let none = HashMap::new();
         let c = build_combos(&picks, MAX_P, &none, &commodities());
         let names_of = |r: &str| c.iter().find(|(x, _)| *x == r).map(|(_, p)| p.iter().map(|p| p.name.clone()).collect::<Vec<_>>());
-        assert_eq!(c[0].0, "big5", "the real-money combo is priced first");
+        assert_eq!(c[0].0, "big3", "the real-money combo is priced first");
+        assert_eq!(names_of("big3").unwrap(), vec!["BTC", "SOL", "XRP"]);
         assert_eq!(names_of("big5").unwrap(), vec!["BTC", "ETH", "SOL", "XRP", "DOGE"]);
         assert_eq!(names_of("big4").unwrap(), vec!["ETH", "SOL", "XRP", "DOGE"]);
         assert_eq!(names_of("alt7").unwrap(), vec!["ETH", "SOL", "XRP", "DOGE", "BNB", "HYPE", "ZEC"]);

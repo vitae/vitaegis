@@ -78,7 +78,7 @@ describe('combo bets', () => {
   });
 
   it('marks a real-money bet and works out what the prices say it should make', () => {
-    const b = betOf(row({ live: true, rule: 'big5' }));
+    const b = betOf(row({ live: true, rule: 'big3' }));
     expect(b.live).toBe(true);
     expect(b.expected).toBeCloseTo(0.56 * 8.33 - (8.33 * 0.6 + 0.09), 2);
     expect(betOf(row({})).live).toBe(false);
@@ -112,6 +112,7 @@ describe('market picks', () => {
     expect(c.get('eth_doge_bnb')?.map((p) => p.name)).toEqual(['ETH', 'DOGE', 'BNB']);
     expect(c.get('best8_mixed')).toHaveLength(8);
     expect(c.get('big5')?.map((p) => p.name)).toEqual(['BTC', 'ETH', 'SOL', 'XRP', 'DOGE']);
+    expect(c.get('big3')?.map((p) => p.name)).toEqual(['BTC', 'SOL', 'XRP']);
     expect(c.get('best8_mixed')?.some((p) => p.name === 'BTC')).toBe(false);
     expect([...c.values()].flat().some((p) => p.name === 'BRENT')).toBe(false);
     const { replay, windows } = replayCombos(picks, marketsFromPicks(picks));
