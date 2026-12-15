@@ -5,6 +5,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import type { Combo, Leg, NflBoard } from '@/lib/kalshirust-nfl';
+import NflTracker from './NflTracker';
 import { hst, pct, Stat, SubHead, Td, Th } from './ui';
 
 const POLL_MS = 5 * 60_000;
@@ -223,6 +224,13 @@ export default function Nfl() {
             )}
           </div>
         )}
+      </div>
+
+      <div>
+        <SubHead>Tracker: big trades as they happen, and how every pick did</SubHead>
+        <div className="mt-3">
+          <NflTracker />
+        </div>
       </div>
 
       <p className="max-w-3xl text-xs leading-relaxed text-white/50">

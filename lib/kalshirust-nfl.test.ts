@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  bigNflTrade,
+  calibration,
   comboLadder,
+  followProfit,
+  followRecord,
   gameForEvent,
   gameLegs,
   homeWinChance,
@@ -153,5 +157,43 @@ describe('comboLadder', () => {
   it('keeps the surest threshold per player stat and skips players ruled out', () => {
     const ladder = comboLadder([leg('a', 0.85, 0.8), leg('a', 0.7, 0.5), leg('b', 0.8, 0.7), leg('c', 0.9, 0.5, { injury: 'Out' })]);
     expect(ladder[0].legs.map((l) => l.p)).toEqual([0.85, 0.8]);
+  });
+});
+
+describe('tracker helpers', () => {
+  const trade = (ticker: string, side: 'yes' | 'no', yes: string, count: string) => ({
+    trade_id: 't',
+    ticker,
+    created_time: '2026-12-15T02:32:03Z',
+    taker_side: side,
+    yes_price_dollars: yes,
+    no_price_dollars: (1 - Number(yes)).toFixed(4),
+    count_fp: count,
+  });
+  it('keeps big NFL trades priced at what the taker paid', () => {
+    expect(bigNflTrade(trade('KXNFLGAME-26DEC14PITJAC-PIT', 'no', '0.1600', '400'))).toMatchObject({ side: 'no', price: 0.84, notional: 336 });
+    expect(bigNflTrade(trade('KXNFLGAME-26DEC14PITJAC-PIT', 'yes', '0.1600', '400'))).toBeNull();
+    expect(bigNflTrade(trade('KXBTC15M-X', 'yes', '0.5', '10000'))).toBeNull();
+  });
+  it('scores paper copies per $1', () => {
+    expect(followProfit('yes', 0.25, 'yes')).toBeCloseTo(3);
+    expect(followProfit('no', 0.8, 'yes')).toBe(-1);
+    const r = followRecord([
+      { side: 'yes', price: 0.5, result: 'yes' },
+      { side: 'no', price: 0.5, result: 'yes' },
+      { side: 'yes', price: 0.5, result: null },
+    ]);
+    expect(r).toMatchObject({ settled: 2, won: 1, avgPrice: 0.5, perDollar: 0 });
+  });
+  it('bins ratings against what landed', () => {
+    const bins = calibration([
+      { p: 0.85, result: 'yes' },
+      { p: 0.82, result: 'no' },
+      { p: 0.1, result: 'no' },
+      { p: 0.5, result: null },
+    ]);
+    expect(bins[4]).toMatchObject({ n: 2, landed: 0.5 });
+    expect(bins[0]).toMatchObject({ n: 1, landed: 0 });
+    expect(bins[2].n).toBe(0);
   });
 });

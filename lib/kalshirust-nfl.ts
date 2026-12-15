@@ -417,6 +417,8 @@ export type NflBoard = {
   rated: number;
   value: number;
   legs: Leg[];
+  /** Every rated leg, every threshold: saved by the tracker, left out of the public response. */
+  allLegs?: Leg[];
   ladder: Combo[];
   byGame: Record<string, Combo[]>;
   dataThrough: number | null;
@@ -461,8 +463,76 @@ export function nflBoard(args: {
     rated: best.length,
     value: best.filter((l) => l.edge >= COMBO_MIN_EDGE).length,
     legs: best.slice(0, 300),
+    allLegs: all,
     ladder: comboLadder(all),
     byGame,
     dataThrough,
   };
+}
+
+/** Large trades worth recording from Kalshi's public trade feed: at least this many dollars paid by the taker. */
+export const BIG_TRADE_DOLLARS = 250;
+
+export type KTrade = {
+  trade_id: string;
+  ticker: string;
+  created_time: string;
+  taker_side: 'yes' | 'no';
+  yes_price_dollars: string;
+  no_price_dollars: string;
+  count_fp: string;
+};
+
+export type TradeRow = {
+  trade_id: string;
+  ticker: string;
+  title?: string | null;
+  ts: string;
+  side: string;
+  price: number;
+  contracts: number;
+  notional: number;
+  result?: string | null;
+};
+
+/** An NFL trade as the taker made it (side and price paid), or null when it isn't NFL or isn't big. */
+export function bigNflTrade(t: KTrade, min = BIG_TRADE_DOLLARS): TradeRow | null {
+  if (!t.ticker.startsWith('KXNFL')) return null;
+  const price = Number(t.taker_side === 'yes' ? t.yes_price_dollars : t.no_price_dollars);
+  const contracts = Number(t.count_fp);
+  const notional = price * contracts;
+  if (!Number.isFinite(notional) || notional < min) return null;
+  return { trade_id: t.trade_id, ticker: t.ticker, ts: t.created_time, side: t.taker_side, price, contracts, notional };
+}
+
+/** Profit per $1 of following a bet bought at `price` on `side`, once the market settled to `result`. */
+export const followProfit = (side: string, price: number, result: string) =>
+  side === result ? (1 - price) / price : -1;
+
+export type FollowRecord = { settled: number; won: number; avgPrice: number | null; perDollar: number | null };
+
+export function followRecord(rows: { side: string; price: number; result?: string | null }[]): FollowRecord {
+  const done = rows.filter((r) => r.result === 'yes' || r.result === 'no');
+  if (!done.length) return { settled: 0, won: 0, avgPrice: null, perDollar: null };
+  return {
+    settled: done.length,
+    won: done.filter((r) => r.side === r.result).length,
+    avgPrice: done.reduce((a, r) => a + r.price, 0) / done.length,
+    perDollar: done.reduce((a, r) => a + followProfit(r.side, r.price, r.result!), 0) / done.length,
+  };
+}
+
+/** How our ratings did: legs grouped by the stats chance we gave them, against how often they landed. */
+export function calibration(rows: { p: number; result?: string | null }[]) {
+  const bins = [0, 0.2, 0.4, 0.6, 0.8, 1.01];
+  return bins.slice(0, -1).map((lo, i) => {
+    const inBin = rows.filter((r) => (r.result === 'yes' || r.result === 'no') && r.p >= lo && r.p < bins[i + 1]);
+    return {
+      from: lo,
+      to: Math.min(1, bins[i + 1]),
+      n: inBin.length,
+      rated: inBin.length ? inBin.reduce((a, r) => a + r.p, 0) / inBin.length : null,
+      landed: inBin.length ? inBin.filter((r) => r.result === 'yes').length / inBin.length : null,
+    };
+  });
 }
