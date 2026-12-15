@@ -313,6 +313,9 @@ pub struct Config {
     /// allows 5,000 a week, which the real-money combo's checks need.
     pub quote_paper: bool,
     pub live_min_leg_p: f64,
+    /// Dollars per real-money combo (COMBO_LIVE_STAKE_DOLLARS). Dec 15 01:23 UTC, the owner: "go live on this 5 leg
+    /// combo for $20 a bet".
+    pub live_stake: f64,
     pub live_min_edge: f64,
 }
 
@@ -389,6 +392,7 @@ impl Config {
             },
             live_daily_stop: num("COMBO_LIVE_DAILY_STOP_DOLLARS", 25.0),
             live_min_leg_p: num("COMBO_LIVE_MIN_LEG_P", LIVE_MIN_LEG_P),
+            live_stake: num("COMBO_LIVE_STAKE_DOLLARS", 20.0),
             live_min_edge: num("COMBO_LIVE_MIN_EDGE", LIVE_MIN_EDGE),
             quote_paper: std::env::var("COMBO_QUOTE_PAPER").map(|v| v.eq_ignore_ascii_case("true")).unwrap_or(false),
             accept_side: std::env::var("COMBO_ACCEPT_SIDE").ok().filter(|s| s == "yes" || s == "no").unwrap_or_else(|| "no".into()) })
@@ -483,7 +487,8 @@ async fn quote(api: &Api, cs: &[Collection], picks: &[Pick], cfg: &Config, live:
         }
     };
     out.combo_ticker = Some(ticker.clone());
-    let body = json!({ "market_ticker": ticker, "rest_remainder": false, "target_cost_dollars": format!("{:.2}", cfg.stake) });
+    let stake = if live.is_some() { cfg.live_stake } else { cfg.stake };
+    let body = json!({ "market_ticker": ticker, "rest_remainder": false, "target_cost_dollars": format!("{:.2}", stake) });
     let rfq = match api.signed(reqwest::Method::POST, "/communications/rfqs", Some(&body)).await {
         Ok(v) => v["id"].as_str().map(|s| s.to_string()),
         Err(e) => {
@@ -809,8 +814,8 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
     let mut live_rules: Vec<&String> = cfg.live_rules.iter().collect();
     live_rules.sort();
     println!(
-        "[COMBO] Combos on: ${:.2} each, decided {}s before the close. REAL MONEY on {} (accept side {}, daily stop ${:.0}); the rest paper",
-        cfg.stake, cfg.decide_secs, if live_rules.is_empty() { "none".to_string() } else { live_rules.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ") }, cfg.accept_side, cfg.live_daily_stop
+        "[COMBO] Combos on: ${:.2} each on paper, decided {}s before the close. REAL MONEY ${:.2} on {} (accept side {}, daily stop ${:.0}, every leg {:.0}%+); the rest paper",
+        cfg.stake, cfg.decide_secs, cfg.live_stake, if live_rules.is_empty() { "none".to_string() } else { live_rules.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ") }, cfg.accept_side, cfg.live_daily_stop, cfg.live_min_leg_p * 100.0
     );
     let mut series = series_list(&api).await;
     let mut series_at = chrono::Utc::now().timestamp();
@@ -901,7 +906,7 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
                     live_pnl = 0.0;
                 }
                 let open_cost: f64 = owed.iter().filter(|p| p.live).map(|p| p.contracts * p.price + p.fee).sum();
-                let blocked = live_off.clone().map(|w| format!("real money off: {}", w)).or_else(|| ((-live_pnl).max(0.0) + open_cost + cfg.stake > cfg.live_daily_stop).then(|| "daily stop".to_string()));
+                let blocked = live_off.clone().map(|w| format!("real money off: {}", w)).or_else(|| ((-live_pnl).max(0.0) + open_cost + cfg.live_stake > cfg.live_daily_stop).then(|| "daily stop".to_string()));
                 let picks: Vec<Pick> = series.iter().filter_map(|s| legs.get(&s.name)).filter(|l| l.close_ts == close).filter_map(favourite).collect();
                 let commodities: HashSet<String> = series.iter().filter(|s| s.commodity).map(|s| s.name.clone()).collect();
                 if stats.is_empty() {
@@ -928,7 +933,7 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
                                 live_off = Some(format!("the {} fill came back as NO, check COMBO_ACCEPT_SIDE", rule));
                                 eprintln!("[COMBO] REAL MONEY STOPPED: accepting side {} bought NO", cfg.accept_side);
                             }
-                            if let Some((row, pending)) = combo_row(rule, &q, combo.len(), now, close, left, cfg.stake, fill, "") {
+                            if let Some((row, pending)) = combo_row(rule, &q, combo.len(), now, close, left, cfg.live_stake, fill, "") {
                                 append(&row);
                                 if let Some(s) = &supa {
                                     if let Err(e) = s.insert_into(COMBOS_TABLE, &[row], false).await {
@@ -988,7 +993,7 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
                         } else if let Some(why) = &live_off {
                             live_note = format!("real money off: {}", why);
                             None
-                        } else if (-live_pnl).max(0.0) + open_cost + cfg.stake > cfg.live_daily_stop {
+                        } else if (-live_pnl).max(0.0) + open_cost + cfg.live_stake > cfg.live_daily_stop {
                             live_note = format!("real money: daily stop (${:.2} lost today, ${:.2} open, stop ${:.0})", (-live_pnl).max(0.0), open_cost, cfg.live_daily_stop);
                             None
                         } else if let Some(why) = too_unsure(&combo, cfg.live_min_leg_p) {
@@ -1010,7 +1015,7 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
                             eprintln!("[COMBO] REAL MONEY STOPPED: accepting side {} bought NO on {}", cfg.accept_side, q.combo_ticker.clone().unwrap_or_default());
                         }
                     }
-                    if let Some((row, pending)) = combo_row(rule, q, combo.len(), now, close, left, cfg.stake, fill, &live_note) {
+                    if let Some((row, pending)) = combo_row(rule, q, combo.len(), now, close, left, if cfg.live_rules.contains(rule) { cfg.live_stake } else { cfg.stake }, fill, &live_note) {
                         append(&row);
                         if let Some(s) = &supa {
                             if let Err(e) = s.insert_into(COMBOS_TABLE, &[row], false).await {
