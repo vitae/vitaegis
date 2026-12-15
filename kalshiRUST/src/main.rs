@@ -280,6 +280,7 @@ fn learn_far(spot: f64, strike: f64, z: Option<f64>) -> bool {
 const CHOPPY_BAND_DOLLARS: f64 = 10.0;
 /// Dec 15 (owner chose "Yes, paper trial of 60c floor"): paper learning-model buys need an ask of 60c or more. Learn buys
 /// at 50-59c won 3 of 6 (-14c per $1) before Dec 13 and 8 of 25 (-15c) after. Real buys keep LEARN_MIN_PRICE.
+/// 11:52 UTC, the owner: "Yes both on real money": real learn buys also need 60c+ and skip windows with 2+ crosses.
 const LEARN_PAPER_MIN_PRICE: f64 = 0.60;
 const CHOPPY_MAX_CROSSES: u32 = 2;
 
@@ -3800,9 +3801,9 @@ async fn run_window(
                         }
                     }
                     let live_try = if learn_live_buys == 0 { learn_live_tries < LEARN_LIVE_TRIES } else { learn_live_buys < LEARN_LIVE_MAX_BUYS };
-                    if live_try && now - learn_live_last >= LEARN_REBUY_GAP_SECS && leg_on(ctx, false) && (LEARN_BET_MIN_SECS_LEFT..=LEARN_BET_MAX_SECS_LEFT).contains(&rem) {
+                    if live_try && strike_crosses < CHOPPY_MAX_CROSSES && now - learn_live_last >= LEARN_REBUY_GAP_SECS && leg_on(ctx, false) && (LEARN_BET_MIN_SECS_LEFT..=LEARN_BET_MAX_SECS_LEFT).contains(&rem) {
                         let held = window_side;
-                        if let Some(edge) = learn_entry(p, bid, ask).filter(|_| learn_far(spot, strike, learn_z)).filter(|e| learn_live_buys == 0 || (held == Some(e.side.as_str()) && learn_net_edge(p, e) >= learn_live_best + LEARN_REBUY_STEP - 1e-9)) {
+                        if let Some(edge) = learn_entry(p, bid, ask).filter(|e| learn_far(spot, strike, learn_z) && e.price >= LEARN_PAPER_MIN_PRICE - 1e-9).filter(|e| learn_live_buys == 0 || (held == Some(e.side.as_str()) && learn_net_edge(p, e) >= learn_live_best + LEARN_REBUY_STEP - 1e-9)) {
                             let net = learn_net_edge(p, &edge);
                             let balance = *ctx.balance.lock().unwrap();
                             let dollars = live_stake(LEARN_LIVE_STAKE_DOLLARS.min(mode.max_order_dollars), true, ctx.stake_fraction, balance);
