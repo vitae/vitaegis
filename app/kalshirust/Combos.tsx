@@ -85,11 +85,24 @@ export default function Combos() {
   );
 
   if (!board) return <p className="text-sm text-white/60">{error || 'Loading…'}</p>;
+  const liveBets = board.bets.filter((b) => b.live);
   const shownRules = COMBO_RULES.filter((r) => !r.label.includes('retired') || board.rules.some((x) => x.rule === r.rule));
 
   return (
     <div className="space-y-8">
       {error && <p className="text-sm text-vitae-red">{error}</p>}
+
+      <div className={`rounded-md border px-3 py-2 text-sm ${liveBets.length ? 'border-vitae-green/50 text-vitae-green' : 'border-white/15 text-white/70'}`}>
+        {liveBets.length ? (
+          <>
+            Real money combo bets made: {liveBets.length}. Last: {ruleLabel(liveBets[0].rule)} at {hst(liveBets[0].placedAt, true)},{' '}
+            {usd(liveBets[0].stake)}
+            {liveBets[0].won == null ? ', open' : liveBets[0].won ? `, won ${signedUsd(liveBets[0].pnl)}` : `, lost ${signedUsd(liveBets[0].pnl)}`}.
+          </>
+        ) : (
+          <>No real money combo bet made yet: the bot only buys when a Kalshi maker quotes a fair price. Real-money bets show here and in green below.</>
+        )}
+      </div>
 
       <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
         {shownRules.map(({ rule: r, label, about }) => {
@@ -100,7 +113,7 @@ export default function Combos() {
               label={label}
               value={rec && rec.settled ? `${rec.won} of ${rec.settled}` : '—'}
               toneClass={
-                rec && rec.settled ? (rec.won === rec.settled ? 'text-vitae-green' : 'text-white') : LIVE_RULES.has(r) ? 'text-vitae-magenta' : 'text-white/60'
+                rec && rec.settled ? (rec.won === rec.settled ? 'text-vitae-green' : 'text-white') : LIVE_RULES.has(r) ? 'text-vitae-green' : 'text-white/60'
               }
               sub={
                 rec
@@ -165,9 +178,13 @@ export default function Combos() {
                       {b.secsLeft != null && <span className="block text-white/60">{b.secsLeft}s left</span>}
                     </Td>
                     <Td>{hst(b.closeAt)}</Td>
-                    <Td className={b.live ? 'text-vitae-magenta' : 'text-vitae-cyan'}>
+                    <Td className={b.live ? 'font-semibold text-vitae-green' : 'text-vitae-cyan'}>
                       {ruleLabel(b.rule)}
-                      {b.live && <span className="ml-1 rounded border border-vitae-magenta/60 px-1 text-[10px]">REAL $</span>}
+                      {b.live ? (
+                        <span className="mt-0.5 block text-[10px] uppercase tracking-[0.12em]">Real money bet made</span>
+                      ) : (
+                        <span className="mt-0.5 block text-[10px] text-white/50">paper</span>
+                      )}
                     </Td>
                     <Td className="whitespace-normal">
                       <div className="flex min-w-[16rem] flex-wrap gap-1">
