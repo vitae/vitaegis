@@ -1324,3 +1324,6 @@ legs unchanged pending the owner's word on paper. Real-money combos (separate pa
 Owner 05:08 UTC: "Make each bet $10 on the 15 minute Bitcoin window". LIVE_STAKE_DOLLARS 10 (learning model only, capped at
 balance). Combo stakes and paper $100 unchanged.
 - 05:35 UTC Dec 15: first real combo (05:30 window) bought at 41.4c while legs said 92.8c; XRP flipped, -$5. Owner: "do whatever is best for most profit and accurate wins with no losses". Added last check before accepting: re-read legs; every leg still our side and 80%+, quote under the cap from fresh legs, and not under 80% of fresh legs ask product (COMBO_LIVE_FLOOR 0.80).
+
+## Dec 15 05:42 UTC: real BTC bets $20
+Owner: "set bet to $20 for btc 15 min". LIVE_STAKE_DOLLARS 20 (learning model only, capped at balance).
