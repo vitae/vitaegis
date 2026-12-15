@@ -4,6 +4,7 @@
  * multiplied when no maker quoted), and once every leg settles, each leg's result. No combo order is ever placed. */
 
 export type ComboRule =
+  | 'btc_eth_metals'
   | 'big3'
   | 'big5'
   | 'big4'
@@ -21,11 +22,12 @@ export type ComboRule =
   | 'best8_crypto';
 
 /** Combos bet with real money (COMBO_LIVE_RULES in combo.rs). */
-export const LIVE_RULES = new Set<string>(['big3']);
+export const LIVE_RULES = new Set<string>(['big5']);
 
 export const COMBO_RULES: { rule: ComboRule; label: string; about: string }[] = [
-  { rule: 'big3', label: 'BTC SOL XRP (real money)', about: 'BTC, SOL and XRP: $5 real money when a maker quotes a fair price' },
-  { rule: 'big5', label: 'BTC ETH SOL XRP DOGE', about: 'The only 15-minute coins Kalshi makers have priced in a combo' },
+  { rule: 'big5', label: 'BTC ETH SOL XRP DOGE (real money)', about: '$5 real money when every leg is 85%+ sure and a maker quotes a fair price' },
+  { rule: 'big3', label: 'BTC SOL XRP', about: 'BTC, SOL and XRP' },
+  { rule: 'btc_eth_metals', label: 'BTC ETH Gold Silver Platinum', about: 'Bitcoin, Ethereum and the three metals, when the metals are trading' },
   { rule: 'big4', label: 'ETH SOL XRP DOGE', about: 'The same coins without BTC' },
   { rule: 'best8_mixed', label: 'Best 8', about: 'The 8 markets called right most often over 7 days, no BTC, oil or copper' },
   { rule: 'alt7', label: '7 coins', about: 'ETH SOL XRP DOGE BNB HYPE ZEC' },
@@ -350,6 +352,7 @@ export function combosOf(all: PickRow[], order: string[], maxP = 0.9): [string, 
   }
   for (const [rule, names] of [
     ['big4', ['ETH', 'SOL', 'XRP', 'DOGE']],
+    ['btc_eth_metals', ['BTC', 'ETH', 'GOLD', 'SILVER', 'PLATINUM']],
     ['btc_eth', ['ETH', 'BTC']],
     ['gold_silver', ['GOLD', 'SILVER']],
     ['eth_doge_bnb', ['ETH', 'DOGE', 'BNB']],

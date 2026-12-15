@@ -1304,3 +1304,8 @@ Real rules: learning model (0.45+ sigma, 79c max), gap, pullback, sure. Rebuy of
 Owner: "Remove the underdog". LEARN_MIN_PRICE 0.20 -> 0.50, so learn buys (paper and real) and rebuys take only the
 side asking 50-79c. Underdog learn buys Dec 11-14 won 3 of 12 on paper (-26% on stake) and 3 of 9 real (-54%); the
 $30 / 0.45 sigma filters meant they were only bought with BTC far behind the strike.
+- Dec 15 01:02-01:16 UTC: real-money combo = big5 (BTC ETH SOL XRP DOGE), the only 15-minute set a Kalshi maker has
+  priced (one trade, 248 @ 1.5c). Owner: "we want to make sure we win every time 5/5": real money only when every leg's
+  favourite is 85%+ (COMBO_LIVE_MIN_LEG_P); 7 days at 2 min left: all 5 landed 250 of 266 such windows (94%) at ~93c
+  legs price, vs 448 of 674 (66%) at 63c unfiltered. Edge asked 3% (COMBO_LIVE_MIN_EDGE). Paper adds big3 (BTC SOL XRP),
+  big4 (no BTC) and btc_eth_metals (BTC ETH GOLD SILVER PLATINUM).

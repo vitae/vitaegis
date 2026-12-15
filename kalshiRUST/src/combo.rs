@@ -1,9 +1,9 @@
 //! Combo (parlay) bets on Kalshi's 15-minute crypto and metals markets. Dec 14, the owner first asked for paper
-//! combos ("run them on paper first before going live with it"), then real money on one $5 combo (big3, BTC SOL XRP, since Dec 15 01:13 UTC). Every POLL_SECS the open window of every 15-minute series is read and written to
+//! combos ("run them on paper first before going live with it"), then real money on one $5 combo (big5, BTC ETH SOL XRP DOGE, since Dec 15). Every POLL_SECS the open window of every 15-minute series is read and written to
 //! `kalshirust_markets_2s`. DECIDE_SECS before the close each market's favourite is taken, saved to
 //! `kalshirust_combo_picks` (so markets are ranked by how often they are called right) and the combos are built.
 //! Each combo is priced by a real request for quote: the bot creates the combo market and asks Kalshi's makers for
-//! quotes. For the real-money combo (COMBO_LIVE_RULES, big3) it accepts the cheapest quote when it is below the least
+//! quotes. For the real-money combo (COMBO_LIVE_RULES, big5) it accepts the cheapest quote when it is below the least
 //! likely leg's chance, within a daily loss stop; every other request is deleted without accepting. When no maker
 //! quotes, the paper price is the legs' asks multiplied. Results land in `kalshirust_combos` once every leg settles.
 
@@ -148,7 +148,8 @@ pub const NEVER_IN_COMBOS: &[&str] = &["COPPER"];
 /// The only 15-minute coins any Kalshi maker has priced in a combo (Dec 15 check of 3,000 combo markets: one traded,
 /// BTC ETH SOL XRP DOGE). big5 is those five, big4 the same without BTC.
 pub const BIG5: &[&str] = &["BTC", "ETH", "SOL", "XRP", "DOGE"];
-/// Dec 15 01:13 UTC, the owner: "remove ETH and DOGE since they keep getting guessed wrong". The real-money combo.
+/// Dec 15 01:13 UTC, the owner: "remove ETH and DOGE since they keep getting guessed wrong"; two minutes later "put ETH
+/// and DOGE back in". BTC SOL XRP stays as a paper combo.
 pub const BIG3: &[&str] = &["BTC", "SOL", "XRP"];
 
 /// The combos of one window, the real-money one first so a shared quote is taken by it. Dec 15 01:02 UTC, the owner
@@ -157,7 +158,8 @@ pub const BIG3: &[&str] = &["BTC", "SOL", "XRP"];
 /// "select the 8 easiest ... bet $5 real money on that combo ... the only 2 live bets should be our btc 15 minute window
 /// for $20 bets and our 8 best leg combo", then "remove btc from the 8 combo bets"): best8_mixed, the 8 crypto or
 /// metals markets other than BTC called right most often over 7 days. Paper: alt7 (ETH SOL XRP DOGE BNB HYPE ZEC), alt8 (alt7 plus the easiest other market), ETH + BTC,
-/// GOLD + SILVER, ETH + DOGE + BNB, BTC + GOLD, and "max" (every leg whose favourite is `max_p` or better). Oil joins no combo; its picks are only tracked. A combo needs
+/// GOLD + SILVER, ETH + DOGE + BNB, BTC + GOLD, BTC ETH GOLD SILVER PLATINUM (Dec 15 01:16 UTC), and "max" (every
+/// leg whose favourite is `max_p` or better). Oil joins no combo; its picks are only tracked. A combo needs
 /// every leg it names to be open.
 pub fn build_combos(picks: &[Pick], max_p: f64, stats: &HashMap<String, (u32, u32)>, _commodities: &HashSet<String>) -> Vec<(&'static str, Vec<Pick>)> {
     let mut out = Vec::new();
@@ -166,11 +168,11 @@ pub fn build_combos(picks: &[Pick], max_p: f64, stats: &HashMap<String, (u32, u3
     let by = |n: &str| picks.iter().find(|p| p.name == n).cloned();
     let named = |names: &[&str]| names.iter().map(|n| by(n)).collect::<Option<Vec<Pick>>>();
     let order = ranked(picks, stats);
-    if let Some(c) = named(BIG3) {
-        out.push(("big3", c));
-    }
     if let Some(c) = named(BIG5) {
         out.push(("big5", c));
+    }
+    if let Some(c) = named(BIG3) {
+        out.push(("big3", c));
     }
     let mixed: Vec<Pick> = order.iter().filter(|p| p.name != "BTC" && !OIL.contains(&p.name.as_str())).take(BEST_N).cloned().collect();
     if mixed.len() >= 2 {
@@ -183,7 +185,7 @@ pub fn build_combos(picks: &[Pick], max_p: f64, stats: &HashMap<String, (u32, u3
         }
         out.push(("alt8", c));
     }
-    for (rule, names) in [("big4", &BIG5[1..]), ("btc_eth", &["ETH", "BTC"][..]), ("gold_silver", &["GOLD", "SILVER"][..]), ("eth_doge_bnb", &["ETH", "DOGE", "BNB"][..]), ("btc_gold", &["BTC", "GOLD"][..])] {
+    for (rule, names) in [("big4", &BIG5[1..]), ("btc_eth_metals", &["BTC", "ETH", "GOLD", "SILVER", "PLATINUM"][..]), ("btc_eth", &["ETH", "BTC"][..]), ("gold_silver", &["GOLD", "SILVER"][..]), ("eth_doge_bnb", &["ETH", "DOGE", "BNB"][..]), ("btc_gold", &["BTC", "GOLD"][..])] {
         if let Some(c) = named(names) {
             out.push((rule, c));
         }
@@ -310,6 +312,8 @@ pub struct Config {
     /// Ask makers to quote paper combos too (COMBO_QUOTE_PAPER, off): each quote creates a combo market, and Kalshi
     /// allows 5,000 a week, which the real-money combo's checks need.
     pub quote_paper: bool,
+    pub live_min_leg_p: f64,
+    pub live_min_edge: f64,
 }
 
 /// The highest price a real-money combo pays: below its least likely leg (every leg must land, so the combo can't be
@@ -324,8 +328,12 @@ const LIFT: &[(i64, f64)] = &[(60, 1.087), (120, 1.11), (180, 1.10), (240, 1.18)
 /// Seconds left at which the real-money combo asks makers for a quote before the usual decision (Dec 14, the owner:
 /// "have the bot decide when to buy the 8 leg combo for the most profit"). It buys at the first that is priced well.
 pub const EARLY_CHECKS: &[i64] = &[600, 480, 360, 240];
-/// Expected profit a real-money combo needs: its estimated chance at least this much over the price.
-pub const LIVE_MIN_EDGE: f64 = 0.10;
+/// Dec 15 01:15 UTC, the owner: "we want to make sure we win every time 5/5". Real money buys only when every leg's
+/// favourite is at least COMBO_LIVE_MIN_LEG_P (0.85): over 7 days at 2 minutes left, BTC ETH SOL XRP DOGE all landed in
+/// 94% of those windows (250 of 266) against 66% unfiltered. The price then sits near the chance, so the edge asked is
+/// small: COMBO_LIVE_MIN_EDGE (0.03).
+pub const LIVE_MIN_LEG_P: f64 = 0.85;
+pub const LIVE_MIN_EDGE: f64 = 0.03;
 
 pub fn lift(secs_left: i64) -> f64 {
     let (first, last) = (LIFT[0], LIFT[LIFT.len() - 1]);
@@ -347,10 +355,16 @@ pub fn combo_chance(picks: &[Pick], secs_left: i64) -> f64 {
     (product(picks, |p| p.p) * (1.0 + (lift(secs_left) - 1.0) * 0.5)).min(min_p)
 }
 
-/// The most a real-money combo pays at `secs_left`: its estimated chance less LIVE_MIN_EDGE of profit, and the
+/// The most a real-money combo pays at `secs_left`: its estimated chance less `edge` of profit, and the
 /// least-likely-leg cap.
-pub fn live_cap(picks: &[Pick], secs_left: i64) -> f64 {
-    (combo_chance(picks, secs_left) / (1.0 + LIVE_MIN_EDGE)).min(live_price_cap(picks, 0.02, 0.97))
+pub fn live_cap(picks: &[Pick], secs_left: i64, edge: f64) -> f64 {
+    (combo_chance(picks, secs_left) / (1.0 + edge)).min(live_price_cap(picks, 0.01, 0.99))
+}
+
+/// Why a real-money combo is too unsure to buy: a leg under `min_p`. None when every leg is sure enough.
+pub fn too_unsure(picks: &[Pick], min_p: f64) -> Option<String> {
+    let weakest = picks.iter().min_by(|a, b| a.p.partial_cmp(&b.p).unwrap_or(std::cmp::Ordering::Equal))?;
+    (weakest.p < min_p).then(|| format!("real money: {} only {:.0}% sure, every leg needs {:.0}%", weakest.name, weakest.p * 100.0, min_p * 100.0))
 }
 
 /// Start of today in Hawaii (UTC-10), as a Unix time.
@@ -361,7 +375,7 @@ pub fn hawaii_day_start(now: i64) -> i64 {
 
 impl Config {
     /// Off with COMBO_PAPER=false. COMBO_DECIDE_SECS (120), COMBO_STAKE_DOLLARS (5), COMBO_QUOTE_WAIT_MS (8000),
-    /// COMBO_MAX_P (0.90), COMBO_BACKFILL_DAYS (7, 0 = none). Real money: COMBO_LIVE_RULES (big3; "" or
+    /// COMBO_MAX_P (0.90), COMBO_BACKFILL_DAYS (7, 0 = none). Real money: COMBO_LIVE_RULES (big5; "" or
     /// COMBO_LIVE=false = paper only), COMBO_LIVE_DAILY_STOP_DOLLARS (25), COMBO_ACCEPT_SIDE (no).
     pub fn from_env() -> Option<Self> {
         let on = std::env::var("COMBO_PAPER").map(|v| !v.eq_ignore_ascii_case("false")).unwrap_or(true);
@@ -370,9 +384,11 @@ impl Config {
             live_rules: if std::env::var("COMBO_LIVE").map(|v| v.eq_ignore_ascii_case("false")).unwrap_or(false) {
                 HashSet::new()
             } else {
-                std::env::var("COMBO_LIVE_RULES").unwrap_or_else(|_| "big3".into()).split(',').map(|r| r.trim().to_string()).filter(|r| !r.is_empty()).collect()
+                std::env::var("COMBO_LIVE_RULES").unwrap_or_else(|_| "big5".into()).split(',').map(|r| r.trim().to_string()).filter(|r| !r.is_empty()).collect()
             },
             live_daily_stop: num("COMBO_LIVE_DAILY_STOP_DOLLARS", 25.0),
+            live_min_leg_p: num("COMBO_LIVE_MIN_LEG_P", LIVE_MIN_LEG_P),
+            live_min_edge: num("COMBO_LIVE_MIN_EDGE", LIVE_MIN_EDGE),
             quote_paper: std::env::var("COMBO_QUOTE_PAPER").map(|v| v.eq_ignore_ascii_case("true")).unwrap_or(false),
             accept_side: std::env::var("COMBO_ACCEPT_SIDE").ok().filter(|s| s == "yes" || s == "no").unwrap_or_else(|| "no".into()) })
     }
@@ -893,13 +909,14 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
                     }
                 }
                 let best = build_combos(&picks, cfg.max_p, &stats, &commodities).into_iter().find(|(r, _)| cfg.live_rules.contains(*r));
+                let blocked = blocked.or_else(|| best.as_ref().and_then(|(_, c)| too_unsure(c, cfg.live_min_leg_p)));
                 match (best, blocked) {
                     (_, Some(why)) => println!("[COMBO] real-money check {}s left: {}", left, why),
                     (None, _) => println!("[COMBO] real-money check {}s left: its legs are not all open", left),
                     (Some((rule, combo)), None) => {
                         let events: Vec<String> = combo.iter().map(|p| p.event.clone()).collect();
                         let cs = collections(&api, &events).await;
-                        let cap = live_cap(&combo, left);
+                        let cap = live_cap(&combo, left, cfg.live_min_edge);
                         let q = quote(&api, &cs, &combo, &cfg, Some(LiveAsk { max_price: cap })).await;
                         let fill = q.fill.as_ref();
                         println!("[COMBO] {} check {}s left ({} legs, legs ask {:.3}, est. chance {:.3}, pays up to {:.3}): {}", rule, left, q.picks.len(), product(&q.picks, |p| p.ask), combo_chance(&q.picks, left), cap, if q.note.is_empty() { "-" } else { &q.note });
@@ -973,8 +990,11 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
                         } else if (-live_pnl).max(0.0) + open_cost + cfg.stake > cfg.live_daily_stop {
                             live_note = format!("real money: daily stop (${:.2} lost today, ${:.2} open, stop ${:.0})", (-live_pnl).max(0.0), open_cost, cfg.live_daily_stop);
                             None
+                        } else if let Some(why) = too_unsure(&combo, cfg.live_min_leg_p) {
+                            live_note = why;
+                            None
                         } else {
-                            Some(LiveAsk { max_price: live_cap(&combo, left) })
+                            Some(LiveAsk { max_price: live_cap(&combo, left, cfg.live_min_edge) })
                         };
                         let q = quote(&api, &cs, &combo, &cfg, live).await;
                         priced.insert(key.clone(), q);
@@ -1114,8 +1134,13 @@ mod tests {
         let none = HashMap::new();
         let c = build_combos(&picks, MAX_P, &none, &commodities());
         let names_of = |r: &str| c.iter().find(|(x, _)| *x == r).map(|(_, p)| p.iter().map(|p| p.name.clone()).collect::<Vec<_>>());
-        assert_eq!(c[0].0, "big3", "the real-money combo is priced first");
+        assert_eq!(c[0].0, "big5", "the real-money combo is priced first");
         assert_eq!(names_of("big3").unwrap(), vec!["BTC", "SOL", "XRP"]);
+        assert!(names_of("btc_eth_metals").is_none(), "no platinum open: no BTC ETH metals combo");
+        let mut with_pt = picks.clone();
+        with_pt.push(favourite(&leg("PLATINUM", 0.7, 0.72)).unwrap());
+        let c2 = build_combos(&with_pt, MAX_P, &none, &commodities());
+        assert_eq!(c2.iter().find(|(r, _)| *r == "btc_eth_metals").unwrap().1.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), vec!["BTC", "ETH", "GOLD", "SILVER", "PLATINUM"]);
         assert_eq!(names_of("big5").unwrap(), vec!["BTC", "ETH", "SOL", "XRP", "DOGE"]);
         assert_eq!(names_of("big4").unwrap(), vec!["ETH", "SOL", "XRP", "DOGE"]);
         assert_eq!(names_of("alt7").unwrap(), vec!["ETH", "SOL", "XRP", "DOGE", "BNB", "HYPE", "ZEC"]);
@@ -1187,17 +1212,20 @@ mod tests {
     }
 
     #[test]
-    fn the_bot_pays_less_for_a_combo_the_less_sure_it_is_and_wants_ten_percent_profit() {
+    fn the_bot_pays_less_for_a_combo_the_less_sure_it_is_and_buys_only_sure_legs() {
         assert!((lift(120) - 1.11).abs() < 1e-9 && (lift(30) - 1.087).abs() < 1e-9 && (lift(900) - 3.84).abs() < 1e-9);
         assert!((lift(540) - (1.66 + (2.25 - 1.66) * 0.5)).abs() < 1e-9);
         let picks: Vec<Pick> = (0..8).map(|i| favourite(&leg(&format!("C{}", i), 0.90, 0.92)).unwrap()).collect();
         let mid = 0.91f64.powi(8);
         assert!((combo_chance(&picks, 120) - mid * 1.055).abs() < 1e-9);
-        assert!((live_cap(&picks, 120) - mid * 1.055 / 1.10).abs() < 1e-9);
-        assert!(live_cap(&picks, 600) > live_cap(&picks, 120), "same legs, more lift earlier");
+        assert!((live_cap(&picks, 120, 0.10) - mid * 1.055 / 1.10).abs() < 1e-9);
+        assert!(live_cap(&picks, 600, 0.10) > live_cap(&picks, 120, 0.10), "same legs, more lift earlier");
         let sure: Vec<Pick> = (0..2).map(|i| favourite(&leg(&format!("S{}", i), 0.97, 0.99)).unwrap()).collect();
         assert!(combo_chance(&sure, 840) <= 0.98 + 1e-9, "never above the least likely leg");
-        assert!(live_cap(&sure, 840) <= 0.96 + 1e-9);
+        assert!(live_cap(&sure, 840, 0.03) <= 0.97 + 1e-9);
+        assert!(too_unsure(&sure, LIVE_MIN_LEG_P).is_none());
+        let shaky = vec![sure[0].clone(), favourite(&leg("ETH", 0.80, 0.82)).unwrap()];
+        assert!(too_unsure(&shaky, LIVE_MIN_LEG_P).unwrap().contains("ETH only 81% sure"));
     }
 
     #[test]
