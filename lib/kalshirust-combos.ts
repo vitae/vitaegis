@@ -4,6 +4,8 @@
  * multiplied when no maker quoted), and once every leg settles, each leg's result. No combo order is ever placed. */
 
 export type ComboRule =
+  | 'big5'
+  | 'big4'
   | 'alt7'
   | 'alt8'
   | 'btc_eth'
@@ -18,10 +20,12 @@ export type ComboRule =
   | 'best8_crypto';
 
 /** Combos bet with real money (COMBO_LIVE_RULES in combo.rs). */
-export const LIVE_RULES = new Set<string>(['best8_mixed']);
+export const LIVE_RULES = new Set<string>(['big5']);
 
 export const COMBO_RULES: { rule: ComboRule; label: string; about: string }[] = [
-  { rule: 'best8_mixed', label: 'Best 8 (real money)', about: 'The 8 markets called right most often over 7 days, no BTC or oil: $5 real money when a maker quotes a fair price' },
+  { rule: 'big5', label: 'BTC ETH SOL XRP DOGE (real money)', about: 'The only 15-minute coins Kalshi makers have priced in a combo: $5 real money when a maker quotes a fair price' },
+  { rule: 'big4', label: 'ETH SOL XRP DOGE', about: 'The same coins without BTC' },
+  { rule: 'best8_mixed', label: 'Best 8', about: 'The 8 markets called right most often over 7 days, no BTC, oil or copper' },
   { rule: 'alt7', label: '7 coins', about: 'ETH SOL XRP DOGE BNB HYPE ZEC' },
   { rule: 'alt8', label: '7 coins + 1', about: 'The 7 coins plus the market called right most often that is not BTC or oil' },
   { rule: 'btc_eth', label: 'ETH + BTC', about: 'Ethereum and Bitcoin, each on its favourite side' },
@@ -332,6 +336,8 @@ export function combosOf(all: PickRow[], order: string[], maxP = 0.9): [string, 
   const ranked = [...window].sort((a, b) => pos(a.name) - pos(b.name));
   const noOil = (p: PickRow) => !OIL.includes(p.name);
   const out: [string, PickRow[]][] = [];
+  const big5 = named(['BTC', 'ETH', 'SOL', 'XRP', 'DOGE']);
+  if (big5) out.push(['big5', big5]);
   const alt = named(ALT7);
   if (alt) {
     out.push(['alt7', alt]);
@@ -339,6 +345,7 @@ export function combosOf(all: PickRow[], order: string[], maxP = 0.9): [string, 
     out.push(['alt8', eighth ? [...alt, eighth] : alt]);
   }
   for (const [rule, names] of [
+    ['big4', ['ETH', 'SOL', 'XRP', 'DOGE']],
     ['btc_eth', ['ETH', 'BTC']],
     ['gold_silver', ['GOLD', 'SILVER']],
     ['eth_doge_bnb', ['ETH', 'DOGE', 'BNB']],

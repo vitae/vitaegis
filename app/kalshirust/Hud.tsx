@@ -333,8 +333,8 @@ export default function Hud() {
             <Section
               id="combos"
               index="06"
-              title="Combos: best 8 on real money, the rest on paper"
-              note="Kept apart from the BTC windows. Two minutes before every close the bot takes each 15-minute crypto and metals market's favourite and bets $5 on each combo. Real money only on the best 8: the 8 markets called right most often over 7 days, no BTC or oil, bought when a maker quotes a fair price. Paper: the 7 coins ETH SOL XRP DOGE BNB HYPE ZEC, 7 coins + 1, ETH + BTC, Gold + Silver, ETH + DOGE + BNB, BTC + Gold and every leg at 90¢+. Oil is tracked on its own. Green legs landed, red legs missed."
+              title="Combos: BTC ETH SOL XRP DOGE on real money, the rest on paper"
+              note="Kept apart from the BTC windows. Two minutes before every close the bot takes each 15-minute crypto and metals market's favourite and bets $5 on each combo. Real money only on BTC ETH SOL XRP DOGE, the only 15-minute coins Kalshi makers have priced in a combo, bought when a maker quotes a fair price (the bot checks at 10, 8, 6, 4 and 2 minutes left). Paper: the best 8 (no BTC, oil or copper), ETH SOL XRP DOGE, the 7 coins ETH SOL XRP DOGE BNB HYPE ZEC, 7 coins + 1, ETH + BTC, Gold + Silver, ETH + DOGE + BNB, BTC + Gold and every leg at 90¢+. Oil is tracked on its own. Green legs landed, red legs missed."
             >
               <Combos />
             </Section>
