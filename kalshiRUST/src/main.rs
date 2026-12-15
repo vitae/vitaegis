@@ -2685,7 +2685,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
-    if let Some(s) = ctx.supa.clone() {
+    if let Some(s) = ctx.supa.clone().filter(|_| SITE_ORDERS_ON) {
         tokio::spawn(manual_orders_loop(ctx.clone(), s, spot_rx.clone()));
     }
 
@@ -4292,6 +4292,10 @@ fn waiting_from(row: &serde_json::Value) -> Option<WaitingLimit> {
 fn limit_touched(ask: Option<f64>, limit: f64) -> bool {
     ask.map_or(false, |a| a <= limit + 1e-9)
 }
+
+/// Dec 15 11:17 UTC, the owner: "make it so no bets can be made from the hud at all". The bot no longer reads
+/// kalshirust_orders, so buys, limit buys and cash-outs from the site are never placed.
+const SITE_ORDERS_ON: bool = false;
 
 async fn manual_orders_loop(ctx: Arc<Ctx>, supa: Supa, spot_rx: tokio::sync::watch::Receiver<f64>) {
     let finish = |id: String, mut patch: serde_json::Value, only_if: &'static str| {
