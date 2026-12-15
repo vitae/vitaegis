@@ -1393,3 +1393,4 @@ Fitted and chart showed no weak slice that held in both periods.
 - Dec 15 10:42 UTC, owner: "change our bet from 100 to 50". Real stake flat $50 (capped at 94% of the balance, LIVE_FEE_ROOM 0.94). Paper stays $5,000. Fitted 2nd bet allowed: worst window $100.
 - Dec 15 11:16 UTC, owner: "Bet max". Real stake = 94% of the balance again (LIVE_STAKE_DOLLARS infinity). Paper $5,000.
 - Dec 15 11:17 UTC, owner: "make it so no bets can be made from the hud at all". SITE_ORDERS_ON false: the bot no longer reads kalshirust_orders (no site buys, limit buys or cash-outs).
+- Dec 15 11:46 UTC, owner: "switch paper to $1000 bets". SIM_STAKE_DOLLARS 5,000 -> 1,000.
