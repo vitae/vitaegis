@@ -1349,3 +1349,8 @@ Owner: "hone in on paper: fitted and paper: chart", then "make the best performi
 minimize losses". Research records: fitted 105 bets 87% +29%/$ (first buy 81%, repeats 33/33, 68/71 since Dec 12); chart
 <65c 73 bets 77% +28%/$, 65c+ 93 bets -$11. REAL_RULES learn, fitted, chart; chart real capped 64c. $20 flat each, one side a
 window, capped at balance. Late and Hermes stay paper.
+
+## Dec 15 06:45 UTC: fitted skips 55-64c on real money; 2 real bets a window
+Owner: "can we increase that percentage of wins while maintaining optimal profit?", then "do what is best". fitted_mid_skip:
+fitted's real leg skips 55-64c (research 87% -> 90%, +29% -> +33%/$, held before and after Dec 12). REAL_MAX_BETS_PER_WINDOW 2
+checked in enter() so one window can lose at most $40.

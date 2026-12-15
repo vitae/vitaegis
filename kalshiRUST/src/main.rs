@@ -223,6 +223,14 @@ const GAP_LIVE: bool = true;
 /// CHART_REAL_MAX_PRICE.
 const REAL_RULES: &[&str] = &["learn", "fitted", "chart"];
 const CHART_REAL_MAX_PRICE: f64 = 0.64;
+/// Dec 15 06:44 UTC (owner: "do what is best"): at most this many real bot bets a window, whatever the rule.
+const REAL_MAX_BETS_PER_WINDOW: usize = 2;
+/// Dec 15 (owner: "can we increase that percentage of wins while maintaining optimal profit?"): fitted's real leg skips
+/// asks of 55c-64c. Research: 105 bets 87% +29%/$; without 55-64c 89 bets 90% +33%/$, better before and after Dec 12
+/// (71% -> 73%, 94% -> 98%). The research record keeps every buy.
+fn fitted_mid_skip(price: f64) -> bool {
+    (0.55 - 1e-9..=0.64 + 1e-9).contains(&price)
+}
 
 /// Dec 12, owner: "if the bot buys up, above the strike target and the price falls below the strike target and increases
 /// our gains greatly, buy again at the best price for the highest profit since we already bet up". Once a window, on the
@@ -3481,7 +3489,7 @@ async fn run_window(
                         fitted_side = Some(side);
                         let p_side = match side { Side::Yes => p_fit, Side::No => 1.0 - p_fit };
                         shadow(ctx, &ticker, strike, close_ts, spot, side, price, Some(p_side), "fitted", &format!("paper fitted | {:.0}s left | bought at {:.0}c | fitted chance {:.0}% | edge {:+.1}c after 1c and the fee | BTC {:+.3}% from the strike | entry {} this window", rem, price * 100.0, p_side * 100.0, edge, (spot / strike - 1.0) * 100.0, st.2)).await;
-                        if leg_on(ctx, false) && window_side.map_or(true, |w| w == side.as_str()) {
+                        if !fitted_mid_skip(price) && leg_on(ctx, false) && window_side.map_or(true, |w| w == side.as_str()) {
                             let real_ok = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
                             let real = live_flat_stake(*ctx.balance.lock().unwrap());
                             if real_ok && (real / price).floor() >= 1.0 {
@@ -4044,6 +4052,13 @@ async fn enter(
     if ctx.is_live() && !REAL_RULES.contains(&tag) {
         println!("[LIVE] {} {} signal skipped: real money trades only {:?}", ticker, tag, REAL_RULES);
         return false;
+    }
+    if ctx.is_live() {
+        let held = { let b = ctx.book.lock().await; b.trades.iter().filter(|t| t.live() && t.source == "bot" && t.ticker == ticker).count() };
+        if held >= REAL_MAX_BETS_PER_WINDOW {
+            println!("[LIVE] {} {} signal skipped: {} real bets already this window", ticker, tag, held);
+            return false;
+        }
     }
     if ctx.is_live() && cashed_out(ticker) {
         return false;
@@ -5510,6 +5525,11 @@ mod tests {
         assert!((live_flat_stake(100.0) - 20.0).abs() < 1e-9);
         assert!((live_flat_stake(3.5) - 3.5).abs() < 1e-9);
         assert!(live_flat_stake(-1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn fitted_real_leg_skips_55_to_64_cents() {
+        assert!(fitted_mid_skip(0.55) && fitted_mid_skip(0.64) && !fitted_mid_skip(0.54) && !fitted_mid_skip(0.65));
     }
 
     #[test]
