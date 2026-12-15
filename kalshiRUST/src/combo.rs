@@ -499,9 +499,14 @@ async fn quote(api: &Api, cs: &[Collection], picks: &[Pick], cfg: &Config, live:
     if let Some(id) = rfq {
         let until = std::time::Instant::now() + Duration::from_millis(cfg.quote_wait_ms);
         let mut latest: Vec<Value> = Vec::new();
+        let mut read_err: Option<String> = None;
         while std::time::Instant::now() < until {
             tokio::time::sleep(Duration::from_millis(400)).await;
-            if let Ok(v) = api.signed(reqwest::Method::GET, &format!("/communications/quotes?rfq_id={}&limit=100", id), None).await {
+            let read = api.signed(reqwest::Method::GET, &quotes_path(&id), None).await;
+            if let Err(e) = &read {
+                read_err.get_or_insert_with(|| e.chars().take(120).collect());
+            }
+            if let Ok(v) = read {
                 let qs = v["quotes"].as_array().cloned().unwrap_or_default();
                 let (best, n) = best_yes_ask(&qs);
                 out.quotes = out.quotes.max(n);
@@ -539,12 +544,20 @@ async fn quote(api: &Api, cs: &[Collection], picks: &[Pick], cfg: &Config, live:
                 }
             }
         }
+        if let Some(e) = read_err {
+            notes.push(format!("quote check failed: {}", e));
+        }
         if out.yes_ask.is_none() {
             notes.push("no maker quoted".into());
         }
     }
     out.note = notes.join("; ");
     out
+}
+
+/// Quotes on our own request. Kalshi refuses the list (403) unless it is filtered to a user, so `rfq_user_filter=self`.
+fn quotes_path(rfq_id: &str) -> String {
+    format!("/communications/quotes?rfq_id={}&rfq_user_filter=self&limit=100", rfq_id)
 }
 
 /// The open quote selling YES cheapest: its id and YES price (1 - the maker's NO bid).
@@ -1099,6 +1112,11 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quote_check_reads_our_own_requests() {
+        assert_eq!(quotes_path("r1"), "/communications/quotes?rfq_id=r1&rfq_user_filter=self&limit=100");
+    }
 
     fn leg(name: &str, bid: f64, ask: f64) -> Leg {
         Leg { name: name.into(), ticker: format!("KX{}15M-T", name), event: format!("KX{}15M-E", name), strike: 1.0, close_ts: 900, yes_bid: bid, yes_ask: ask }
