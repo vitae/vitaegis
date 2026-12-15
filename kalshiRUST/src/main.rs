@@ -267,6 +267,9 @@ fn learn_far(spot: f64, strike: f64, z: Option<f64>) -> bool {
 /// that below, or back. Learn buys Dec 11-15 after 2+ crosses won 63% (8, -8c per $1) and 71% (42, -4c) vs 74% (+7c)
 /// and 76% (+10c) otherwise. Real buys are unchanged and note the cross count, so both legs can be compared.
 const CHOPPY_BAND_DOLLARS: f64 = 10.0;
+/// Dec 15 (owner chose "Yes, paper trial of 60c floor"): paper learning-model buys need an ask of 60c or more. Learn buys
+/// at 50-59c won 3 of 6 (-14c per $1) before Dec 13 and 8 of 25 (-15c) after. Real buys keep LEARN_MIN_PRICE.
+const LEARN_PAPER_MIN_PRICE: f64 = 0.60;
 const CHOPPY_MAX_CROSSES: u32 = 2;
 
 fn count_strike_cross(last: &mut Option<i8>, crosses: &mut u32, spot: f64, strike: f64) {
@@ -3624,7 +3627,7 @@ async fn run_window(
                         learn_samples.push(smp);
                     }
                     if learn_buys < LEARN_MAX_BUYS && strike_crosses < CHOPPY_MAX_CROSSES && leg_on(ctx, true) && (LEARN_BET_MIN_SECS_LEFT..=LEARN_BET_MAX_SECS_LEFT).contains(&rem) {
-                        let entry = learn_entry(p, bid, ask).filter(|_| learn_far(spot, strike, learn_z)).map(|e| (e, learn_net_edge(p, &e)));
+                        let entry = learn_entry(p, bid, ask).filter(|e| learn_far(spot, strike, learn_z) && e.price >= LEARN_PAPER_MIN_PRICE - 1e-9).map(|e| (e, learn_net_edge(p, &e)));
                         let better = |e: &models::Edge, net: f64| learn_buys == 0 || (learn_side == Some(e.side) && net >= learn_best + LEARN_REBUY_STEP - 1e-9 && now - learn_last_buy >= LEARN_REBUY_GAP_SECS);
                         if let Some((edge, net)) = entry.filter(|(e, net)| better(e, *net)) {
                             let (balance, allowed) = sim_state(ctx).await;
