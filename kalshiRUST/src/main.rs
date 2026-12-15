@@ -1411,7 +1411,8 @@ const LATE_LIVE: bool = false;
 /// Dec 13, the owner: "put the bets back on $5". 20 became 5; where a comment above says $20 it is this constant.
 /// Dec 14 22:39 UTC, the owner: "up the stakes on the btc 15 min window to $20 bets". 5 became 20.
 /// Dec 14 23:53 UTC, the owner: "Set the btc bets to $5 real money". 20 became 5.
-const LIVE_STAKE_DOLLARS: f64 = 5.0;
+/// Dec 15 05:08 UTC, the owner: "Make each bet $10 on the 15 minute Bitcoin window".
+const LIVE_STAKE_DOLLARS: f64 = 10.0;
 
 fn live_flat_stake(balance: f64) -> f64 {
     LIVE_STAKE_DOLLARS.min(balance.max(0.0))
@@ -5482,8 +5483,8 @@ mod tests {
     }
 
     #[test]
-    fn every_real_order_is_five_dollars_up_to_the_balance() {
-        assert!((live_flat_stake(100.0) - 5.0).abs() < 1e-9);
+    fn every_real_order_is_ten_dollars_up_to_the_balance() {
+        assert!((live_flat_stake(100.0) - 10.0).abs() < 1e-9);
         assert!((live_flat_stake(3.5) - 3.5).abs() < 1e-9);
         assert!(live_flat_stake(-1.0).abs() < 1e-9);
     }

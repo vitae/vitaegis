@@ -1319,3 +1319,7 @@ large gains". REAL_RULES = ["learn"], checked in enter(): gap, sure, pullback an
 legs unchanged pending the owner's word on paper. Real-money combos (separate path) unaffected.
 - 01:55 UTC Dec 15: combo quote check was always refused by Kalshi (403, needs a user filter) and the bot logged "no maker quoted" anyway. Fixed: rfq_user_filter=self, failed checks now noted. Found by read-only check; makers fill 15-min crypto combos in the last ~30 s (median 18 s left) at ~60c.
 - 02:03 UTC Dec 15 owner chose "Yes, wait until 20 s left": last real-money combo try at 60 s left keeps the request open (checks every 1 s) until 20 s before close (COMBO_LATE_SECS 60, COMBO_LATE_UNTIL_SECS 20); 80% legs + price cap unchanged.
+
+## Dec 15: real BTC bets $10
+Owner 05:08 UTC: "Make each bet $10 on the 15 minute Bitcoin window". LIVE_STAKE_DOLLARS 10 (learning model only, capped at
+balance). Combo stakes and paper $100 unchanged.
