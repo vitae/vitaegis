@@ -1382,3 +1382,9 @@ learn buys are unchanged and their note records "strike crossed N times" so the 
 - Dec 15 07:47 UTC, owner: "make the next bet $50". LIVE_STAKE_DOLLARS 100 -> 50.
 - Dec 15 07:48 UTC, owner yes to one real bet per window: REAL_MAX_BETS_PER_WINDOW 2 -> 1 (stake stays $50).
 - Dec 15 07:57 UTC, owner: "change live bets to $20". LIVE_STAKE_DOLLARS 50 -> 20 (one real bet per window kept).
+
+## Dec 15 07:57 UTC: paper learning model needs 60c or more
+Ranked review of the real-money rules (learn, fitted, chart <=64c) on Dec 6-15 signals, split before / after Dec 13: learn
+buys at 50-59c lost in both (3 of 6, -14c per $1; 8 of 25, -15c); without them learn goes ~75% -> 81% and +7c -> +11c per $1
+after Dec 13. Owner chose "Yes, paper trial of 60c floor": LEARN_PAPER_MIN_PRICE 0.60 on the paper leg only; real keeps 50c.
+Fitted and chart showed no weak slice that held in both periods.
