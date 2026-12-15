@@ -5,6 +5,7 @@
 // /api/kalshirust every second and takes the bot's real-time heartbeat push in between.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Calm from './Calm';
 import Combos from './Combos';
 import Nfl from './Nfl';
 import {
@@ -291,6 +292,15 @@ export default function Hud() {
                   now={now}
                 />
               </div>
+            </Section>
+
+            <Section
+              id="calm"
+              index="CALM"
+              title="Calm or choppy"
+              note="How often BTC crossed the strike per window over the last hour, against the normal level. A cross is BTC moving from more than $10 above the strike to more than $10 below, or back. It describes the market only: no rule or stake reads it."
+            >
+              <Calm />
             </Section>
 
             <Section

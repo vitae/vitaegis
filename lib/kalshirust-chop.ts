@@ -1,0 +1,90 @@
+/** Calm vs choppy gauge: how often BTC crossed the strike per 15-minute window over the last hour (4 settled windows),
+ * against the normal level, and how the bot's bets did under each label. Describes the market; not a betting signal. */
+
+export type ChopLabel = 'calm' | 'normal' | 'choppy';
+
+export interface ChopWindow {
+  close_time: string;
+  crosses: number;
+}
+
+export interface ChopBet {
+  close_time: string;
+  account: 'live' | 'paper';
+  won: boolean;
+  pnl_cents: number;
+  cost_cents: number;
+}
+
+export interface ChopScoreRow {
+  account: 'live' | 'paper';
+  label: ChopLabel;
+  bets: number;
+  wins: number;
+  pnlCents: number;
+  costCents: number;
+}
+
+export interface ChopSummary {
+  hourAvg: number | null;
+  label: ChopLabel | null;
+  normalAvg: number | null;
+  recent: ChopWindow[];
+  score: ChopScoreRow[];
+}
+
+export const CALM_MAX = 1.5;
+export const CHOPPY_MIN = 2.75;
+const HOUR_WINDOWS = 4;
+const WINDOW_MS = 15 * 60_000;
+
+export function chopLabel(avg: number): ChopLabel {
+  if (avg <= CALM_MAX) return 'calm';
+  if (avg >= CHOPPY_MIN) return 'choppy';
+  return 'normal';
+}
+
+/** Average crosses of the HOUR_WINDOWS windows that closed in the hour before `closeMs`, or null if any is missing. */
+function hourBefore(byClose: Map<number, number>, closeMs: number): number | null {
+  let sum = 0;
+  for (let i = 1; i <= HOUR_WINDOWS; i++) {
+    const c = byClose.get(closeMs - i * WINDOW_MS);
+    if (c === undefined) return null;
+    sum += c;
+  }
+  return sum / HOUR_WINDOWS;
+}
+
+export function chopSummary(windows: ChopWindow[], bets: ChopBet[], nowMs: number): ChopSummary {
+  const sorted = [...windows].sort((a, b) => Date.parse(a.close_time) - Date.parse(b.close_time));
+  const byClose = new Map(sorted.map((w) => [Date.parse(w.close_time), w.crosses]));
+  const nextClose = Math.ceil(nowMs / WINDOW_MS) * WINDOW_MS;
+  const hourAvg = hourBefore(byClose, nextClose);
+  const normalAvg = sorted.length ? sorted.reduce((s, w) => s + w.crosses, 0) / sorted.length : null;
+
+  const rows = new Map<string, ChopScoreRow>();
+  for (const b of bets) {
+    const avg = hourBefore(byClose, Date.parse(b.close_time));
+    if (avg === null) continue;
+    const label = chopLabel(avg);
+    const key = `${b.account}|${label}`;
+    const r = rows.get(key) ?? { account: b.account, label, bets: 0, wins: 0, pnlCents: 0, costCents: 0 };
+    r.bets += 1;
+    r.wins += b.won ? 1 : 0;
+    r.pnlCents += b.pnl_cents;
+    r.costCents += b.cost_cents;
+    rows.set(key, r);
+  }
+  const order: ChopLabel[] = ['calm', 'normal', 'choppy'];
+  const score = [...rows.values()].sort(
+    (a, b) => a.account.localeCompare(b.account) || order.indexOf(a.label) - order.indexOf(b.label),
+  );
+
+  return {
+    hourAvg,
+    label: hourAvg === null ? null : chopLabel(hourAvg),
+    normalAvg,
+    recent: sorted.slice(-12),
+    score,
+  };
+}
