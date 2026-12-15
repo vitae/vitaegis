@@ -23,6 +23,12 @@ export default function Footer() {
           Terms
         </Link>
         <Link
+          href="/ibkr/whitepaper"
+          className="inline-flex items-center transition-colors hover:text-vitae-green focus-visible:text-vitae-green active:text-vitae-green"
+        >
+          IBKR WHITE PAPER
+        </Link>
+        <Link
           href="/donate"
           className="inline-flex items-center transition-colors hover:text-vitae-green focus-visible:text-vitae-green active:text-vitae-green"
         >

@@ -459,6 +459,11 @@ export default function Hud() {
               </ol>
             </Section>
           </div>
+          <footer className="border-t border-white/10 px-3 py-5 text-center text-xs sm:px-7">
+            <Link href="/ibkr/whitepaper" className="text-vitae-green hover:underline">
+              IBKR WHITE PAPER
+            </Link>
+          </footer>
         </div>
       </div>
     </main>
