@@ -6,6 +6,25 @@ export type ChopLabel = 'calm' | 'normal' | 'choppy';
 export interface ChopWindow {
   close_time: string;
   crosses: number;
+  open_spot?: number | null;
+  close_spot?: number | null;
+}
+
+/** A fitted bet, for the trend signal's record. */
+export interface TrendBet {
+  close_time: string;
+  side: 'yes' | 'no';
+  won: boolean;
+  pnl_cents: number;
+  cost_cents: number;
+}
+
+export interface TrendRow {
+  withTrend: boolean;
+  bets: number;
+  wins: number;
+  pnlCents: number;
+  costCents: number;
 }
 
 export interface ChopBet {
@@ -31,7 +50,12 @@ export interface ChopSummary {
   normalAvg: number | null;
   recent: ChopWindow[];
   score: ChopScoreRow[];
+  /** BTC's move over the 3 settled windows before the next close, in dollars (null if one is missing). */
+  trendDollars: number | null;
+  trendRecord: TrendRow[];
 }
+
+const TREND_WINDOWS = 3;
 
 export const CALM_MAX = 1.5;
 export const CHOPPY_MIN = 2.75;
@@ -55,12 +79,47 @@ function hourBefore(byClose: Map<number, number>, closeMs: number): number | nul
   return sum / HOUR_WINDOWS;
 }
 
-export function chopSummary(windows: ChopWindow[], bets: ChopBet[], nowMs: number): ChopSummary {
+/** BTC's dollar move over the TREND_WINDOWS windows that closed before `closeMs`, or null if any is missing. */
+function trendBefore(byClose: Map<number, ChopWindow>, closeMs: number): number | null {
+  let sum = 0;
+  for (let i = 1; i <= TREND_WINDOWS; i++) {
+    const w = byClose.get(closeMs - i * WINDOW_MS);
+    if (!w || w.open_spot == null || w.close_spot == null) return null;
+    sum += w.close_spot - w.open_spot;
+  }
+  return sum;
+}
+
+export function trendRecord(windows: ChopWindow[], bets: TrendBet[]): TrendRow[] {
+  const byClose = new Map(windows.map((w) => [Date.parse(w.close_time), w]));
+  const rows = new Map<boolean, TrendRow>();
+  for (const b of bets) {
+    const t = trendBefore(byClose, Date.parse(b.close_time));
+    if (t === null || t === 0) continue;
+    const withTrend = t > 0 === (b.side === 'yes');
+    const r = rows.get(withTrend) ?? { withTrend, bets: 0, wins: 0, pnlCents: 0, costCents: 0 };
+    r.bets += 1;
+    r.wins += b.won ? 1 : 0;
+    r.pnlCents += b.pnl_cents;
+    r.costCents += b.cost_cents;
+    rows.set(withTrend, r);
+  }
+  return [true, false].flatMap((k) => (rows.has(k) ? [rows.get(k)!] : []));
+}
+
+export function chopSummary(
+  windows: ChopWindow[],
+  bets: ChopBet[],
+  nowMs: number,
+  trendBets: TrendBet[] = [],
+): ChopSummary {
   const sorted = [...windows].sort((a, b) => Date.parse(a.close_time) - Date.parse(b.close_time));
   const byClose = new Map(sorted.map((w) => [Date.parse(w.close_time), w.crosses]));
   const nextClose = Math.ceil(nowMs / WINDOW_MS) * WINDOW_MS;
   const hourAvg = hourBefore(byClose, nextClose);
-  const normalAvg = sorted.length ? sorted.reduce((s, w) => s + w.crosses, 0) / sorted.length : null;
+  const normalAvg = sorted.length
+    ? sorted.reduce((s, w) => s + w.crosses, 0) / sorted.length
+    : null;
 
   const rows = new Map<string, ChopScoreRow>();
   for (const b of bets) {
@@ -68,7 +127,14 @@ export function chopSummary(windows: ChopWindow[], bets: ChopBet[], nowMs: numbe
     if (avg === null) continue;
     const label = chopLabel(avg);
     const key = `${b.account}|${label}`;
-    const r = rows.get(key) ?? { account: b.account, label, bets: 0, wins: 0, pnlCents: 0, costCents: 0 };
+    const r = rows.get(key) ?? {
+      account: b.account,
+      label,
+      bets: 0,
+      wins: 0,
+      pnlCents: 0,
+      costCents: 0,
+    };
     r.bets += 1;
     r.wins += b.won ? 1 : 0;
     r.pnlCents += b.pnl_cents;
@@ -86,5 +152,7 @@ export function chopSummary(windows: ChopWindow[], bets: ChopBet[], nowMs: numbe
     normalAvg,
     recent: sorted.slice(-12),
     score,
+    trendDollars: trendBefore(new Map(sorted.map((w) => [Date.parse(w.close_time), w])), nextClose),
+    trendRecord: trendRecord(sorted, trendBets),
   };
 }

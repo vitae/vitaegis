@@ -17,7 +17,9 @@ const LABEL_TONE: Record<ChopLabel, string> = {
 const LABEL_TEXT: Record<ChopLabel, string> = { calm: 'Calm', normal: 'Normal', choppy: 'Choppy' };
 
 export default function Calm() {
-  const [data, setData] = useState<(ChopSummary & { asOf: string; days: number; scoreHours: number }) | null>(null);
+  const [data, setData] = useState<
+    (ChopSummary & { asOf: string; days: number; scoreHours: number }) | null
+  >(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -54,7 +56,11 @@ export default function Calm() {
           label="Right now"
           value={data.label ? LABEL_TEXT[data.label] : '—'}
           toneClass={data.label ? LABEL_TONE[data.label] : 'text-white/60'}
-          sub={data.hourAvg == null ? 'needs the last 4 windows' : `${data.hourAvg.toFixed(2)} crosses a window, last hour`}
+          sub={
+            data.hourAvg == null
+              ? 'needs the last 4 windows'
+              : `${data.hourAvg.toFixed(2)} crosses a window, last hour`
+          }
         />
         <Stat
           label="Normal"
@@ -66,6 +72,40 @@ export default function Calm() {
           value={`≤${CALM_MAX} · ≥${CHOPPY_MIN}`}
           sub="calm at or under, choppy at or over"
         />
+      </div>
+
+      <div>
+        <SubHead>Trend signal for fitted bets</SubHead>
+        <p className="mt-1 text-xs text-white/60">
+          BTC&apos;s move over the last 3 windows. A fitted bet on the same side reads High. Before
+          Dec 13 those won 84% against 77% for bets against the trend; after, 100% against 93%. A
+          small edge, tracked here; not advice on how much to bet.
+        </p>
+        <div className="mt-3 grid gap-3 sm:grid-cols-3">
+          <Stat
+            label="Last 45 min"
+            value={
+              data.trendDollars == null
+                ? '—'
+                : `${data.trendDollars >= 0 ? '+' : '−'}$${Math.abs(Math.round(data.trendDollars))}`
+            }
+            toneClass={tone(data.trendDollars)}
+            sub={
+              data.trendDollars == null
+                ? 'needs the last 3 windows'
+                : `High for ${data.trendDollars >= 0 ? 'UP' : 'DOWN'} bets, Normal for ${data.trendDollars >= 0 ? 'DOWN' : 'UP'}`
+            }
+          />
+          {data.trendRecord.map((r) => (
+            <Stat
+              key={String(r.withTrend)}
+              label={r.withTrend ? 'High (with trend)' : 'Normal (against)'}
+              value={`${r.wins} of ${r.bets}`}
+              toneClass={tone(r.pnlCents)}
+              sub={`${(r.pnlCents >= 0 ? '+' : '−') + usd(Math.abs(r.pnlCents) / 100)} · fitted, last ${data.days} days`}
+            />
+          ))}
+        </div>
       </div>
 
       <div>
@@ -84,10 +124,12 @@ export default function Calm() {
       </div>
 
       <div>
-        <SubHead>How the bot&apos;s bets did under each label (last {data.scoreHours} hours)</SubHead>
+        <SubHead>
+          How the bot&apos;s bets did under each label (last {data.scoreHours} hours)
+        </SubHead>
         <p className="mt-1 text-xs text-white/60">
-          Each bet takes the label of the hour before its window. Manual bets are left out. This is the check on whether calm stretches really are
-          easier to call; so far they have not been.
+          Each bet takes the label of the hour before its window. Manual bets are left out. This is
+          the check on whether calm stretches really are easier to call; so far they have not been.
         </p>
         <div className="mt-3 overflow-x-auto">
           <table className="w-full text-left text-xs">
@@ -114,7 +156,9 @@ export default function Calm() {
                     {(r.pnlCents >= 0 ? '+' : '−') + usd(Math.abs(r.pnlCents) / 100)}
                   </Td>
                   <Td right className={tone(r.pnlCents)}>
-                    {r.costCents ? `${r.pnlCents >= 0 ? '+' : '−'}${Math.round(Math.abs(r.pnlCents / r.costCents) * 100)}¢` : '—'}
+                    {r.costCents
+                      ? `${r.pnlCents >= 0 ? '+' : '−'}${Math.round(Math.abs(r.pnlCents / r.costCents) * 100)}¢`
+                      : '—'}
                   </Td>
                 </tr>
               ))}

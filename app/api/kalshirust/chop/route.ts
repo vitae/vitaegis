@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
-import { chopSummary, type ChopBet, type ChopWindow } from '@/lib/kalshirust-chop';
+import { chopSummary, type ChopBet, type ChopWindow, type TrendBet } from '@/lib/kalshirust-chop';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,7 +24,7 @@ export async function GET() {
   for (let from = 0; ; from += 1000) {
     const { data, error } = await db
       .from('kalshirust_window_chop')
-      .select('close_time, crosses')
+      .select('close_time, crosses, open_spot, close_spot')
       .gte('close_time', since)
       .order('close_time', { ascending: true })
       .range(from, from + 999);
@@ -59,7 +59,37 @@ export async function GET() {
     if (!data || data.length < 1000) break;
   }
 
-  const body = { asOf: new Date().toISOString(), days: DAYS, scoreHours: SCORE_HOURS, ...chopSummary(windows, bets, Date.now()) };
+  const trendBets: TrendBet[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await db
+      .from('kalshirust_events')
+      .select('close_time, side, pnl_cents, cost_cents')
+      .eq('kind', 'settle')
+      .gte('created_at', since)
+      .like('message', 'paper fitted |%')
+      .not('pnl_cents', 'is', null)
+      .order('created_at', { ascending: true })
+      .range(from, from + 999);
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    for (const r of data ?? []) {
+      if (!r.close_time || (r.side !== 'yes' && r.side !== 'no')) continue;
+      trendBets.push({
+        close_time: r.close_time,
+        side: r.side,
+        won: r.pnl_cents > 0,
+        pnl_cents: r.pnl_cents,
+        cost_cents: r.cost_cents ?? 0,
+      });
+    }
+    if (!data || data.length < 1000) break;
+  }
+
+  const body = {
+    asOf: new Date().toISOString(),
+    days: DAYS,
+    scoreHours: SCORE_HOURS,
+    ...chopSummary(windows, bets, Date.now(), trendBets),
+  };
   cache = { at: Date.now(), body };
   return NextResponse.json(body, { headers });
 }
