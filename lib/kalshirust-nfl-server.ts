@@ -38,8 +38,14 @@ async function nflverse(path: string): Promise<string> {
   return text;
 }
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
 async function kalshi<T>(path: string): Promise<T> {
-  const res = await fetch(`${KALSHI}${path}`, { cache: 'no-store' });
+  let res = await fetch(`${KALSHI}${path}`, { cache: 'no-store' });
+  for (let retry = 1; res.status === 429 && retry <= 3; retry++) {
+    await sleep(1000 * retry);
+    res = await fetch(`${KALSHI}${path}`, { cache: 'no-store' });
+  }
   if (!res.ok) throw new Error(`Kalshi answered ${res.status} for ${path.split('?')[0]}`);
   return (await res.json()) as T;
 }
@@ -99,16 +105,18 @@ const settledResult = (m: MarketResult) => (m.result === 'yes' || m.result === '
 
 /** Large NFL trades since the last run, newest first from Kalshi's public feed. */
 async function ingestTrades(db: SupabaseClient, since: string | null, now: number) {
-  const minTs = Math.floor((since ? Date.parse(since) : now - 5 * 60_000) / 1000);
+  const minTs = Math.floor((since ? Date.parse(since) : now - 60_000) / 1000);
   const rows: TradeRow[] = [];
   const combos = new Map<string, string>();
   let newest: string | null = null;
   let cursor = '';
   let complete = false;
   for (let page = 0; page < TRADE_PAGES; page++) {
+    if (page) await sleep(150);
     const body = await kalshi<{ trades?: KTrade[]; cursor?: string }>(
       `/markets/trades?limit=1000&min_ts=${minTs}${cursor ? `&cursor=${cursor}` : ''}`,
-    );
+    ).catch(() => null);
+    if (!body) break;
     const trades = body.trades ?? [];
     if (!newest && trades[0]) newest = trades[0].created_time;
     for (const t of trades) {
