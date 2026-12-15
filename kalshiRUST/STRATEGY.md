@@ -1396,3 +1396,4 @@ Fitted and chart showed no weak slice that held in both periods.
 - Dec 15 11:46 UTC, owner: "switch paper to $1000 bets". SIM_STAKE_DOLLARS 5,000 -> 1,000.
 - Dec 15 11:52 UTC, owner: "Yes both on real money". Real learn buys now also need a 60c+ ask (LEARN_PAPER_MIN_PRICE) and skip a window after 2+ strike crosses (CHOPPY_MAX_CROSSES), same as paper.
 - 18:35 UTC Dec 15 owner: keep BTC+ETH and BTC+Gold, add BTC+ETH+Gold, $1 each: new paper rule btc_eth_gold.
+- 18:46 UTC Dec 15 owner: "run all of the ones that were profitable and bet $1 on each", then card "Real money, $1 each": COMBO_RULES and COMBO_LIVE_RULES default big5,btc_eth,btc_gold,btc_eth_gold,max (others no longer recorded); real $1 each, bought once per rule per window, last 2 minutes, legs 80%+, never above legs, 80% floor recheck. Needs COMBO_LIVE=false removed from VPS .env.

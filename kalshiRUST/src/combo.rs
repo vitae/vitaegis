@@ -324,6 +324,19 @@ pub struct Config {
     pub late_secs: i64,
     pub late_until: i64,
     pub live_floor: f64,
+    /// Combos recorded at all (COMBO_RULES, comma list; "all" = every one). Dec 15 18:46 UTC, the owner: "run all of the
+    /// ones that were profitable and bet $1 on each" (that morning's review: BTC+ETH, BTC+Gold, every leg 90c+, 5 coins;
+    /// plus BTC+ETH+Gold, asked 18:35).
+    pub rules: HashSet<String>,
+}
+
+pub const DEFAULT_RULES: &str = "big5,btc_eth,btc_gold,btc_eth_gold,max";
+
+impl Config {
+    /// True when `rule` is recorded: listed, or "all" listed, or bet with real money.
+    pub fn runs(&self, rule: &str) -> bool {
+        self.rules.contains("all") || self.rules.contains(rule) || self.live_rules.contains(rule)
+    }
 }
 
 /// The highest price a real-money combo pays: below its least likely leg (every leg must land, so the combo can't be
@@ -398,7 +411,7 @@ impl Config {
             live_rules: if std::env::var("COMBO_LIVE").map(|v| v.eq_ignore_ascii_case("false")).unwrap_or(false) {
                 HashSet::new()
             } else {
-                std::env::var("COMBO_LIVE_RULES").unwrap_or_default().split(',').map(|r| r.trim().to_string()).filter(|r| !r.is_empty()).collect()
+                std::env::var("COMBO_LIVE_RULES").unwrap_or_else(|_| DEFAULT_RULES.into()).split(',').map(|r| r.trim().to_string()).filter(|r| !r.is_empty()).collect()
             },
             live_daily_stop: num("COMBO_LIVE_DAILY_STOP_DOLLARS", 25.0),
             live_min_leg_p: num("COMBO_LIVE_MIN_LEG_P", LIVE_MIN_LEG_P),
@@ -406,6 +419,7 @@ impl Config {
             late_secs: num("COMBO_LATE_SECS", 60.0) as i64,
             late_until: num("COMBO_LATE_UNTIL_SECS", 20.0) as i64,
             live_floor: num("COMBO_LIVE_FLOOR", LIVE_FLOOR),
+            rules: std::env::var("COMBO_RULES").unwrap_or_else(|_| DEFAULT_RULES.into()).split(',').map(|r| r.trim().to_string()).filter(|r| !r.is_empty()).collect(),
             live_min_edge: num("COMBO_LIVE_MIN_EDGE", LIVE_MIN_EDGE),
             quote_paper: std::env::var("COMBO_QUOTE_PAPER").map(|v| v.eq_ignore_ascii_case("true")).unwrap_or(false),
             accept_side: std::env::var("COMBO_ACCEPT_SIDE").ok().filter(|s| s == "yes" || s == "no").unwrap_or_else(|| "no".into()) })
@@ -923,7 +937,7 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
         None => 0.0,
     };
     let mut live_off: Option<String> = None;
-    let mut bought: HashSet<i64> = HashSet::new();
+    let mut bought: HashSet<(i64, String)> = HashSet::new();
     let mut early_done: HashSet<(i64, i64)> = HashSet::new();
     let mut late_done: HashSet<i64> = HashSet::new();
     let (late_tx, mut late_rx) = tokio::sync::mpsc::unbounded_channel::<(&'static str, Vec<Pick>, Quote, i64, i64, f64)>();
@@ -984,7 +998,7 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
         if let (Some(close), false) = (close, cfg.live_rules.is_empty()) {
             let left = close - now;
             let due = EARLY_CHECKS.iter().copied().find(|t| left <= *t && left > *t - 30 && left > cfg.decide_secs);
-            if due.filter(|t| !bought.contains(&close) && early_done.insert((close, *t))).is_some() {
+            if due.filter(|t| early_done.insert((close, *t))).is_some() {
                 if hawaii_day_start(now) != live_day {
                     live_day = hawaii_day_start(now);
                     live_pnl = 0.0;
@@ -998,7 +1012,7 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
                         stats = fresh;
                     }
                 }
-                let best = build_combos(&picks, cfg.max_p, &stats, &commodities).into_iter().find(|(r, _)| cfg.live_rules.contains(*r));
+                let best = build_combos(&picks, cfg.max_p, &stats, &commodities).into_iter().find(|(r, _)| cfg.live_rules.contains(*r) && !bought.contains(&(close, r.to_string())));
                 let blocked = blocked.or_else(|| best.as_ref().and_then(|(_, c)| too_unsure(c, cfg.live_min_leg_p)));
                 match (best, blocked) {
                     (_, Some(why)) => println!("[COMBO] real-money check {}s left: {}", left, why),
@@ -1011,7 +1025,7 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
                         let fill = q.fill.as_ref();
                         println!("[COMBO] {} check {}s left ({} legs, legs ask {:.3}, est. chance {:.3}, pays up to {:.3}): {}", rule, left, q.picks.len(), product(&q.picks, |p| p.ask), combo_chance(&q.picks, left), cap, if q.note.is_empty() { "-" } else { &q.note });
                         if let Some(f) = fill.filter(|f| f.status == "executed" && f.contracts > 0.0) {
-                            bought.insert(close);
+                            bought.insert((close, rule.to_string()));
                             println!("[COMBO] REAL MONEY {} {} legs at {}s left: bought {:.2} at {:.3} (quote {})", rule, q.picks.len(), left, f.contracts, f.price, f.quote_id);
                             if f.side_ok == Some(false) {
                                 live_off = Some(format!("the {} fill came back as NO, check COMBO_ACCEPT_SIDE", rule));
@@ -1030,12 +1044,12 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
                     }
                 }
                 early_done.retain(|(c, _)| *c > now - 7_200);
-                bought.retain(|c| *c > now - 7_200);
+                bought.retain(|(c, _)| *c > now - 7_200);
             }
         }
         if let (Some(close), false) = (close, cfg.live_rules.is_empty()) {
             let left = close - now;
-            if cfg.late_secs > 0 && left <= cfg.late_secs && left > cfg.late_until + 5 && !bought.contains(&close) && late_done.insert(close) {
+            if cfg.late_secs > 0 && left <= cfg.late_secs && left > cfg.late_until + 5 && late_done.insert(close) {
                 if hawaii_day_start(now) != live_day {
                     live_day = hawaii_day_start(now);
                     live_pnl = 0.0;
@@ -1044,12 +1058,17 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
                 let blocked = live_off.clone().map(|w| format!("real money off: {}", w)).or_else(|| ((-live_pnl).max(0.0) + open_cost + cfg.live_stake > cfg.live_daily_stop).then(|| "daily stop".to_string()));
                 let picks: Vec<Pick> = series.iter().filter_map(|s| legs.get(&s.name)).filter(|l| l.close_ts == close).filter_map(favourite).collect();
                 let commodities: HashSet<String> = series.iter().filter(|s| s.commodity).map(|s| s.name.clone()).collect();
-                let best = build_combos(&picks, cfg.max_p, &stats, &commodities).into_iter().find(|(r, _)| cfg.live_rules.contains(*r));
-                let blocked = blocked.or_else(|| best.as_ref().and_then(|(_, c)| too_unsure(c, cfg.live_min_leg_p)));
-                match (best, blocked) {
-                    (_, Some(why)) => println!("[COMBO] last real-money try {}s left: {}", left, why),
-                    (None, _) => println!("[COMBO] last real-money try {}s left: its legs are not all open", left),
-                    (Some((rule, combo)), None) => {
+                let wanted: Vec<(&'static str, Vec<Pick>)> = build_combos(&picks, cfg.max_p, &stats, &commodities).into_iter().filter(|(r, _)| cfg.live_rules.contains(*r) && !bought.contains(&(close, r.to_string()))).collect();
+                if let Some(why) = &blocked {
+                    println!("[COMBO] last real-money try {}s left: {}", left, why);
+                }
+                let mut seen: HashSet<String> = HashSet::new();
+                for (rule, combo) in wanted.into_iter().filter(|_| blocked.is_none()).filter(|(_, c)| seen.insert(combo_key(c))) {
+                    if let Some(why) = too_unsure(&combo, cfg.live_min_leg_p) {
+                        println!("[COMBO] last real-money try {}s left, {}: {}", left, rule, why);
+                        continue;
+                    }
+                    {
                         let cap = live_cap(&combo, left, cfg.live_min_edge);
                         let ask = LiveAsk { max_price: cap, until: Some(close - cfg.late_until), close };
                         println!("[COMBO] last real-money try {}s left: {} asks makers, open until {}s left, pays up to {:.3}", left, rule, cfg.late_until, cap);
@@ -1069,7 +1088,7 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
             let fill = q.fill.as_ref();
             println!("[COMBO] {} last try from {}s left ({} legs, legs ask {:.3}, pays up to {:.3}, {} quotes): {}", rule, left, q.picks.len(), product(&q.picks, |p| p.ask), cap, q.quotes, if q.note.is_empty() { "-" } else { &q.note });
             if let Some(f) = fill.filter(|f| f.status == "executed" && f.contracts > 0.0) {
-                bought.insert(close);
+                bought.insert((close, rule.to_string()));
                 println!("[COMBO] REAL MONEY {} {} legs, last try: bought {:.2} at {:.3} (quote {})", rule, q.picks.len(), f.contracts, f.price, f.quote_id);
                 if f.side_ok == Some(false) {
                     live_off = Some(format!("the {} fill came back as NO, check COMBO_ACCEPT_SIDE", rule));
@@ -1112,15 +1131,16 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
                 println!("[COMBO] {} legs picked; collections: {}", picks.len(), if seen.is_empty() { "none".to_string() } else { seen.join(" | ") });
                 append(&json!({ "t": now, "close_ts": close, "collections": seen }));
                 let mut priced: HashMap<String, Quote> = HashMap::new();
+                let mut filled_keys: HashSet<String> = HashSet::new();
                 if hawaii_day_start(now) != live_day {
                     live_day = hawaii_day_start(now);
                     live_pnl = 0.0;
                 }
-                for (rule, combo) in build_combos(&picks, cfg.max_p, &stats, &commodities) {
+                for (rule, combo) in build_combos(&picks, cfg.max_p, &stats, &commodities).into_iter().filter(|(r, _)| cfg.runs(r)) {
                     let key = combo_key(&combo);
                     let mut live_note = String::new();
-                    let wants_live = cfg.live_rules.contains(rule) && !bought.contains(&close);
-                    if cfg.live_rules.contains(rule) && bought.contains(&close) {
+                    let wants_live = cfg.live_rules.contains(rule) && !bought.contains(&(close, rule.to_string()));
+                    if cfg.live_rules.contains(rule) && bought.contains(&(close, rule.to_string())) {
                         live_note = "real money already bought earlier this window".into();
                     }
                     if !priced.contains_key(&key) {
@@ -1143,9 +1163,12 @@ pub async fn run(client: reqwest::Client, rest_base: &'static str, key_id: Strin
                         priced.insert(key.clone(), q);
                     }
                     let q = &priced[&key];
-                    let fill = q.fill.as_ref().filter(|_| wants_live);
+                    let fill = q.fill.as_ref().filter(|_| wants_live && !filled_keys.contains(&key));
+                    if fill.is_some() {
+                        filled_keys.insert(key.clone());
+                    }
                     if let Some(f) = fill.filter(|f| f.status == "executed" && f.contracts > 0.0) {
-                        bought.insert(close);
+                        bought.insert((close, rule.to_string()));
                         println!("[COMBO] REAL MONEY {} {} legs: bought {:.2} at {:.3} (quote {}){}", rule, q.picks.len(), f.contracts, f.price, f.quote_id, if f.side_ok == Some(false) { " — POSITION IS NO, real money combos stopped" } else { "" });
                         if f.side_ok == Some(false) {
                             live_off = Some(format!("the {} fill came back as NO, check COMBO_ACCEPT_SIDE", rule));
@@ -1239,6 +1262,12 @@ mod tests {
 
     fn pk(name: &str, side: &'static str, p: f64, ask: f64) -> Pick {
         Pick { name: name.into(), ticker: format!("T-{}", name), event: format!("E-{}", name), side, p, ask, strike: 1.0 }
+    }
+
+    #[test]
+    fn the_profitable_combos_run_by_default() {
+        let r: Vec<&str> = DEFAULT_RULES.split(',').collect();
+        assert_eq!(r, vec!["big5", "btc_eth", "btc_gold", "btc_eth_gold", "max"]);
     }
 
     #[test]
