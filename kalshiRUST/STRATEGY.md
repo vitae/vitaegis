@@ -1454,3 +1454,4 @@ Stake ($20 flat), slots (learn 1, fitted 2, chart 1), the one-side lock, the cus
 Research since Dec 12: fitted 87 buys 93% won, +30% of the stake; chart 74 buys 84%, +23%. The newly allowed slices: chart
 at 65c and up Dec 5-9 29 of 48 (-17%), Dec 10-12 21 of 26 (+10%), Dec 13-16 25 of 28 (+17%), all 102 about -1%; fitted at
 55c-64c 13 of 19 (+9%). The chart slice rests on the last week only. Review after 30 real chart buys at 65c+.
+- Dec 16 23:27 UTC, owner: "Change bets to $10", then "Restart bot now". LIVE_STAKE_DOLLARS 20 -> 10 (learn, fitted, chart; capped at 94% of the balance; worst window $40). Real combos stay $9.
