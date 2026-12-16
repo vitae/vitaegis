@@ -2629,7 +2629,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         maker_feeds: std::sync::Mutex::new(None),
     });
     match &ctx.maker {
-        Some(m) => println!("[MAKER] On: real-money entries rest post-only bids up to {}c, 1c under the ask, cushion max(${:.0}, {:.1} x 1-min sigma x sqrt(min left)), lockout {:.0}s, feed age {} ms, requote debounce {} ms", m.max_entry_cents, m.min_cushion_dollars, m.vol_multiplier, m.final_lockout_secs, m.max_feed_age_ms, m.requote_debounce_ms),
+        Some(m) => println!("[MAKER] On: real-money entries rest post-only bids up to {}c, {}c under the ask, cushion max(${:.0}, {:.1} x 1-min sigma x sqrt(min left)), lockout {:.0}s, feed age {} ms, requote debounce {} ms", m.max_entry_cents, m.bid_offset_cents, m.min_cushion_dollars, m.vol_multiplier, m.final_lockout_secs, m.max_feed_age_ms, m.requote_debounce_ms),
         None => println!("[MAKER] Off (USE_MAKER_LOOP): real-money entries buy at the ask, immediate-or-cancel"),
     }
     match &ctx.topup {

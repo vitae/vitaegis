@@ -1,5 +1,5 @@
 //! Post-only maker execution for one KXBTC15M entry (USE_MAKER_LOOP). Instead of an immediate-or-cancel buy at the
-//! ask, the loop rests a post-only bid one cent under the ask (never above MAKER_MAX_ENTRY_CENTS), moves it when the
+//! ask, the loop rests a post-only bid MAKER_BID_OFFSET_CENTS under the ask (default 1) (never above MAKER_MAX_ENTRY_CENTS), moves it when the
 //! book moves, pulls it the moment BTC's cushion from the strike or the 60-second BRTI average stops supporting the
 //! side, and counts every fill pushed on Kalshi's `fill` channel so a replacement only asks for what is still unfilled.
 //!
@@ -103,12 +103,14 @@ pub struct MakerConfig {
     pub min_cushion_dollars: f64,
     pub vol_multiplier: f64,
     pub max_entry_cents: u32,
+    /// Cents under the ask the bid rests at (MAKER_BID_OFFSET_CENTS; 1 = one cent under, the original behaviour).
+    pub bid_offset_cents: u32,
     pub requote_debounce_ms: u64,
 }
 
 impl Default for MakerConfig {
     fn default() -> Self {
-        MakerConfig { max_feed_age_ms: 400, final_lockout_secs: 15.0, min_cushion_dollars: 25.0, vol_multiplier: 1.5, max_entry_cents: 92, requote_debounce_ms: 300 }
+        MakerConfig { max_feed_age_ms: 400, final_lockout_secs: 15.0, min_cushion_dollars: 25.0, vol_multiplier: 1.5, max_entry_cents: 92, bid_offset_cents: 1, requote_debounce_ms: 300 }
     }
 }
 
@@ -129,6 +131,7 @@ impl MakerConfig {
             min_cushion_dollars: get("MAKER_MIN_CUSHION_DOLLARS", d.min_cushion_dollars),
             vol_multiplier: get("MAKER_VOL_MULTIPLIER", d.vol_multiplier),
             max_entry_cents: get("MAKER_MAX_ENTRY_CENTS", d.max_entry_cents),
+            bid_offset_cents: get("MAKER_BID_OFFSET_CENTS", d.bid_offset_cents).max(1),
             requote_debounce_ms: get("MAKER_REQUOTE_DEBOUNCE_MS", d.requote_debounce_ms),
         })
     }
@@ -174,7 +177,7 @@ pub fn evaluate_safety(cfg: &MakerConfig, tick: &MarketTick, book: &OrderBookTop
         return Err(Unsafe::BrtiWrongSide);
     }
     let ask = book.ask_for(side).ok_or(Unsafe::NoBook)?;
-    let price = ask.saturating_sub(1).min(cfg.max_entry_cents);
+    let price = ask.saturating_sub(cfg.bid_offset_cents.max(1)).min(cfg.max_entry_cents);
     if price < 1 {
         return Err(Unsafe::PriceTooLow);
     }
@@ -580,6 +583,10 @@ mod tests {
         let now = Instant::now();
         assert_eq!(evaluate_safety(&c, &tick(STRIKE + 200.0), &book(80, 85), STRIKE, Side::Yes, 300.0, now), Ok(84));
         assert_eq!(evaluate_safety(&c, &tick(STRIKE + 200.0), &book(96, 97), STRIKE, Side::Yes, 300.0, now), Ok(92));
+        let five = MakerConfig { bid_offset_cents: 5, ..c };
+        assert_eq!(evaluate_safety(&five, &tick(STRIKE + 200.0), &book(80, 85), STRIKE, Side::Yes, 300.0, now), Ok(80));
+        assert_eq!(evaluate_safety(&five, &tick(STRIKE - 200.0), &book(15, 20), STRIKE, Side::No, 300.0, now), Ok(80));
+        assert_eq!(evaluate_safety(&five, &tick(STRIKE + 200.0), &book(1, 3), STRIKE, Side::Yes, 300.0, now), Err(Unsafe::PriceTooLow));
         assert_eq!(evaluate_safety(&c, &tick(STRIKE - 200.0), &book(15, 20), STRIKE, Side::No, 300.0, now), Ok(84));
         assert_eq!(evaluate_safety(&c, &tick(STRIKE + 200.0), &book(80, 85), STRIKE, Side::Yes, 15.0, now), Err(Unsafe::FinalLockout));
         assert_eq!(evaluate_safety(&c, &tick(STRIKE + 30.0), &book(80, 85), STRIKE, Side::Yes, 300.0, now), Err(Unsafe::InsideCushion));
