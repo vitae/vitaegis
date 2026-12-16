@@ -11,13 +11,15 @@ interface Props {
   /** TradingView symbol with its exchange, e.g. NASDAQ:NVDA. */
   symbol: string;
   name: string;
+  /** One span with its candle size, e.g. 1d|1. Replaces the widget's own span tabs. */
+  range?: string;
 }
 
 /**
  * TradingView's Symbol Overview widget in the brand's colors. The script loads only once
  * the chart is near the viewport, so it costs nothing on first paint.
  */
-export default function TvChart({ symbol, name }: Props) {
+export default function TvChart({ symbol, name, range }: Props) {
   const host = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -34,7 +36,7 @@ export default function TvChart({ symbol, name }: Props) {
       script.type = 'text/javascript';
       script.async = true;
       script.innerHTML = JSON.stringify({
-        symbols: [[name, `${symbol}|1M`]],
+        symbols: [[name, `${symbol}|${range ? range.split('|')[0].toUpperCase() : '1M'}`]],
         chartOnly: false,
         width: '100%',
         height: '100%',
@@ -60,7 +62,7 @@ export default function TvChart({ symbol, name }: Props) {
         valuesTracking: '1',
         changeMode: 'price-and-percent',
         chartType: 'candlesticks',
-        dateRanges: DATE_RANGES,
+        dateRanges: range ? [range] : DATE_RANGES,
         upColor: '#00ff00',
         downColor: '#ff0000',
         borderUpColor: '#00ff00',
@@ -85,7 +87,7 @@ export default function TvChart({ symbol, name }: Props) {
       seen.disconnect();
       el.replaceChildren();
     };
-  }, [symbol, name]);
+  }, [symbol, name, range]);
 
   return <div ref={host} className="tradingview-widget-container h-full w-full" />;
 }

@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useState, type ReactNode } from 'react';
 import Prompt from '../stocks/Prompt';
+import TvChart from '../stocks/TvChart';
 import { signedUsd, tone, usd } from '../stocks/format';
 import styles from '../stocks/stocks.module.css';
 import {
@@ -173,6 +174,131 @@ function IbkrLink({ connected, mode }: { connected: boolean; mode: string | null
         </span>
       )}
     </p>
+  );
+}
+
+const EXCHANGE: Record<string, string> = {
+  SPY: 'AMEX',
+  IWM: 'AMEX',
+  TSM: 'NYSE',
+  ORCL: 'NYSE',
+  DELL: 'NYSE',
+};
+
+const SPANS: Array<{ range: string; label: string; candles: string }> = [
+  { range: '1d|1', label: 'LIVE', candles: 'today, 1-minute candles' },
+  { range: '1w|15', label: '1W', candles: '15-minute candles' },
+  { range: '1m|30', label: '1M', candles: '30-minute candles' },
+  { range: '3m|60', label: '3M', candles: 'hourly candles' },
+  { range: '12m|1D', label: '1Y', candles: 'daily candles' },
+  { range: '60m|1W', label: '5Y', candles: 'weekly candles' },
+];
+
+function TradeChart({ desk }: { desk: DeskState | undefined }) {
+  const symbols = [
+    ...new Set([...(desk?.watchlist ?? []), ...(desk?.plans ?? []).map((p) => p.symbol)]),
+  ];
+  const [picked, setPicked] = useState<string | null>(null);
+  const [span, setSpan] = useState(0);
+  const symbol = picked ?? (symbols.includes('NVDA') ? 'NVDA' : symbols[0]);
+  if (!symbol) return null;
+  const plan = desk?.plans.find((p) => p.symbol === symbol);
+  const at = SPANS[span];
+  return (
+    <div className="mb-8">
+      <div className="flex flex-wrap gap-2">
+        {symbols.map((s) => (
+          <button
+            key={s}
+            type="button"
+            onClick={() => setPicked(s)}
+            aria-pressed={s === symbol}
+            className={`${styles.tab} ${s === symbol ? styles.tabOn : ''}`}
+          >
+            {s}
+          </button>
+        ))}
+      </div>
+      <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+        <button
+          type="button"
+          onClick={() => setSpan(0)}
+          aria-pressed={span === 0}
+          className={`${styles.tab} ${span === 0 ? styles.tabOn : ''}`}
+        >
+          <span className="relative mr-2 inline-flex h-2 w-2" aria-hidden="true">
+            {span === 0 && (
+              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-black opacity-75" />
+            )}
+            <span
+              className={`relative inline-flex h-2 w-2 rounded-full ${span === 0 ? 'bg-black' : 'bg-vitae-green'}`}
+            />
+          </span>
+          LIVE
+        </button>
+        <button
+          type="button"
+          onClick={() => setSpan((n) => Math.min(SPANS.length - 1, n + 1))}
+          disabled={span === SPANS.length - 1}
+          aria-label="Zoom out one step"
+          className={`${styles.tab} disabled:opacity-40`}
+        >
+          − zoom out
+        </button>
+        <button
+          type="button"
+          onClick={() => setSpan((n) => Math.max(0, n - 1))}
+          disabled={span === 0}
+          aria-label="Zoom in one step"
+          className={`${styles.tab} disabled:opacity-40`}
+        >
+          + zoom in
+        </button>
+        <span className="text-vitae-gray">
+          {SPANS.map((s) => s.label).join(' → ')} · showing{' '}
+          <span className="text-white">{at.label}</span>, {at.candles}
+        </span>
+      </div>
+      <div className={`${styles.chart} mt-3`}>
+        <TvChart
+          symbol={`${EXCHANGE[symbol] ?? 'NASDAQ'}:${symbol}`}
+          name={symbol}
+          range={at.range}
+        />
+      </div>
+      {plan ? (
+        <dl className={`${styles.facts} mt-4`}>
+          <div>
+            <dt>{symbol} plan</dt>
+            <dd>
+              {plan.structure}, expires {plan.expiry ?? '—'} · <Verdict p={plan} />
+            </dd>
+          </div>
+          <div>
+            <dt>price at scan</dt>
+            <dd>{plan.spot !== null ? `$${usd(plan.spot)}` : '—'}</dd>
+          </div>
+          <div>
+            <dt>breakeven</dt>
+            <dd className="text-vitae-yellow">
+              {plan.breakeven !== null ? `$${usd(plan.breakeven)}` : '—'}
+            </dd>
+          </div>
+          <div>
+            <dt>max loss</dt>
+            <dd>{plan.maxLoss !== null ? `$${usd(plan.maxLoss)}` : '—'}</dd>
+          </div>
+        </dl>
+      ) : (
+        <p className="mt-3 text-xs text-vitae-gray">
+          No plan for {symbol} yet. Its strikes and breakeven show here after the next scan.
+        </p>
+      )}
+      <p className="mt-3 text-xs text-vitae-gray">
+        Chart by TradingView. Its prices are TradingView&apos;s feed, not the desk&apos;s IBKR
+        quotes.
+      </p>
+    </div>
   );
 }
 
@@ -469,6 +595,7 @@ export default function Hud() {
               flags="--watchlist --why"
               label="What the desk is planning: its latest scan of every watchlist stock"
             >
+              <TradeChart desk={desk} />
               {!desk || desk.plans.length === 0 ? (
                 <Empty>
                   No scan yet. The desk scans the watchlist every five minutes while the US market

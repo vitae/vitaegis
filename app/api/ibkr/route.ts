@@ -23,7 +23,7 @@ const HEADERS = { 'Cache-Control': 'public, s-maxage=5, stale-while-revalidate=2
 export async function GET() {
   const sb = supabaseAdmin();
   if (!sb) return NextResponse.json({ error: 'supabase not configured' }, { status: 503 });
-  const [events, research, beats, signals, orders, positions] = await Promise.all([
+  const [events, research, beats, signals, orders, positions, config] = await Promise.all([
     sb
       .from('ibkr_events')
       .select('id, at, kind, mode, idempotency_key, underlying, detail')
@@ -44,7 +44,7 @@ export async function GET() {
     sb
       .from('ibkr_signals')
       .select(
-        'id, at, run_id, mode, symbol, trend, structure, expiry, price, is_credit, max_loss, market_odds, model_odds, edge, verdict, reasons',
+        'id, at, run_id, mode, symbol, trend, structure, expiry, price, is_credit, max_loss, breakeven, spot, market_odds, model_odds, edge, verdict, reasons',
       )
       .order('at', { ascending: false })
       .limit(SIGNAL_ROWS),
@@ -64,6 +64,7 @@ export async function GET() {
       .eq('status', 'open')
       .order('opened_at', { ascending: false })
       .limit(50),
+    sb.from('ibkr_config').select('watchlist').eq('id', 1).limit(1),
   ]);
   if (events.error) {
     const missing =
@@ -83,6 +84,7 @@ export async function GET() {
         (orders.data ?? []) as DeskOrder[],
         (positions.data ?? []) as DeskPosition[],
         new Date(),
+        config.data?.[0]?.watchlist,
       ),
       at: new Date().toISOString(),
     },

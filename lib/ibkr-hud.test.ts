@@ -173,7 +173,9 @@ describe('ibkr desk', () => {
       [],
       [],
       NOW,
+      ['nvda', 'TSLA', 7],
     );
+    expect(d.watchlist).toEqual(['NVDA', 'TSLA']);
     expect(d.online).toBe(true);
     expect(d.mode).toBe('PAPER');
     expect(d.account?.netLiq).toBe(1000000);

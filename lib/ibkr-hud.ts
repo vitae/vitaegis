@@ -301,6 +301,8 @@ export interface DeskSignal {
   price: number | null;
   is_credit: boolean | null;
   max_loss: number | null;
+  breakeven?: number | null;
+  spot?: number | null;
   market_odds: number | null;
   model_odds: number | null;
   edge: number | null;
@@ -345,6 +347,8 @@ export interface Plan {
   price: number | null;
   credit: boolean;
   maxLoss: number | null;
+  breakeven: number | null;
+  spot: number | null;
   market: number | null;
   model: number | null;
   edge: number | null;
@@ -370,6 +374,7 @@ export interface DeskState {
     workingOrders: number;
   } | null;
   lastScan: string | null;
+  watchlist: string[];
   plans: Plan[];
   counts: { enter: number; watch: number; skip: number };
   orders: DeskOrder[];
@@ -385,6 +390,7 @@ export function summarizeDesk(
   orders: DeskOrder[],
   positions: DeskPosition[],
   now: Date,
+  watchlist: unknown = [],
 ): DeskState {
   const beat = [...beats].sort((a, b) => b.at.localeCompare(a.at))[0] ?? null;
   const ageSecs = beat
@@ -408,6 +414,8 @@ export function summarizeDesk(
       price: num(s.price),
       credit: s.is_credit === true,
       maxLoss: num(s.max_loss),
+      breakeven: num(s.breakeven),
+      spot: num(s.spot),
       market: num(s.market_odds),
       model: num(s.model_odds),
       edge: num(s.edge),
@@ -445,6 +453,9 @@ export function summarizeDesk(
           }
         : null,
     lastScan,
+    watchlist: Array.isArray(watchlist)
+      ? watchlist.filter((w): w is string => typeof w === 'string').map((w) => w.toUpperCase())
+      : [],
     plans,
     counts: {
       enter: plans.filter((p) => p.verdict === 'ENTER').length,
