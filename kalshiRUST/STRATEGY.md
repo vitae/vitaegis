@@ -1412,3 +1412,4 @@ windows run, so no skip in the first hour after a restart. Real buys unchanged. 
 Owner: "the 7 to 10 minute slice is the weakest ... we should remove this". No learn buy or rebuy (paper or real) with 420-599 s
 left. Learn buys Dec 10-16 at 50-79c: 7-10 min won 73% and lost 16% of stake on paper (45 buys), 9% real (10); 10+ min won
 80% (+19%, 110 buys), under 7 min 79% (+18%, 34). Slice differences are within noise; this is the owner's call.
+- Dec 16 06:15 UTC: settle rows landed a window late (lag 15.1 min since ~05:00 UTC; 0.2 min before). Main loop settled only once per window at its start; when Kalshi had not posted the result (or the lookup hit a 429) trades waited a full window. Fix: a background retry every 20 s while any trade is unsettled past close, and one market lookup per ticker per pass. Needs a restart.
