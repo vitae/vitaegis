@@ -237,12 +237,15 @@ const REAL_MAX_BETS_PER_WINDOW: usize = 1;
 /// bet is fitted and fitted buys again (side is held by the window lock). Fitted research repeat buys won 32 of 32, Dec 9-15.
 const FITTED_REAL_MAX_BUYS: usize = 2;
 
+/// Dec 16 07:54 UTC, owner chose "Let two rules bet in the same window" (option 1): each real rule has its own slot, so learn,
+/// fitted and chart can each place a real bet in one window (learn 1, fitted up to 2, chart 1; at most $80 at $20 a bet). The
+/// window's one-side lock and every entry filter are unchanged. Dec 9-16 research: fitted on a learn window's side 19 of 20
+/// won (+35c per $1), chart 34 of 39 (+31c).
 fn real_slot_open(held_ids: &[String], tag: &str) -> bool {
-    let held = held_ids.len();
-    if held < REAL_MAX_BETS_PER_WINDOW {
-        return true;
-    }
-    tag == "fitted" && held < FITTED_REAL_MAX_BUYS && held_ids.iter().all(|id| id.starts_with("fitted-"))
+    let prefix = format!("{}-", tag);
+    let own = held_ids.iter().filter(|id| id.starts_with(&prefix)).count();
+    let cap = if tag == "fitted" { FITTED_REAL_MAX_BUYS } else { REAL_MAX_BETS_PER_WINDOW };
+    own < cap
 }
 /// Dec 15 (owner: "can we increase that percentage of wins while maintaining optimal profit?"): fitted's real leg skips
 /// asks of 55c-64c. Research: 105 bets 87% +29%/$; without 55-64c 89 bets 90% +33%/$, better before and after Dec 12
@@ -5969,14 +5972,16 @@ mod tests {
     }
 
     #[test]
-    fn only_fitted_may_add_a_second_real_bet_after_its_own() {
+    fn each_real_rule_has_its_own_slot_in_a_window() {
         let f = vec!["fitted-KXBTC15M-26DEC150300-00-1".to_string()];
         let l = vec!["learn-KXBTC15M-26DEC150300-00-1".to_string()];
-        assert!(real_slot_open(&[], "learn") && real_slot_open(&[], "fitted"));
-        assert!(real_slot_open(&f, "fitted"));
-        assert!(!real_slot_open(&f, "learn") && !real_slot_open(&l, "fitted") && !real_slot_open(&l, "learn"));
+        let c = vec!["chart-KXBTC15M-26DEC150300-00-1".to_string()];
+        assert!(real_slot_open(&[], "learn") && real_slot_open(&[], "fitted") && real_slot_open(&[], "chart"));
+        assert!(real_slot_open(&f, "fitted") && real_slot_open(&f, "learn") && real_slot_open(&f, "chart"));
+        assert!(real_slot_open(&l, "fitted") && !real_slot_open(&l, "learn") && real_slot_open(&l, "chart"));
+        assert!(!real_slot_open(&c, "chart"));
         let ff = vec![f[0].clone(), f[0].clone()];
-        assert!(!real_slot_open(&ff, "fitted"));
+        assert!(!real_slot_open(&ff, "fitted") && real_slot_open(&ff, "learn"));
     }
 
     #[test]
