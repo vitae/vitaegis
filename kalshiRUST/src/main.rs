@@ -188,6 +188,30 @@ const LEARN_SKIP_TO_SECS_LEFT: f64 = 600.0;
 fn learn_bet_secs_ok(rem: f64) -> bool {
     (LEARN_BET_MIN_SECS_LEFT..=LEARN_BET_MAX_SECS_LEFT).contains(&rem) && !(LEARN_SKIP_FROM_SECS_LEFT..LEARN_SKIP_TO_SECS_LEFT).contains(&rem)
 }
+/// Dec 16, owner: "Paper only trial". Learning-model signals Dec 10-16 (131 windows, 6-11 min left): buying at the signal
+/// won 69% for +2.0c a buy; when the side's ask fell 2c or more in the next 3 minutes the call won only 54% (78 windows),
+/// and when it never did (53 windows) it won 91%, +7.6c a buy bought 3 minutes later at about 82c (+17.4c Dec 10-13,
+/// +2.1c after). Paper rule "learn wait": note the first signal, drop the window if the ask falls LEARN_WAIT_DIP under the
+/// signal price in the next LEARN_WAIT_SECS, else buy then. Paper only, flat stake; real money needs the owner's OK.
+const LEARN_WAIT_ON: bool = true;
+const LEARN_WAIT_MIN_SECS_LEFT: f64 = 360.0;
+const LEARN_WAIT_MAX_SECS_LEFT: f64 = 660.0;
+const LEARN_WAIT_SECS: i64 = 180;
+const LEARN_WAIT_DIP: f64 = 0.02;
+const LEARN_WAIT_MAX_PRICE: f64 = 0.95;
+#[derive(Debug, PartialEq)]
+enum LearnWait { Wait, Dipped, Buy }
+fn learn_wait_step(sig_price: f64, ask_now: f64, elapsed_secs: i64) -> LearnWait {
+    if ask_now <= sig_price - LEARN_WAIT_DIP + 1e-9 {
+        LearnWait::Dipped
+    } else if elapsed_secs >= LEARN_WAIT_SECS && ask_now >= LEARN_MIN_PRICE - 1e-9 && ask_now <= LEARN_WAIT_MAX_PRICE + 1e-9 {
+        LearnWait::Buy
+    } else if elapsed_secs >= LEARN_WAIT_SECS {
+        LearnWait::Dipped
+    } else {
+        LearnWait::Wait
+    }
+}
 /// Dec 15, owner: "Remove the underdog". The learning model buys only the favourite, paper and real: its buys under 50c
 /// won 3 of 12 on paper and 3 of 9 real Dec 11-14.
 const LEARN_MIN_PRICE: f64 = 0.50;
@@ -3306,6 +3330,8 @@ async fn run_window(
     let mut learn_live_best = f64::MIN;
     let mut gap_live_done = false;
     let mut rebuy_done = false;
+    let mut wait_sig: Option<(Side, f64, i64)> = None;
+    let mut wait_done = false;
     let mut rebuy_low: Option<f64> = None;
     let mut learn_p: Option<f64> = None;
     let mut strike_side: Option<i8> = None;
@@ -3867,6 +3893,37 @@ async fn run_window(
                                 }
                             } else {
                                 println!("[SIM] {} | learn {} @ {:.0}c: the simulated account's daily stop is hit", ticker, edge.side.as_str().to_uppercase(), edge.price * 100.0);
+                            }
+                        }
+                    }
+                    if LEARN_WAIT_ON && !wait_done && strike_crosses < CHOPPY_MAX_CROSSES && leg_on(ctx, true) {
+                        match wait_sig {
+                            None => {
+                                if (LEARN_WAIT_MIN_SECS_LEFT..=LEARN_WAIT_MAX_SECS_LEFT).contains(&rem) {
+                                    if let Some(e) = learn_entry(p, bid, ask).filter(|e| learn_far(spot, strike, learn_z) && e.price >= LEARN_PAPER_MIN_PRICE - 1e-9) {
+                                        wait_sig = Some((e.side, e.price, now));
+                                    }
+                                }
+                            }
+                            Some((side, sig_price, t0)) => {
+                                let ask_now = match side { Side::Yes => ask, Side::No => 1.0 - bid };
+                                match learn_wait_step(sig_price, ask_now, now - t0) {
+                                    LearnWait::Wait => {}
+                                    LearnWait::Dipped => {
+                                        wait_done = true;
+                                        println!("[SIM] {} | learn wait {} skipped: ask {:.0}c against {:.0}c at the signal", ticker, side.as_str().to_uppercase(), ask_now * 100.0, sig_price * 100.0);
+                                    }
+                                    LearnWait::Buy => {
+                                        wait_done = true;
+                                        let (balance, allowed) = sim_state(ctx).await;
+                                        let edge = models::Edge { side, price: ask_now, cents: models::ev_cents(p, side, ask_now), p_yes: p };
+                                        let note = format!("learn wait buy | {:.0}s left | signal at {:.0}c, now {:.0}c with no dip of {:.0}c in {}s | BTC {:+.0} from the strike | sim balance ${:.2}",
+                                            rem, sig_price * 100.0, ask_now * 100.0, LEARN_WAIT_DIP * 100.0, now - t0, spot - strike, balance);
+                                        if allowed {
+                                            sim_record(ctx, &ticker, strike, close_ts, spot, edge, LEARN_STAKE_DOLLARS.min(balance), "learn wait", &note).await;
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -5698,6 +5755,11 @@ mod tests {
         assert!(rebuy_entry(0.57, Side::Yes, 0.55, 0.73, 0.53).is_none(), "the model no longer rates it");
         assert!(rebuy_entry(0.36, Side::No, 0.55, 0.73, 0.53).is_some() && rebuy_entry(0.52, Side::Yes, 0.42, 0.60, 0.40).is_none());
         assert!(learn_entry(0.45, 0.29, 0.30).is_none(), "under 50c is the underdog");
+        assert_eq!(learn_wait_step(0.65, 0.66, 60), LearnWait::Wait);
+        assert_eq!(learn_wait_step(0.65, 0.63, 60), LearnWait::Dipped);
+        assert_eq!(learn_wait_step(0.65, 0.64, 180), LearnWait::Buy);
+        assert_eq!(learn_wait_step(0.65, 0.82, 181), LearnWait::Buy);
+        assert_eq!(learn_wait_step(0.65, 0.97, 181), LearnWait::Dipped);
         assert!(learn_bet_secs_ok(700.0) && learn_bet_secs_ok(600.0) && learn_bet_secs_ok(419.0) && learn_bet_secs_ok(120.0));
         assert!(!learn_bet_secs_ok(599.0) && !learn_bet_secs_ok(420.0) && !learn_bet_secs_ok(500.0) && !learn_bet_secs_ok(721.0) && !learn_bet_secs_ok(119.0));
         assert!(!learn_far(50_029.0, 50_000.0, Some(1.0)) && !learn_far(49_985.0, 50_000.0, Some(1.0)) && !learn_far(0.0, 50_000.0, Some(1.0)));

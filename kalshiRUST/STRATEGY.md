@@ -1419,3 +1419,12 @@ left. Learn buys Dec 10-16 at 50-79c: 7-10 min won 73% and lost 16% of stake on 
 - 16:19 UTC Dec 16 owner: "keep what was profitable and remove what wasn't": real and recorded combos now btc_eth, btc_eth_gold, max only (big5 -7.33 and btc_gold -1.34 dropped).
 - 20:34 UTC Dec 16 owner: "up our combo bet to 10": real combo stake $10 each (COMBO_LIVE_STAKE_DOLLARS; VPS .env had 1, set to 10). Exchange 1 holds ~$9, so a $10 combo cannot fill until money is added there; daily combo stop $25 ends real combos after ~2 losses.
 - 20:36 UTC Dec 16 owner: "Change combo bets to 5" (replaces the 20:34 $10): real combo stake $5 each.
+
+## Dec 16: paper trial "learn wait" (skip a signal whose price falls after it fires)
+
+Owner: "Paper only trial". Learning-model signals Dec 10-16 (131 windows, 6-11 min left, 50-79c): buying at the signal won 69%
+(+2.0c a buy); the 78 where the side's ask fell 2c or more within 3 minutes won 54%; the 53 that did not won 91%, +7.6c a buy
+bought 3 minutes later at ~82c (+17.4c Dec 10-13, +2.1c after). Paper rule "learn wait": notes the first learn signal in
+360-660 s left, drops the window if the ask falls 2c under the signal price within 180 s, else buys at the ask then (50-95c,
+flat paper stake, same paper skips as every sim buy). Paper only; real money needs the owner's OK. Test at 20+ buys.
+- 20:36:58 UTC Dec 16 owner: "Change combo bets to 9" (latest; replaces 10 and 5): real combo stake $9 each. Exchange 1 holds ~$9.

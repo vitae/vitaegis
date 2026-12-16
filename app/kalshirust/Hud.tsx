@@ -348,8 +348,8 @@ export default function Hud() {
             <Section
               id="combos"
               index="06"
-              title="Combos: $5 real money on BTC+ETH, BTC+ETH+Gold and every leg 90c+"
-              note="Kept apart from the BTC windows. Two minutes before every close the bot takes each 15-minute crypto and metals market's favourite and bets $1 on paper on each combo. Real money ($5 each) on the combos that made money in the Dec 16 review, only in the last 2 minutes, every leg 80%+, never above the legs' price, and only when a maker quotes. The others were dropped. Earlier combos: BTC ETH SOL XRP DOGE, BTC SOL XRP, BTC ETH Gold Silver Platinum, the best 8 (no BTC, oil or copper), ETH SOL XRP DOGE, the 7 coins ETH SOL XRP DOGE BNB HYPE ZEC, 7 coins + 1, ETH + BTC, Gold + Silver, ETH + DOGE + BNB, BTC + Gold, BTC + ETH + Gold and every leg at 90¢+. Oil is tracked on its own. Green legs landed, red legs missed."
+              title="Combos: $9 real money on BTC+ETH, BTC+ETH+Gold and every leg 90c+"
+              note="Kept apart from the BTC windows. Two minutes before every close the bot takes each 15-minute crypto and metals market's favourite and bets $1 on paper on each combo. Real money ($9 each) on the combos that made money in the Dec 16 review, only in the last 2 minutes, every leg 80%+, never above the legs' price, and only when a maker quotes. The others were dropped. Earlier combos: BTC ETH SOL XRP DOGE, BTC SOL XRP, BTC ETH Gold Silver Platinum, the best 8 (no BTC, oil or copper), ETH SOL XRP DOGE, the 7 coins ETH SOL XRP DOGE BNB HYPE ZEC, 7 coins + 1, ETH + BTC, Gold + Silver, ETH + DOGE + BNB, BTC + Gold, BTC + ETH + Gold and every leg at 90¢+. Oil is tracked on its own. Green legs landed, red legs missed."
             >
               <Combos />
             </Section>
