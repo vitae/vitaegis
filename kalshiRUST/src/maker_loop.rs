@@ -362,7 +362,7 @@ impl<'a, C: KalshiClient> Loop<'a, C> {
             return;
         }
         self.last_action = Some(Instant::now());
-        let coid = format!("{}-{}-{}", self.p.tag, self.p.ticker, fresh_uuid());
+        let coid = format!("{}-{}-{}", self.p.tag, self.p.ticker, &fresh_uuid().replace('-', "")[..12]);
         match self.client.place_post_only_limit(&self.p.ticker, self.p.side, price_cents, count_fp, &coid).await {
             Ok(Some(id)) => {
                 if !self.out.orders.is_empty() {

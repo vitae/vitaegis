@@ -5078,7 +5078,7 @@ impl maker_loop::KalshiClient for LiveKalshi {
             return Ok(None);
         }
         if !status.is_success() {
-            return Err(format!("{} {}", status, v));
+            return Err(format!("{} {} | sent {}", status, v, body));
         }
         v["order_id"].as_str().map(|id| Some(id.to_string())).ok_or_else(|| format!("no order_id in order response: {}", v))
     }
