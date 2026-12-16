@@ -74,7 +74,7 @@ export default function OtherPaper() {
         <Stat
           label="Still open"
           value={String(open.length)}
-          toneClass="text-vitae-cyan"
+          toneClass="text-vitae-orange"
           sub={`${dollars(stake)} of pretend money riding`}
         />
         <Stat
@@ -101,8 +101,8 @@ export default function OtherPaper() {
           </thead>
           <tbody>
             {bets.map((b) => (
-              <tr key={b.id} className="border-t border-white/5 text-vitae-cyan">
-                <Td className="text-vitae-cyan/80">{hst(b.placed_at, true)}</Td>
+              <tr key={b.id} className="border-t border-white/5 text-vitae-orange">
+                <Td className="text-vitae-orange/80">{hst(b.placed_at, true)}</Td>
                 <Td title={b.ticker}>{b.market}</Td>
                 <Td className="font-semibold">{b.pick}</Td>
                 <Td right>{`${Number(b.price_cents)}¢`}</Td>
@@ -113,12 +113,12 @@ export default function OtherPaper() {
                 <Td right className="text-vitae-red">
                   {signedDollars(b.if_lose_cents)}
                 </Td>
-                <Td className="text-vitae-cyan/80">
+                <Td className="text-vitae-orange/80">
                   {b.settles_at ? hst(b.settles_at, true) : '—'}
                 </Td>
                 <Td right>
                   {b.result === 'open' ? (
-                    <span className="text-vitae-cyan/70">open</span>
+                    <span className="text-vitae-orange/70">open</span>
                   ) : (
                     <span
                       className={`rounded-full px-2 py-0.5 text-xs font-semibold ${b.result === 'won' ? 'bg-vitae-green/15 text-vitae-green' : 'bg-vitae-red/15 text-vitae-red'}`}

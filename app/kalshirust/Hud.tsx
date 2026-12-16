@@ -357,7 +357,7 @@ export default function Hud() {
             <Section
               id="otherbtc"
               index="BTC+"
-              title={<Paper>Other Bitcoin markets</Paper>}
+              title={<span className="text-vitae-orange">Other Bitcoin markets</span>}
               note={
                 <>
                   <Paper>Paper only</Paper>, no real order: pretend $100 bets on Kalshi&apos;s
