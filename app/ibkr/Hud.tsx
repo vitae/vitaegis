@@ -5,13 +5,36 @@ import { useEffect, useState, type ReactNode } from 'react';
 import Prompt from '../stocks/Prompt';
 import { signedUsd, tone, usd } from '../stocks/format';
 import styles from '../stocks/stocks.module.css';
-import { REJECT_LABEL, type Call, type HudState, type IbkrResearch } from '@/lib/ibkr-hud';
+import {
+  REJECT_LABEL,
+  type Call,
+  type DeskState,
+  type HudState,
+  type IbkrResearch,
+  type Plan,
+} from '@/lib/ibkr-hud';
 
 const POLL_MS = 10_000;
 
-const WINDOWS = ['engine', 'account', 'calls', 'gate', 'journal', 'research', 'rules', 'roadmap'];
+const WINDOWS = [
+  'engine',
+  'account',
+  'plans',
+  'calls',
+  'gate',
+  'journal',
+  'research',
+  'rules',
+  'roadmap',
+];
 
-type Payload = { hud?: HudState; research?: IbkrResearch[]; error?: string; missing?: boolean };
+type Payload = {
+  hud?: HudState;
+  desk?: DeskState;
+  research?: IbkrResearch[];
+  error?: string;
+  missing?: boolean;
+};
 
 const LIMITS: Array<[string, string]> = [
   ['account', 'IBKR paper only. No live mode exists in the code.'],
@@ -118,6 +141,16 @@ function Decision({ c }: { c: Call }) {
   return <span className="text-vitae-yellow">PENDING</span>;
 }
 
+function Verdict({ p }: { p: Plan }) {
+  if (p.verdict === 'ENTER') return <span className="text-vitae-green">ENTER</span>;
+  if (p.verdict === 'WATCH') return <span className="text-vitae-yellow">WATCH</span>;
+  return <span className="text-vitae-gray">SKIP</span>;
+}
+
+const pct = (v: number | null) => (v === null ? '—' : `${v.toFixed(0)}%`);
+const perShare = (v: number | null, credit: boolean) =>
+  v === null ? '—' : `${v.toFixed(2)} ${credit ? 'cr' : 'db'}`;
+
 function Notes({ rows, empty }: { rows: IbkrResearch[]; empty: string }) {
   if (rows.length === 0) return <Empty>{empty}</Empty>;
   return (
@@ -170,8 +203,15 @@ export default function Hud() {
 
   const hud = data?.hud;
   const research = data?.research ?? [];
+  const desk = data?.desk;
   const e = hud?.engine;
-  const statusText = !data ? 'loading' : e?.online ? `${e.mode} | live` : 'engine offline';
+  const statusText = !data
+    ? 'loading'
+    : e?.online
+      ? `${e.mode} | live`
+      : desk?.online
+        ? `${desk.mode} | live`
+        : 'engine offline';
 
   return (
     <main
@@ -225,7 +265,46 @@ export default function Hud() {
               flags="ibkr-options-bot"
               label="Engine status"
             >
-              {!e?.lastSeen ? (
+              {!e?.lastSeen && desk?.lastSeen ? (
+                <dl className={styles.facts}>
+                  <div>
+                    <dt>desk</dt>
+                    <dd className={desk.online ? 'text-vitae-green' : 'text-vitae-red'}>
+                      {desk.online ? 'running' : 'offline'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>mode</dt>
+                    <dd>{desk.mode ?? '—'}</dd>
+                  </div>
+                  <div>
+                    <dt>last heartbeat</dt>
+                    <dd>{ago(desk.ageSecs)}</dd>
+                  </div>
+                  <div>
+                    <dt>IB Gateway</dt>
+                    <dd className={desk.gateway === 'up' ? 'text-vitae-green' : 'text-vitae-red'}>
+                      {desk.gateway ?? '—'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>US market</dt>
+                    <dd>{desk.marketOpen ? 'open' : 'closed'}</dd>
+                  </div>
+                  <div>
+                    <dt>kill switch</dt>
+                    <dd className={desk.kill ? 'text-vitae-red' : 'text-vitae-green'}>
+                      {desk.kill ? 'ON, no new trades' : 'off'}
+                    </dd>
+                  </div>
+                  {desk.note && (
+                    <div>
+                      <dt>note</dt>
+                      <dd className="text-vitae-yellow">{desk.note}</dd>
+                    </div>
+                  )}
+                </dl>
+              ) : !e?.lastSeen ? (
                 <Empty>
                   No heartbeat yet. The engine has not been started against an IBKR paper account.
                 </Empty>
@@ -274,7 +353,40 @@ export default function Hud() {
             </Section>
 
             <Section id="account" cmd="account" flags="--paper" label="Paper account">
-              {!hud?.account ? (
+              {!hud?.account && desk?.account ? (
+                <>
+                  <p className="text-xs tracking-wider text-vitae-cyan">
+                    NET LIQUIDATION · IBKR PAPER
+                  </p>
+                  <p className={`${styles.equity} mt-2 !text-vitae-cyan`}>
+                    ${usd(desk.account.netLiq)}
+                  </p>
+                  <dl className={`${styles.facts} mt-4`}>
+                    <div>
+                      <dt>today</dt>
+                      <dd className={tone(desk.account.dayPnl)}>
+                        {signedUsd(desk.account.dayPnl)}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>buying power</dt>
+                      <dd>${usd(desk.account.buyingPower)}</dd>
+                    </div>
+                    <div>
+                      <dt>open risk</dt>
+                      <dd>${usd(desk.account.openRisk)}</dd>
+                    </div>
+                    <div>
+                      <dt>open positions</dt>
+                      <dd>{desk.account.openPositions}</dd>
+                    </div>
+                    <div>
+                      <dt>working orders</dt>
+                      <dd>{desk.account.workingOrders}</dd>
+                    </div>
+                  </dl>
+                </>
+              ) : !hud?.account ? (
                 <Empty>No account reading yet.</Empty>
               ) : (
                 <>
@@ -313,6 +425,98 @@ export default function Hud() {
                     </div>
                   </dl>
                 </>
+              )}
+            </Section>
+
+            <Section
+              id="plans"
+              cmd="scan"
+              flags="--watchlist --why"
+              label="What the desk is planning: its latest scan of every watchlist stock"
+            >
+              {!desk || desk.plans.length === 0 ? (
+                <Empty>
+                  No scan yet. The desk scans the watchlist every five minutes while the US market
+                  is open, 9:30 AM to 4:00 PM ET. Every candidate spread lands here with its verdict
+                  and each reason.
+                </Empty>
+              ) : (
+                <>
+                  <p className="mb-3 text-xs text-vitae-gray">
+                    last scan {desk.lastScan ? `${time(desk.lastScan)} ET` : '—'} ·{' '}
+                    {desk.counts.enter} enter · {desk.counts.watch} watch · {desk.counts.skip} skip
+                    {desk.mode === 'PAPER'
+                      ? ' · ENTER sends a one-contract paper limit order'
+                      : ' · nothing is sent in this mode'}
+                  </p>
+                  <div className="-mx-3 overflow-x-auto px-3 sm:mx-0 sm:px-0">
+                    <table className={styles.table}>
+                      <thead>
+                        <tr>
+                          <th>symbol</th>
+                          <th>trend</th>
+                          <th>trade</th>
+                          <th>expiry</th>
+                          <th>price</th>
+                          <th>max loss</th>
+                          <th>market</th>
+                          <th>model</th>
+                          <th>edge</th>
+                          <th>verdict</th>
+                          <th>why</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {desk.plans.slice(0, 80).map((p) => (
+                          <tr key={p.id}>
+                            <td className="font-bold">{p.symbol}</td>
+                            <td>{p.trend}</td>
+                            <td>{p.structure}</td>
+                            <td>{p.expiry ?? '—'}</td>
+                            <td>{perShare(p.price, p.credit)}</td>
+                            <td>{p.maxLoss !== null ? `$${usd(p.maxLoss)}` : '—'}</td>
+                            <td>{pct(p.market)}</td>
+                            <td>{pct(p.model)}</td>
+                            <td>{p.edge !== null ? `${p.edge.toFixed(1)} pts` : '—'}</td>
+                            <td>
+                              <Verdict p={p} />
+                            </td>
+                            <td className="text-white/70">{p.reasons.join('; ')}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+              {desk && desk.orders.length > 0 && (
+                <div className="mt-6">
+                  <p className="mb-2 text-xs tracking-wider text-vitae-cyan">WORKING ORDERS</p>
+                  <ul className="space-y-1">
+                    {desk.orders.map((o) => (
+                      <li key={o.order_key}>
+                        <span className="font-bold">{o.symbol}</span> {o.action} {o.contracts} ×{' '}
+                        {o.structure} @ {o.limit_price?.toFixed(2) ?? '—'}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {desk && desk.positions.length > 0 && (
+                <div className="mt-6">
+                  <p className="mb-2 text-xs tracking-wider text-vitae-cyan">OPEN POSITIONS</p>
+                  <ul className="space-y-1">
+                    {desk.positions.map((p) => (
+                      <li key={p.position_key}>
+                        <span className="font-bold">{p.symbol}</span> {p.contracts} × {p.structure},
+                        in at {p.entry_price?.toFixed(2) ?? '—'}, now {p.mark?.toFixed(2) ?? '—'}
+                        {p.pnl !== null && (
+                          <span className={`ml-2 ${tone(p.pnl)}`}>{signedUsd(p.pnl)}</span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               )}
             </Section>
 

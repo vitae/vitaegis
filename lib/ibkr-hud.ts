@@ -273,3 +273,185 @@ export const REJECT_LABEL: Record<string, string> = {
   MaxRiskPerTradeExceeded: 'over per-trade risk',
   GreeksLimitBreached: 'greeks cap',
 };
+
+export interface DeskBeat {
+  at: string;
+  mode: string | null;
+  gateway: string | null;
+  market_open: boolean | null;
+  net_liq: number | null;
+  buying_power: number | null;
+  day_pnl: number | null;
+  open_risk: number | null;
+  open_positions: number | null;
+  working_orders: number | null;
+  kill: boolean | null;
+  note: string | null;
+}
+
+export interface DeskSignal {
+  id: number;
+  at: string;
+  run_id: string;
+  mode: string | null;
+  symbol: string;
+  trend: string | null;
+  structure: string | null;
+  expiry: string | null;
+  price: number | null;
+  is_credit: boolean | null;
+  max_loss: number | null;
+  market_odds: number | null;
+  model_odds: number | null;
+  edge: number | null;
+  verdict: string;
+  reasons: unknown;
+}
+
+export interface DeskOrder {
+  order_key: string;
+  at: string;
+  symbol: string;
+  structure: string | null;
+  action: string;
+  contracts: number;
+  limit_price: number | null;
+  status: string;
+  fill_price: number | null;
+  reason: string | null;
+}
+
+export interface DeskPosition {
+  position_key: string;
+  symbol: string;
+  structure: string | null;
+  expiry: string | null;
+  contracts: number;
+  is_credit: boolean | null;
+  entry_price: number | null;
+  mark: number | null;
+  pnl: number | null;
+  max_loss: number | null;
+  opened_at: string | null;
+}
+
+export interface Plan {
+  id: number;
+  at: string;
+  symbol: string;
+  trend: string;
+  structure: string;
+  expiry: string | null;
+  price: number | null;
+  credit: boolean;
+  maxLoss: number | null;
+  market: number | null;
+  model: number | null;
+  edge: number | null;
+  verdict: 'ENTER' | 'WATCH' | 'SKIP';
+  reasons: string[];
+}
+
+export interface DeskState {
+  online: boolean;
+  mode: string | null;
+  lastSeen: string | null;
+  ageSecs: number | null;
+  gateway: string | null;
+  marketOpen: boolean;
+  kill: boolean;
+  note: string | null;
+  account: {
+    netLiq: number;
+    buyingPower: number;
+    dayPnl: number;
+    openRisk: number;
+    openPositions: number;
+    workingOrders: number;
+  } | null;
+  lastScan: string | null;
+  plans: Plan[];
+  counts: { enter: number; watch: number; skip: number };
+  orders: DeskOrder[];
+  positions: DeskPosition[];
+}
+
+const VERDICT_ORDER = { ENTER: 0, WATCH: 1, SKIP: 2 } as const;
+
+/** The Python desk's own tables in, what it is planning out: each symbol's newest scan only. */
+export function summarizeDesk(
+  beats: DeskBeat[],
+  signals: DeskSignal[],
+  orders: DeskOrder[],
+  positions: DeskPosition[],
+  now: Date,
+): DeskState {
+  const beat = [...beats].sort((a, b) => b.at.localeCompare(a.at))[0] ?? null;
+  const ageSecs = beat
+    ? Math.max(0, Math.round((now.getTime() - Date.parse(beat.at)) / 1000))
+    : null;
+
+  const newestRun = new Map<string, string>();
+  for (const s of signals) {
+    const seen = newestRun.get(s.symbol);
+    if (!seen || s.run_id > seen) newestRun.set(s.symbol, s.run_id);
+  }
+  const plans: Plan[] = signals
+    .filter((s) => newestRun.get(s.symbol) === s.run_id)
+    .map((s) => ({
+      id: s.id,
+      at: s.at,
+      symbol: s.symbol,
+      trend: s.trend ?? '',
+      structure: s.structure ?? '',
+      expiry: s.expiry,
+      price: num(s.price),
+      credit: s.is_credit === true,
+      maxLoss: num(s.max_loss),
+      market: num(s.market_odds),
+      model: num(s.model_odds),
+      edge: num(s.edge),
+      verdict: s.verdict === 'ENTER' || s.verdict === 'WATCH' ? s.verdict : 'SKIP',
+      reasons: Array.isArray(s.reasons)
+        ? s.reasons.filter((r): r is string => typeof r === 'string')
+        : [],
+    }));
+  plans.sort(
+    (a, b) =>
+      VERDICT_ORDER[a.verdict] - VERDICT_ORDER[b.verdict] ||
+      (b.edge ?? -1e9) - (a.edge ?? -1e9) ||
+      a.symbol.localeCompare(b.symbol),
+  );
+  const lastScan = signals.reduce<string | null>((m, s) => (!m || s.at > m ? s.at : m), null);
+
+  return {
+    online: beat !== null && ageSecs !== null && ageSecs <= OFFLINE_AFTER_SECS,
+    mode: beat?.mode ?? null,
+    lastSeen: beat?.at ?? null,
+    ageSecs,
+    gateway: beat?.gateway ?? null,
+    marketOpen: beat?.market_open === true,
+    kill: beat?.kill === true,
+    note: beat?.note || null,
+    account:
+      beat && num(beat.net_liq) !== null
+        ? {
+            netLiq: num(beat.net_liq) ?? 0,
+            buyingPower: num(beat.buying_power) ?? 0,
+            dayPnl: num(beat.day_pnl) ?? 0,
+            openRisk: num(beat.open_risk) ?? 0,
+            openPositions: num(beat.open_positions) ?? 0,
+            workingOrders: num(beat.working_orders) ?? 0,
+          }
+        : null,
+    lastScan,
+    plans,
+    counts: {
+      enter: plans.filter((p) => p.verdict === 'ENTER').length,
+      watch: plans.filter((p) => p.verdict === 'WATCH').length,
+      skip: plans.filter((p) => p.verdict === 'SKIP').length,
+    },
+    orders: orders.filter((o) => o.status === 'working'),
+    positions,
+  };
+}
