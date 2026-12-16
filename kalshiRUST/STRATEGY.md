@@ -1417,3 +1417,11 @@ left. Learn buys Dec 10-16 at 50-79c: 7-10 min won 73% and lost 16% of stake on 
 - Dec 16 06:52 UTC, owner: "lets make each bet $20". LIVE_STAKE_DOLLARS 20 (REAL_MAX_SHARE stays 1.0): each real bet is a flat $20, capped at 94% of the balance. Maker off.
 - Dec 16 07:54 UTC, owner chose "Let two rules bet in the same window": real slots per rule (learn 1, fitted up to 2, chart 1; worst window $80 at $20), one-side lock and all filters unchanged. Record Dec 9-16: fitted on learn side 19/20 +35c/$, chart 34/39 +31c/$, fitted vs learn on the other side 3/4.
 - 16:19 UTC Dec 16 owner: "keep what was profitable and remove what wasn't": real and recorded combos now btc_eth, btc_eth_gold, max only (big5 -7.33 and btc_gold -1.34 dropped).
+
+## Dec 16: paper trial "learn wait" (skip a signal whose price falls after it fires)
+
+Owner: "Paper only trial". Learning-model signals Dec 10-16 (131 windows, 6-11 min left, 50-79c): buying at the signal won 69%
+(+2.0c a buy); the 78 where the side's ask fell 2c or more within 3 minutes won 54%; the 53 that did not won 91%, +7.6c a buy
+bought 3 minutes later at ~82c (+17.4c Dec 10-13, +2.1c after). Paper rule "learn wait": notes the first learn signal in
+360-660 s left, drops the window if the ask falls 2c under the signal price within 180 s, else buys at the ask then (50-95c,
+flat paper stake, same paper skips as every sim buy). Paper only; real money needs the owner's OK. Test at 20+ buys.
