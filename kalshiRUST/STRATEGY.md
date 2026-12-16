@@ -1406,3 +1406,9 @@ trend side in a calm hour (calm_trend_skip, CALM_MAX_CROSSES 1.5, CALM_TREND_WIN
 windows run, so no skip in the first hour after a restart. Real buys unchanged. Review after ~3 days.
 - Dec 16 00:36 UTC, owner: "fix the code that tells it to skip 3 windows after 1 loss, remove this rule". Removed the 3-window pause after a real loss from real_entry_problem; other real-order guards unchanged.
 - Dec 16 02:12 UTC, owner: "Bet 20% of the maximum each time". REAL_MAX_SHARE 0.5 -> 0.2 (about 19% of the balance).
+
+## Dec 16: learning model skips 7-10 minutes left
+
+Owner: "the 7 to 10 minute slice is the weakest ... we should remove this". No learn buy or rebuy (paper or real) with 420-599 s
+left. Learn buys Dec 10-16 at 50-79c: 7-10 min won 73% and lost 16% of stake on paper (45 buys), 9% real (10); 10+ min won
+80% (+19%, 110 buys), under 7 min 79% (+18%, 34). Slice differences are within noise; this is the owner's call.

@@ -181,6 +181,13 @@ const LEARN_MIN_SECS_LEFT: f64 = 60.0;
 const LEARN_MAX_SECS_LEFT: f64 = 840.0;
 const LEARN_BET_MIN_SECS_LEFT: f64 = 120.0;
 const LEARN_BET_MAX_SECS_LEFT: f64 = 720.0;
+/// Dec 16, owner: "the 7 to 10 minute slice is the weakest ... we should remove this". Learn buys Dec 10-16 with 7-10 minutes
+/// left won 73% and lost 16% of stake on paper (45 buys) and 9% real (10); 10+ min won 80% (+19%), under 7 min 79% (+18%).
+const LEARN_SKIP_FROM_SECS_LEFT: f64 = 420.0;
+const LEARN_SKIP_TO_SECS_LEFT: f64 = 600.0;
+fn learn_bet_secs_ok(rem: f64) -> bool {
+    (LEARN_BET_MIN_SECS_LEFT..=LEARN_BET_MAX_SECS_LEFT).contains(&rem) && !(LEARN_SKIP_FROM_SECS_LEFT..LEARN_SKIP_TO_SECS_LEFT).contains(&rem)
+}
 /// Dec 15, owner: "Remove the underdog". The learning model buys only the favourite, paper and real: its buys under 50c
 /// won 3 of 12 on paper and 3 of 9 real Dec 11-14.
 const LEARN_MIN_PRICE: f64 = 0.50;
@@ -3813,7 +3820,7 @@ async fn run_window(
                             _ => None,
                         }
                     };
-                    if learn_buys < LEARN_MAX_BUYS && strike_crosses < CHOPPY_MAX_CROSSES && leg_on(ctx, true) && (LEARN_BET_MIN_SECS_LEFT..=LEARN_BET_MAX_SECS_LEFT).contains(&rem) {
+                    if learn_buys < LEARN_MAX_BUYS && strike_crosses < CHOPPY_MAX_CROSSES && leg_on(ctx, true) && learn_bet_secs_ok(rem) {
                         let entry = learn_entry(p, bid, ask).filter(|e| learn_far(spot, strike, learn_z) && e.price >= LEARN_PAPER_MIN_PRICE - 1e-9 && !calm_trend_skip(&ctx.chop.lock().unwrap(), close_ts, calm_trend, e.side)).map(|e| (e, learn_net_edge(p, &e)));
                         let better = |e: &models::Edge, net: f64| learn_buys == 0 || (learn_side == Some(e.side) && net >= learn_best + LEARN_REBUY_STEP - 1e-9 && now - learn_last_buy >= LEARN_REBUY_GAP_SECS);
                         if let Some((edge, net)) = entry.filter(|(e, net)| better(e, *net)) {
@@ -3835,7 +3842,7 @@ async fn run_window(
                         }
                     }
                     let live_try = if learn_live_buys == 0 { learn_live_tries < LEARN_LIVE_TRIES } else { learn_live_buys < LEARN_LIVE_MAX_BUYS };
-                    if live_try && strike_crosses < CHOPPY_MAX_CROSSES && now - learn_live_last >= LEARN_REBUY_GAP_SECS && leg_on(ctx, false) && (LEARN_BET_MIN_SECS_LEFT..=LEARN_BET_MAX_SECS_LEFT).contains(&rem) {
+                    if live_try && strike_crosses < CHOPPY_MAX_CROSSES && now - learn_live_last >= LEARN_REBUY_GAP_SECS && leg_on(ctx, false) && learn_bet_secs_ok(rem) {
                         let held = window_side;
                         if let Some(edge) = learn_entry(p, bid, ask).filter(|e| learn_far(spot, strike, learn_z) && e.price >= LEARN_PAPER_MIN_PRICE - 1e-9).filter(|e| learn_live_buys == 0 || (held == Some(e.side.as_str()) && learn_net_edge(p, e) >= learn_live_best + LEARN_REBUY_STEP - 1e-9)) {
                             let net = learn_net_edge(p, &edge);
@@ -3859,7 +3866,7 @@ async fn run_window(
                             }
                         }
                     }
-                    if REBUY_ON && !rebuy_done && leg_on(ctx, false) && (LEARN_BET_MIN_SECS_LEFT..=LEARN_BET_MAX_SECS_LEFT).contains(&rem) {
+                    if REBUY_ON && !rebuy_done && leg_on(ctx, false) && learn_bet_secs_ok(rem) {
                         let held = { let b = ctx.book.lock().await; b.trades.iter().find(|t| t.live() && t.source == "bot" && t.ticker == ticker && t.result.is_none()).map(|t| (t.side.clone(), t.price)) };
                         if let Some((held_side, paid)) = held {
                             let (side, ask_now) = if held_side == "yes" { (Side::Yes, ask) } else { (Side::No, 1.0 - bid) };
@@ -5662,6 +5669,8 @@ mod tests {
         assert!(rebuy_entry(0.57, Side::Yes, 0.55, 0.73, 0.53).is_none(), "the model no longer rates it");
         assert!(rebuy_entry(0.36, Side::No, 0.55, 0.73, 0.53).is_some() && rebuy_entry(0.52, Side::Yes, 0.42, 0.60, 0.40).is_none());
         assert!(learn_entry(0.45, 0.29, 0.30).is_none(), "under 50c is the underdog");
+        assert!(learn_bet_secs_ok(700.0) && learn_bet_secs_ok(600.0) && learn_bet_secs_ok(419.0) && learn_bet_secs_ok(120.0));
+        assert!(!learn_bet_secs_ok(599.0) && !learn_bet_secs_ok(420.0) && !learn_bet_secs_ok(500.0) && !learn_bet_secs_ok(721.0) && !learn_bet_secs_ok(119.0));
         assert!(!learn_far(50_029.0, 50_000.0, Some(1.0)) && !learn_far(49_985.0, 50_000.0, Some(1.0)) && !learn_far(0.0, 50_000.0, Some(1.0)));
         let e = gap_entry(0.80, 0.59, 0.60).unwrap();
         assert_eq!(e.side, Side::Yes);
