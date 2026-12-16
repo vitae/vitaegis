@@ -1428,3 +1428,20 @@ bought 3 minutes later at ~82c (+17.4c Dec 10-13, +2.1c after). Paper rule "lear
 360-660 s left, drops the window if the ask falls 2c under the signal price within 180 s, else buys at the ask then (50-95c,
 flat paper stake, same paper skips as every sim buy). Paper only; real money needs the owner's OK. Test at 20+ buys.
 - 20:36:58 UTC Dec 16 owner: "Change combo bets to 9" (latest; replaces 10 and 5): real combo stake $9 each. Exchange 1 holds ~$9.
+
+## Dec 16 22:40 UTC: paper-account pullback pays 84c at most
+
+Owner: "Analyze sim pull back and improve it". The $1,000 paper account's pullback: 19 buys, 13 won, -$2,492. One window
+(Dec 16 20:45 UTC, four $1,000 buys at 89-90c on one side) lost $4,028; the other nine windows made +$1,536. By price:
+under 85c 9 of 10 (+$1,400), 85c or more 4 of 9 (-$3,893).
+Research and real pullback buys in the last 10 minutes, Dec 7-16 (205 buys, 99 windows): the share won is about the same
+at every price, 83% at 50-79c (122), 83% at 80-84c (35), 77% at 85-90c (48), so the return is all in the price: +10% of the
+stake under 85c, -14% at 85c or more; to Dec 11 +9% / -4%, Dec 12-16 +22% / -23%. Its walk read runs high at the top: reads
+of 90-95% won 9 of 13.
+Change: PULLBACK_MAX_PRICE 0.84, checked with pullback_far_enough before the paper-account and real-money legs
+(pullback_cheap_enough). Real pullback stays off (REAL_RULES). The research record still buys up to 90c.
+Thin: on the buys that already pass the 1-sigma filter (walk 84%+, 83 buys, 44 windows) the price split flips between
+halves (85c+ won 12 of 12 to Dec 11, 13 of 19 after) and by window 85c+ won 24 of 27, about break-even at 89c. Since
+Dec 12 the 0.30% lead puts most pullback asks at 85-90c, so expect about one paper-account pullback a day. Not changed:
+up to 4 buys a window (later entries were no worse per buy; they multiply a lost window). Review after ~30 research buys
+at 85-90c or one week.

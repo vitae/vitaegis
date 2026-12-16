@@ -1035,7 +1035,7 @@ fn live_window_room(spent: f64, cost: f64, p_side: f64, entry_dollars: f64, bala
 /// The live rules this build runs, in one line for the HUD's learning log. Built from the constants, so it cannot
 /// say something the bot does not do.
 fn rules_line() -> String {
-    format!("{} | Pullback buys asks up to {:.0}c, down to {:.0} s left, BTC {:.2}% past the strike, {:.0} more entries a window | RISK: BTC {:.2}% past the strike and {:.0} more entries a window, same stakes", rules_line_safe(), LEADER_MAX_PRICE * 100.0, LEADER_MIN_SECS_LEFT, LEADER_MIN_LEAD * 100.0, PULLBACK_EXTRA_ENTRIES, RISK_LEADER_MIN_LEAD * 100.0, RISK_EXTRA_ENTRIES)
+    format!("{} | Pullback's research record buys asks up to {:.0}c, the paper account and real money up to {:.0}c, down to {:.0} s left, BTC {:.2}% past the strike, {:.0} more entries a window | RISK: BTC {:.2}% past the strike and {:.0} more entries a window, same stakes", rules_line_safe(), LEADER_MAX_PRICE * 100.0, PULLBACK_MAX_PRICE * 100.0, LEADER_MIN_SECS_LEFT, LEADER_MIN_LEAD * 100.0, PULLBACK_EXTRA_ENTRIES, RISK_LEADER_MIN_LEAD * 100.0, RISK_EXTRA_ENTRIES)
 }
 
 fn rules_line_safe() -> String {
@@ -1624,6 +1624,20 @@ fn real_entry_problem(ctx: &Ctx, ticker: &str, tag: &str, strike: f64, close_ts:
 
 fn pullback_far_enough(secs_left: f64, z: Option<f64>) -> bool {
     secs_left <= PULLBACK_MAX_SECS_LEFT && z.map_or(false, |z| z >= PULLBACK_MIN_ENGINE_Z)
+}
+
+/// Dec 16 22:40 UTC (owner: "Analyze sim pull back and improve it"): the paper account and real money buy a pullback
+/// at PULLBACK_MAX_PRICE or less. In the last 10 minutes pullback's research and real buys (Dec 7-16) won about the
+/// same share at every price: 83% at 50-79c (122 buys), 83% at 80-84c (35), 77% at 85-90c (48), so only the cheap ones
+/// pay: +10% of the stake under 85c, -14% at 85c or more, in both halves (to Dec 11 +9% / -4%, Dec 12-16 +22% / -23%).
+/// The paper account's own 19 buys: 9 of 10 under 85c (+$1,400), 4 of 9 at 85c or more (-$3,893, four of them in the
+/// one lost window of Dec 16 20:45 UTC). Thin where it counts: on the buys that already pass the 1-sigma filter the
+/// split flips between halves (85c+ won 12 of 12, then 13 of 19). The research record keeps every entry up to
+/// LEADER_MAX_PRICE, so the 85-90c buys can be checked again.
+const PULLBACK_MAX_PRICE: f64 = 0.84;
+
+fn pullback_cheap_enough(price: f64) -> bool {
+    price <= PULLBACK_MAX_PRICE + 1e-9
 }
 
 /// Dec 8, the owner: "recognize pattern signals that lead to losses and skip that trade". The first comeback rule's
@@ -3737,7 +3751,7 @@ async fn run_window(
                 st.2 += 1;
                 let detail = format!("{:.0}s left | bought at {:.0}c | {} | BTC {:+.3}% from the strike | walk {} | EV {} | entry {} this window", rem, price * 100.0, why, (spot / strike - 1.0) * 100.0, p_side.map_or("n/a".to_string(), |p| format!("{:.0}%", p * 100.0)), ev.map_or("n/a".to_string(), |e| format!("{:+.1}c", e)), st.2);
                 shadow(ctx, &ticker, strike, close_ts, spot, side, price, p_side, rule, &format!("paper {} | {}", rule, detail)).await;
-                if !(rule == "pullback" && !pullback_far_enough(rem, engine_z(spot, strike, rem, ctx.vol.lock().unwrap().sigma_15m()))) {
+                if !(rule == "pullback" && !(pullback_cheap_enough(price) && pullback_far_enough(rem, engine_z(spot, strike, rem, ctx.vol.lock().unwrap().sigma_15m())))) {
                     if rule != "late" || LATE_LIVE {
                         mirror_live(ctx, false, &ticker, strike, close_ts, spot, side, price, p_side, rule, &format!("{} | {}", rule, detail), 1.0, &mut window_side, &mut live_spent).await;
                     }
@@ -5391,7 +5405,7 @@ mod tests {
         let line = rules_line();
         assert!(line.contains("Comebacks up to 50% of the balance a window"), "{}", line);
         assert!(line.starts_with("Pullback (last 10 min, 1+ engine sigma past the strike) and sure (93c-95c at 2.0+ engine sigmas, 96c-97c at 2.0+ on the larger of hour and 15-min volatility) trade for real from a 75% read, pullback's on the larger of its walk and the engine sigma; chart, the early favourite, the fitted rule and late are paper | Stake x2 from a 75% read, x3 from 85%, up to 50% of the balance a window | Pullback's base stake is 6.5% of the balance while 87% of its last 30 real trades won, flat under 80% | 3 entries a window, 6 from a 85% read"), "{}", line);
-        assert!(line.ends_with("Buy buttons pay up to 3c over the ask | Pullback buys asks up to 90c, down to 120 s left, BTC 0.30% past the strike, 3 more entries a window | RISK: BTC 0.25% past the strike and 6 more entries a window, same stakes"), "{}", line);
+        assert!(line.ends_with("Buy buttons pay up to 3c over the ask | Pullback's research record buys asks up to 90c, the paper account and real money up to 84c, down to 120 s left, BTC 0.30% past the strike, 3 more entries a window | RISK: BTC 0.25% past the strike and 6 more entries a window, same stakes"), "{}", line);
     }
 
     #[test]
@@ -6062,6 +6076,14 @@ mod tests {
         assert!(!pullback_far_enough(300.0, Some(0.99)), "under 1 sigma lost in every period");
         assert!(!pullback_far_enough(300.0, None), "no sigma, no trade");
         assert!(!pullback_far_enough(PULLBACK_MAX_SECS_LEFT + 1.0, Some(2.0)));
+    }
+
+    #[test]
+    fn pullback_pays_84c_at_most_off_the_research_record() {
+        assert!(pullback_cheap_enough(0.84));
+        assert!(pullback_cheap_enough(0.60));
+        assert!(!pullback_cheap_enough(0.85), "85c and up won 77% and lost 14% of the stake");
+        assert!(PULLBACK_MAX_PRICE < LEADER_MAX_PRICE, "the research record still sees the dearer buys");
     }
 
     #[test]
