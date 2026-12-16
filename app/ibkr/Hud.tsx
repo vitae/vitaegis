@@ -151,6 +151,31 @@ const pct = (v: number | null) => (v === null ? '—' : `${v.toFixed(0)}%`);
 const perShare = (v: number | null, credit: boolean) =>
   v === null ? '—' : `${v.toFixed(2)} ${credit ? 'cr' : 'db'}`;
 
+function IbkrLink({ connected, mode }: { connected: boolean; mode: string | null }) {
+  const live = mode === 'LIVE';
+  const tint = live ? 'text-vitae-green' : 'text-vitae-cyan';
+  return (
+    <p className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-bold tracking-[0.2em]">
+      <span className="relative inline-flex h-3 w-3" aria-hidden="true">
+        {connected && (
+          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-vitae-green opacity-75" />
+        )}
+        <span
+          className={`relative inline-flex h-3 w-3 rounded-full ${connected ? 'bg-vitae-green' : 'bg-vitae-red'}`}
+        />
+      </span>
+      <span className={connected ? 'text-vitae-green' : 'text-vitae-red'}>
+        {connected ? 'CONNECTED TO IBKR VIA VPS' : 'NOT CONNECTED TO IBKR'}
+      </span>
+      {connected && mode && (
+        <span className={`rounded border border-current px-2 py-0.5 ${tint}`}>
+          {live ? 'LIVE' : `${mode === 'PAPER' ? 'PAPER' : `${mode} · PAPER ACCOUNT`}`}
+        </span>
+      )}
+    </p>
+  );
+}
+
 function Notes({ rows, empty }: { rows: IbkrResearch[]; empty: string }) {
   if (rows.length === 0) return <Empty>{empty}</Empty>;
   return (
@@ -232,6 +257,12 @@ export default function Hud() {
 
           <div className="px-3 sm:px-7">
             <header className="pb-8 pt-9">
+              {data && (
+                <IbkrLink
+                  connected={Boolean(e?.online || (desk?.online && desk.gateway === 'up'))}
+                  mode={e?.online ? e.mode : (desk?.mode ?? null)}
+                />
+              )}
               <p className="text-xs font-bold tracking-[0.2em] text-vitae-yellow">
                 PAPER ONLY · DEFINED RISK ONLY · NO CONTROLS ON THIS PAGE
               </p>
@@ -275,7 +306,9 @@ export default function Hud() {
                   </div>
                   <div>
                     <dt>mode</dt>
-                    <dd>{desk.mode ?? '—'}</dd>
+                    <dd className={desk.mode === 'LIVE' ? 'text-vitae-green' : 'text-vitae-cyan'}>
+                      {desk.mode ?? '—'}
+                    </dd>
                   </div>
                   <div>
                     <dt>last heartbeat</dt>
@@ -318,7 +351,9 @@ export default function Hud() {
                   </div>
                   <div>
                     <dt>mode</dt>
-                    <dd>{e.mode ?? '—'}</dd>
+                    <dd className={e.mode === 'LIVE' ? 'text-vitae-green' : 'text-vitae-cyan'}>
+                      {e.mode ?? '—'}
+                    </dd>
                   </div>
                   <div>
                     <dt>last heartbeat</dt>
