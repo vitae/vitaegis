@@ -33,6 +33,7 @@ describe('ruleOf', () => {
     expect(ruleOf(trade({ note: 'sim learning model buy 1 | 300s left' }))).toBe('sim 1');
     expect(ruleOf(trade({ note: 'sim learning model buy 3 | 300s left' }))).toBe('sim 3');
     expect(ruleOf(trade({ note: 'learning model buy 1 | 300s left' }))).toBe('live 1');
+    expect(ruleOf(trade({ note: 'sim pullback | 300s left' }))).toBe('sim pb');
     expect(ruleOf(trade({ note: null, slot: 'fav' }))).toBe('fav');
   });
 });
