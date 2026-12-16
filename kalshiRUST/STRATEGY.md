@@ -1418,3 +1418,4 @@ left. Learn buys Dec 10-16 at 50-79c: 7-10 min won 73% and lost 16% of stake on 
 - Dec 16 07:54 UTC, owner chose "Let two rules bet in the same window": real slots per rule (learn 1, fitted up to 2, chart 1; worst window $80 at $20), one-side lock and all filters unchanged. Record Dec 9-16: fitted on learn side 19/20 +35c/$, chart 34/39 +31c/$, fitted vs learn on the other side 3/4.
 - 16:19 UTC Dec 16 owner: "keep what was profitable and remove what wasn't": real and recorded combos now btc_eth, btc_eth_gold, max only (big5 -7.33 and btc_gold -1.34 dropped).
 - 20:34 UTC Dec 16 owner: "up our combo bet to 10": real combo stake $10 each (COMBO_LIVE_STAKE_DOLLARS; VPS .env had 1, set to 10). Exchange 1 holds ~$9, so a $10 combo cannot fill until money is added there; daily combo stop $25 ends real combos after ~2 losses.
+- 20:36 UTC Dec 16 owner: "Change combo bets to 5" (replaces the 20:34 $10): real combo stake $5 each.

@@ -315,7 +315,7 @@ pub struct Config {
     pub quote_paper: bool,
     pub live_min_leg_p: f64,
     /// Dollars per real-money combo (COMBO_LIVE_STAKE_DOLLARS). Dec 15 01:23 UTC, the owner: "go live on this 5 leg
-    /// combo for $20 a bet"; 01:26 UTC: "change the 5 coin combo bet to $5 a bet"; 06:16 UTC: "change the combo bets to $1"; Dec 16 20:34 UTC: "up our combo bet to 10".
+    /// combo for $20 a bet"; 01:26 UTC: "change the 5 coin combo bet to $5 a bet"; 06:16 UTC: "change the combo bets to $1"; Dec 16 20:34 UTC: "up our combo bet to 10"; 20:36 UTC: "Change combo bets to 5".
     pub live_stake: f64,
     pub live_min_edge: f64,
     /// Last real-money try (COMBO_LATE_SECS, 0 = off): with this many seconds left the bot asks makers once more and
@@ -417,7 +417,7 @@ impl Config {
             },
             live_daily_stop: num("COMBO_LIVE_DAILY_STOP_DOLLARS", 25.0),
             live_min_leg_p: num("COMBO_LIVE_MIN_LEG_P", LIVE_MIN_LEG_P),
-            live_stake: num("COMBO_LIVE_STAKE_DOLLARS", 10.0),
+            live_stake: num("COMBO_LIVE_STAKE_DOLLARS", 5.0),
             late_secs: num("COMBO_LATE_SECS", 60.0) as i64,
             late_until: num("COMBO_LATE_UNTIL_SECS", 20.0) as i64,
             live_floor: num("COMBO_LIVE_FLOOR", LIVE_FLOOR),
