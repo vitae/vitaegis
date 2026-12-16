@@ -23,7 +23,7 @@ export type ComboRule =
   | 'best8_crypto';
 
 /** Combos bet with real money (COMBO_LIVE_RULES in combo.rs). */
-export const LIVE_RULES = new Set<string>(['big5', 'btc_eth', 'btc_gold', 'btc_eth_gold', 'max']);
+export const LIVE_RULES = new Set<string>(['btc_eth', 'btc_eth_gold', 'max']);
 
 export const COMBO_RULES: { rule: ComboRule; label: string; about: string }[] = [
   { rule: 'big5', label: 'BTC ETH SOL XRP DOGE', about: 'The five most traded coins, $1 real money' },

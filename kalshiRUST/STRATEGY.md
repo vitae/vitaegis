@@ -1416,3 +1416,4 @@ left. Learn buys Dec 10-16 at 50-79c: 7-10 min won 73% and lost 16% of stake on 
 - Dec 16 06:48 UTC, owner: "restart the bot and do max bets". REAL_MAX_SHARE 0.2 -> 1.0: each real bet is the whole max stake (94% of the balance). Maker orders stay off.
 - Dec 16 06:52 UTC, owner: "lets make each bet $20". LIVE_STAKE_DOLLARS 20 (REAL_MAX_SHARE stays 1.0): each real bet is a flat $20, capped at 94% of the balance. Maker off.
 - Dec 16 07:54 UTC, owner chose "Let two rules bet in the same window": real slots per rule (learn 1, fitted up to 2, chart 1; worst window $80 at $20), one-side lock and all filters unchanged. Record Dec 9-16: fitted on learn side 19/20 +35c/$, chart 34/39 +31c/$, fitted vs learn on the other side 3/4.
+- 16:19 UTC Dec 16 owner: "keep what was profitable and remove what wasn't": real and recorded combos now btc_eth, btc_eth_gold, max only (big5 -7.33 and btc_gold -1.34 dropped).

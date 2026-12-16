@@ -330,7 +330,9 @@ pub struct Config {
     pub rules: HashSet<String>,
 }
 
-pub const DEFAULT_RULES: &str = "big5,btc_eth,btc_gold,btc_eth_gold,max";
+/// Dec 16 16:19 UTC, the owner: "keep what was profitable and remove what wasn't" (24 h review: max +3.74, btc_eth_gold +1.62,
+/// btc_eth +0.66; btc_gold -1.34 and big5 -7.33 dropped).
+pub const DEFAULT_RULES: &str = "btc_eth,btc_eth_gold,max";
 
 impl Config {
     /// True when `rule` is recorded: listed, or "all" listed, or bet with real money.
@@ -1267,7 +1269,7 @@ mod tests {
     #[test]
     fn the_profitable_combos_run_by_default() {
         let r: Vec<&str> = DEFAULT_RULES.split(',').collect();
-        assert_eq!(r, vec!["big5", "btc_eth", "btc_gold", "btc_eth_gold", "max"]);
+        assert_eq!(r, vec!["btc_eth", "btc_eth_gold", "max"]);
     }
 
     #[test]
