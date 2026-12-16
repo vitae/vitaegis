@@ -265,23 +265,39 @@ impl TradeBook {
         self.count_source("bot") >= self.bot_limit && self.pending() == 0
     }
 
+    /// True when a trade's window has closed and its result has not been written yet.
+    pub fn has_unsettled_past_close(&self) -> bool {
+        let now = chrono::Utc::now().timestamp();
+        self.trades.iter().any(|t| t.result.is_none() && t.close_ts < now)
+    }
+
     pub async fn settle(&mut self, client: &reqwest::Client, rest_base: &str, supa: Option<&Supa>) {
         let now = chrono::Utc::now().timestamp();
         let mut changed = false;
+        // One lookup per market per pass, not one per trade: a window can hold dozens of paper trades, and the extra
+        // calls drew 429s from Kalshi right when the window ended.
+        let mut looked_up: std::collections::HashMap<String, String> = std::collections::HashMap::new();
         for t in self.trades.iter_mut().filter(|t| t.result.is_none() && t.close_ts < now) {
-            let url = format!("{}/markets/{}", rest_base, t.ticker);
-            let resp = match client.get(&url).send().await {
-                Ok(r) => r,
-                Err(e) => {
-                    eprintln!("[!] Settlement lookup failed for {}: {}", t.ticker, e);
-                    continue;
+            let result = match looked_up.get(&t.ticker) {
+                Some(r) => r.clone(),
+                None => {
+                    let url = format!("{}/markets/{}", rest_base, t.ticker);
+                    let resp = match client.get(&url).send().await {
+                        Ok(r) => r,
+                        Err(e) => {
+                            eprintln!("[!] Settlement lookup failed for {}: {}", t.ticker, e);
+                            continue;
+                        }
+                    };
+                    let v: serde_json::Value = match resp.json().await {
+                        Ok(v) => v,
+                        Err(_) => continue,
+                    };
+                    let r = v["market"]["result"].as_str().unwrap_or("").to_string();
+                    looked_up.insert(t.ticker.clone(), r.clone());
+                    r
                 }
             };
-            let v: serde_json::Value = match resp.json().await {
-                Ok(v) => v,
-                Err(_) => continue,
-            };
-            let result = v["market"]["result"].as_str().unwrap_or("").to_string();
             if result != "yes" && result != "no" {
                 continue;
             }

@@ -2903,6 +2903,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
+    // Dec 16, the owner saw results a window late: the main loop settles once per window, right as it ends, and when
+    // Kalshi has not posted the result yet (or the lookup draws a 429) the trades wait a whole window. Retry every 20 s.
+    {
+        let c = ctx.clone();
+        tokio::spawn(async move {
+            loop {
+                sleep(Duration::from_secs(20)).await;
+                let mut b = c.book.lock().await;
+                if b.has_unsettled_past_close() {
+                    b.settle(&c.client, c.rest_base, c.supa.as_ref()).await;
+                }
+            }
+        });
+    }
+
     let mut spot_rx = spot_rx;
     let mut windows_seen: Vec<String> = Vec::new();
     let mut last_settled = usize::MAX;
