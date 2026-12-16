@@ -1536,7 +1536,8 @@ fn min_cushion_z(tag: &str) -> f64 {
 }
 
 /// Dec 16 02:12 UTC, the owner: "Bet 20% of the maximum each time". 0.5 became 0.2.
-const REAL_MAX_SHARE: f64 = 0.2;
+/// 06:48 UTC, the owner: "restart the bot and do max bets". 0.2 became 1.0: the whole max stake (94% of the balance).
+const REAL_MAX_SHARE: f64 = 1.0;
 
 fn real_stake(trades: &[paper::Trade], tag: &str, balance: f64, p_side: f64, price: f64) -> f64 {
     match env::var("REAL_SIZING").as_deref() {
