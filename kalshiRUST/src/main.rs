@@ -253,7 +253,13 @@ const GAP_LIVE: bool = true;
 /// buy a window 81%, repeat buys 33 of 33); chart under 65c 56 of 73 (+28%), 65c and up lost. Both added, chart capped at
 /// CHART_REAL_MAX_PRICE.
 const REAL_RULES: &[&str] = &["learn", "fitted", "chart"];
-const CHART_REAL_MAX_PRICE: f64 = 0.64;
+/// Dec 16 23:19 UTC, the owner: "Fitted and chart should be live and real money", after a review of the rules since Dec 12
+/// (research: fitted 87 buys 93% +30% of the stake, chart 74 buys 84% +23%). Every chart and fitted paper signal now also
+/// goes to real money: chart's real cap went from 64c to CHART_MAX_PRICE and fitted's 55c-64c real skip is off
+/// (FITTED_REAL_MID_SKIP). Chart research at 65c and up: Dec 5-9 29 of 48 (-17%), Dec 10-12 21 of 26 (+10%), Dec 13-16
+/// 25 of 28 (+17%); all 102 about break-even (-1%), so this rests on the last week. Fitted at 55c-64c: 13 of 19 (+9%).
+/// The real-entry guards (cushion, slots, one side a window, stops) are unchanged.
+const CHART_REAL_MAX_PRICE: f64 = CHART_MAX_PRICE;
 /// Dec 15 06:44 UTC (owner: "do what is best"): at most this many real bot bets a window, whatever the rule.
 /// Dec 15 07:48 UTC, the owner said yes to one real bet a window: 2 became 1.
 const REAL_MAX_BETS_PER_WINDOW: usize = 1;
@@ -274,8 +280,9 @@ fn real_slot_open(held_ids: &[String], tag: &str) -> bool {
 /// Dec 15 (owner: "can we increase that percentage of wins while maintaining optimal profit?"): fitted's real leg skips
 /// asks of 55c-64c. Research: 105 bets 87% +29%/$; without 55-64c 89 bets 90% +33%/$, better before and after Dec 12
 /// (71% -> 73%, 94% -> 98%). The research record keeps every buy.
+const FITTED_REAL_MID_SKIP: bool = false;
 fn fitted_mid_skip(price: f64) -> bool {
-    (0.55 - 1e-9..=0.64 + 1e-9).contains(&price)
+    FITTED_REAL_MID_SKIP && (0.55 - 1e-9..=0.64 + 1e-9).contains(&price)
 }
 
 /// Dec 12, owner: "if the bot buys up, above the strike target and the price falls below the strike target and increases
@@ -6061,8 +6068,9 @@ mod tests {
     }
 
     #[test]
-    fn fitted_real_leg_skips_55_to_64_cents() {
-        assert!(fitted_mid_skip(0.55) && fitted_mid_skip(0.64) && !fitted_mid_skip(0.54) && !fitted_mid_skip(0.65));
+    fn fitted_and_chart_real_legs_take_every_paper_signal() {
+        assert!(!FITTED_REAL_MID_SKIP && !fitted_mid_skip(0.55) && !fitted_mid_skip(0.64) && !fitted_mid_skip(0.54) && !fitted_mid_skip(0.65));
+        assert_eq!(CHART_REAL_MAX_PRICE, CHART_MAX_PRICE);
     }
 
     #[test]

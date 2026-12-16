@@ -1445,3 +1445,12 @@ halves (85c+ won 12 of 12 to Dec 11, 13 of 19 after) and by window 85c+ won 24 o
 Dec 12 the 0.30% lead puts most pullback asks at 85-90c, so expect about one paper-account pullback a day. Not changed:
 up to 4 buys a window (later entries were no worse per buy; they multiply a lost window). Review after ~30 research buys
 at 85-90c or one week.
+
+## Dec 16 23:19 UTC: every fitted and chart signal goes to real money
+
+Owner: "Fitted and chart should be live and real money". Both were real since Dec 15 with two cuts: chart only at 64c or
+less, fitted not at 55c-64c. Both cuts are off: CHART_REAL_MAX_PRICE = CHART_MAX_PRICE (89c), FITTED_REAL_MID_SKIP false.
+Stake ($20 flat), slots (learn 1, fitted 2, chart 1), the one-side lock, the cushion guard and the stops are unchanged.
+Research since Dec 12: fitted 87 buys 93% won, +30% of the stake; chart 74 buys 84%, +23%. The newly allowed slices: chart
+at 65c and up Dec 5-9 29 of 48 (-17%), Dec 10-12 21 of 26 (+10%), Dec 13-16 25 of 28 (+17%), all 102 about -1%; fitted at
+55c-64c 13 of 19 (+9%). The chart slice rests on the last week only. Review after 30 real chart buys at 65c+.
