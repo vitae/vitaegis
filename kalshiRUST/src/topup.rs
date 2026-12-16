@@ -44,11 +44,19 @@ impl TopUp {
 
     /// Dollars to move, rounded down to the cent: the fixed amount, or what fills the BTC exchange to the target, limited by the main
     /// balance and what is left of the daily cap. None while the BTC exchange holds the floor or more.
-    pub fn plan(&self, main: f64, btc: f64, moved_today: f64) -> Option<f64> {
-        if !self.sweep && btc >= self.floor {
-            return None;
-        }
-        let amount = if self.sweep { main } else if self.add > 0.0 { self.add } else { self.target - btc }.min(main);
+    pub fn plan(&self, main: f64, btc: f64, moved_today: f64, sweep_due: bool) -> Option<f64> {
+        let low = self.floor > 0.0 && btc < self.floor;
+        let amount = if self.sweep {
+            if !(sweep_due || low) {
+                return None;
+            }
+            main
+        } else {
+            if btc >= self.floor {
+                return None;
+            }
+            if self.add > 0.0 { self.add } else { self.target - btc }.min(main)
+        };
         let amount = if self.daily_cap > 0.0 { amount.min(self.daily_cap - moved_today) } else { amount };
         let amount = (amount * 100.0 + 1e-6).floor() / 100.0;
         (amount >= MIN_TRANSFER).then_some(amount)
@@ -150,13 +158,13 @@ mod tests {
     #[test]
     fn a_fixed_amount_moves_whole_when_under_the_floor() {
         let t = TopUp { floor: 50.0, target: 0.0, daily_cap: 60.0, add: 49.0, sweep: false };
-        assert_eq!(t.plan(500.0, 50.0, 0.0), None);
-        assert_eq!(t.plan(500.0, 41.42, 0.0), Some(49.0));
-        assert_eq!(t.plan(500.0, 3.0, 0.0), Some(49.0), "the amount is fixed, not a fill");
-        assert_eq!(t.plan(500.0, 41.42, 49.0), Some(11.0), "what is left of the daily cap");
-        assert_eq!(t.plan(20.0, 41.42, 0.0), Some(20.0));
+        assert_eq!(t.plan(500.0, 50.0, 0.0, true), None);
+        assert_eq!(t.plan(500.0, 41.42, 0.0, true), Some(49.0));
+        assert_eq!(t.plan(500.0, 3.0, 0.0, true), Some(49.0), "the amount is fixed, not a fill");
+        assert_eq!(t.plan(500.0, 41.42, 49.0, true), Some(11.0), "what is left of the daily cap");
+        assert_eq!(t.plan(20.0, 41.42, 0.0, true), Some(20.0));
         let free = TopUp { daily_cap: 0.0, ..t };
-        assert_eq!(free.plan(500.0, 41.42, 980.0), Some(49.0), "a cap of 0 is no cap");
+        assert_eq!(free.plan(500.0, 41.42, 980.0, true), Some(49.0), "a cap of 0 is no cap");
         assert_eq!(free.cap_label(), "no daily limit");
     }
 
@@ -178,27 +186,36 @@ mod tests {
     }
 
     #[test]
+    fn a_sweep_runs_when_due_and_otherwise_only_while_exchange_2_is_under_the_floor() {
+        let t = TopUp { floor: 5.0, target: 0.0, daily_cap: 0.0, add: 0.0, sweep: true };
+        assert_eq!(t.plan(20.0, 42.0, 0.0, false), None, "deposits wait for the hourly sweep");
+        assert_eq!(t.plan(20.0, 42.0, 0.0, true), Some(20.0));
+        assert_eq!(t.plan(20.0, 4.99, 0.0, false), Some(20.0), "under the floor moves at once");
+        assert_eq!(t.plan(0.5, 4.0, 0.0, false), None);
+    }
+
+    #[test]
     fn a_sweep_moves_all_of_exchange_0_whatever_exchange_2_holds() {
         let t = TopUp { floor: 0.0, target: 0.0, daily_cap: 0.0, add: 0.0, sweep: true };
-        assert_eq!(t.plan(123.456, 500.0, 0.0), Some(123.45));
-        assert_eq!(t.plan(123.456, 0.0, 9000.0), Some(123.45));
-        assert_eq!(t.plan(0.99, 0.0, 0.0), None, "under $1 stays");
-        assert_eq!(TopUp { daily_cap: 50.0, ..t }.plan(123.0, 0.0, 20.0), Some(30.0), "a set daily cap still holds");
+        assert_eq!(t.plan(123.456, 500.0, 0.0, true), Some(123.45));
+        assert_eq!(t.plan(123.456, 0.0, 9000.0, true), Some(123.45));
+        assert_eq!(t.plan(0.99, 0.0, 0.0, true), None, "under $1 stays");
+        assert_eq!(TopUp { daily_cap: 50.0, ..t }.plan(123.0, 0.0, 20.0, true), Some(30.0), "a set daily cap still holds");
     }
 
     #[test]
     fn fills_the_btc_exchange_to_the_target_only_below_the_floor() {
-        assert_eq!(cfg().plan(100.0, 10.0, 0.0), None);
-        assert_eq!(cfg().plan(100.0, 3.27, 0.0), Some(26.73));
-        assert_eq!(cfg().plan(100.0, 0.0, 0.0), Some(30.0));
+        assert_eq!(cfg().plan(100.0, 10.0, 0.0, true), None);
+        assert_eq!(cfg().plan(100.0, 3.27, 0.0, true), Some(26.73));
+        assert_eq!(cfg().plan(100.0, 0.0, 0.0, true), Some(30.0));
     }
 
     #[test]
     fn never_moves_more_than_the_main_balance_or_what_is_left_of_the_daily_cap() {
-        assert_eq!(cfg().plan(12.345, 2.0, 0.0), Some(12.34));
-        assert_eq!(cfg().plan(100.0, 2.0, 40.0), Some(10.0));
-        assert_eq!(cfg().plan(100.0, 2.0, 49.5), None);
-        assert_eq!(cfg().plan(0.5, 2.0, 0.0), None);
+        assert_eq!(cfg().plan(12.345, 2.0, 0.0, true), Some(12.34));
+        assert_eq!(cfg().plan(100.0, 2.0, 40.0, true), Some(10.0));
+        assert_eq!(cfg().plan(100.0, 2.0, 49.5, true), None);
+        assert_eq!(cfg().plan(0.5, 2.0, 0.0, true), None);
     }
 
     #[test]

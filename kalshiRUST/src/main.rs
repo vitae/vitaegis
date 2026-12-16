@@ -2420,12 +2420,21 @@ async fn auto_topup(ctx: &Ctx) {
     }
     let Some(cfg) = &ctx.topup else { return };
     let moved = topup::moved_today(topup::LEDGER);
-    let Some(dollars) = cfg.plan(main, btc, moved) else {
+    // TOPUP_EVERY_SECS sets how often the sweep takes everything on exchange 0 (Dec 16, the owner: "detect this once every
+    // hour"); unset, every window. A balance under TOPUP_FLOOR_DOLLARS on exchange 2 moves at the next window regardless.
+    static LAST_SWEEP: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+    let every: i64 = env::var("TOPUP_EVERY_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let now = chrono::Utc::now().timestamp();
+    let sweep_due = now - LAST_SWEEP.load(Ordering::Relaxed) >= every;
+    let Some(dollars) = cfg.plan(main, btc, moved, sweep_due) else {
         if !cfg.sweep && btc < cfg.floor {
             println!("[TOPUP] Exchange {} holds ${:.2}, under the ${:.2} floor, but nothing can move: ${:.2} on exchange {}, ${:.2} moved today, {}", BTC_EXCHANGE_INDEX, btc, cfg.floor, main, topup::MAIN_EXCHANGE_INDEX, moved, cfg.cap_label());
         }
         return;
     };
+    if sweep_due {
+        LAST_SWEEP.store(now, Ordering::Relaxed);
+    }
     exchange_transfer(ctx, dollars, topup::MAIN_EXCHANGE_INDEX, BTC_EXCHANGE_INDEX, &format!("exchange {} held ${:.2}; ${:.2} moved today, {}", BTC_EXCHANGE_INDEX, btc, moved + dollars, cfg.cap_label())).await;
 }
 
