@@ -1516,7 +1516,6 @@ fn live_flat_stake(balance: f64) -> f64 {
 /// of the model's chance and the Wilson lower bound of the rule's record, at most 10% of the balance (guard.rs);
 /// REAL_SIZING=max restores whole-balance bets.
 const REAL_PRIOR_RECORD: &[(&str, (usize, usize))] = &[("learn", (48, 55)), ("fitted", (91, 105)), ("chart", (56, 73))];
-const LOSS_PAUSE_WINDOWS: i64 = 3;
 const BASIS_ALLOW_DOLLARS: f64 = 10.0;
 /// Minimum cushion past the strike in one-minute-volatility sigmas of the time left, after BASIS_ALLOW_DOLLARS.
 /// Dec 11-15 record (real + paper, 50c+): fitted 0.5-0.75 won 9 of 12 (+11%), 0.75+ won 66 of 69 (+28%); learn showed
@@ -1543,20 +1542,13 @@ fn real_stake(trades: &[paper::Trade], tag: &str, balance: f64, p_side: f64, pri
     guard::stake(balance, p, price, &guard::DEFAULT_SIZING)
 }
 
-/// Close time of the newest real bot loss, for the pause after a loss.
-fn last_real_loss_close(trades: &[paper::Trade]) -> Option<i64> {
-    trades.iter().filter(|t| t.live() && t.source == "bot" && t.pnl.map_or(false, |p| p < 0.0)).map(|t| t.close_ts).max()
-}
-
 /// Unix ms of the newest Coinbase price, for the feed check.
 static SPOT_AT_MS: AtomicI64 = AtomicI64::new(0);
 
 /// Every check a real order must pass before it is sent, or the reason it may not go.
-fn real_entry_problem(ctx: &Ctx, ticker: &str, tag: &str, strike: f64, close_ts: i64, spot: f64, side: Side, trades: &[paper::Trade]) -> Option<String> {
+fn real_entry_problem(ctx: &Ctx, ticker: &str, tag: &str, strike: f64, close_ts: i64, spot: f64, side: Side, _trades: &[paper::Trade]) -> Option<String> {
     let now = chrono::Utc::now().timestamp();
-    if guard::loss_pause(last_real_loss_close(trades), now, LOSS_PAUSE_WINDOWS) {
-        return Some(format!("paused for {} windows after the last real loss", LOSS_PAUSE_WINDOWS));
-    }
+    // Dec 16 00:36 UTC, the owner: "remove this rule": no pause after a real loss; the other checks below stay.
     let (book_age_ms, spread) = match ctx.quote.lock().unwrap().as_ref().filter(|q| q.ticker == ticker) {
         Some(q) => (Some(q.at.elapsed().as_millis() as i64), q.yes_bid.zip(q.yes_ask).map(|(b, a)| a - b)),
         None => (None, None),
