@@ -1404,3 +1404,4 @@ over the 3 windows before). Learn buys in calm hours that went with the trend wo
 61% (62, +15c) after; against it 88% (17, +10c) and 81% (43, +29c). Owner chose "Yes, paper trial": paper learn skips the
 trend side in a calm hour (calm_trend_skip, CALM_MAX_CROSSES 1.5, CALM_TREND_WINDOWS 3). The bot fills the cross history as
 windows run, so no skip in the first hour after a restart. Real buys unchanged. Review after ~3 days.
+- Dec 16 00:36 UTC, owner: "fix the code that tells it to skip 3 windows after 1 loss, remove this rule". Removed the 3-window pause after a real loss from real_entry_problem; other real-order guards unchanged.
