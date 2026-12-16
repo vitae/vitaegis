@@ -1509,7 +1509,8 @@ const LATE_LIVE: bool = false;
 /// Dec 15 05:08 UTC, the owner: "Make each bet $10 on the 15 minute Bitcoin window"; 05:42 UTC: "set bet to $20 for btc 15 min"; 06:56 UTC: "bet $40 with real money live"; 07:00 UTC: "can we do $30 bets?"; 07:03 UTC: "bet $50 each time real money"; 07:29 UTC: "change our bets to $100"; 07:47 UTC: "make the next bet $50"; 07:57 UTC: "change live bets to $20"; 08:51 UTC: "let's bet max every time for real money": every real order is the whole
 /// balance, less LIVE_FEE_ROOM for the fee. 10:42 UTC: "change our bet from 100 to 50": flat $50 again; fee room 6% so a
 /// bet sized to a small balance still covers Kalshi's fee down to ~20c. 11:16 UTC: "Bet max": whole balance less fee room.
-const LIVE_STAKE_DOLLARS: f64 = f64::INFINITY;
+/// 06:52 UTC, the owner: "lets make each bet $20": flat $20 (capped at 94% of the balance) again.
+const LIVE_STAKE_DOLLARS: f64 = 20.0;
 const LIVE_FEE_ROOM: f64 = 0.94;
 
 fn live_flat_stake(balance: f64) -> f64 {
@@ -5961,8 +5962,8 @@ mod tests {
     }
 
     #[test]
-    fn every_real_order_is_the_balance_less_fee_room() {
-        assert!((live_flat_stake(250.0) - 235.0).abs() < 1e-9);
+    fn every_real_order_is_twenty_dollars_or_the_balance_less_fee_room() {
+        assert!((live_flat_stake(250.0) - 20.0).abs() < 1e-9);
         assert!((live_flat_stake(10.0) - 9.4).abs() < 1e-9);
         assert!(live_flat_stake(-1.0).abs() < 1e-9);
     }
