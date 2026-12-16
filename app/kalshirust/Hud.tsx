@@ -6,6 +6,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Calm from './Calm';
+import OtherPaper from './OtherPaper';
 import Combos from './Combos';
 import Nfl from './Nfl';
 import {
@@ -95,6 +96,7 @@ const NAV = [
   { id: 'rules', title: 'Rules' },
   { id: 'combos', title: 'Combos' },
   { id: 'nfl', title: 'NFL picks' },
+  { id: 'otherbtc', title: 'Other Bitcoin markets' },
   { id: 'windows', title: 'Windows' },
   { id: 'calls', title: 'Up or down calls' },
   { id: 'patterns', title: 'Pattern lab' },
@@ -350,6 +352,22 @@ export default function Hud() {
               note="Kept apart from the BTC windows. Two minutes before every close the bot takes each 15-minute crypto and metals market's favourite and bets $1 on paper on each combo. Real money ($1 each) on the combos that made money in the Dec 15 review, only in the last 2 minutes, every leg 80%+, never above the legs' price, and only when a maker quotes. The others were dropped. Earlier combos: BTC ETH SOL XRP DOGE, BTC SOL XRP, BTC ETH Gold Silver Platinum, the best 8 (no BTC, oil or copper), ETH SOL XRP DOGE, the 7 coins ETH SOL XRP DOGE BNB HYPE ZEC, 7 coins + 1, ETH + BTC, Gold + Silver, ETH + DOGE + BNB, BTC + Gold, BTC + ETH + Gold and every leg at 90¢+. Oil is tracked on its own. Green legs landed, red legs missed."
             >
               <Combos />
+            </Section>
+
+            <Section
+              id="otherbtc"
+              index="BTC+"
+              title={<Paper>Other Bitcoin markets</Paper>}
+              note={
+                <>
+                  <Paper>Paper only</Paper>, no real order: pretend $100 bets on Kalshi&apos;s
+                  hourly, daily and yearly Bitcoin markets, bought at the ask with Kalshi&apos;s
+                  taker fee taken off. They settle on CF Benchmarks&apos; Bitcoin index, not
+                  Coinbase.
+                </>
+              }
+            >
+              <OtherPaper />
             </Section>
 
             <Section
