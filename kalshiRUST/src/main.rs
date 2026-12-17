@@ -1546,7 +1546,8 @@ const LATE_LIVE: bool = false;
 /// 06:52 UTC, the owner: "lets make each bet $20": flat $20 (capped at 94% of the balance) again.
 /// Dec 16 23:27 UTC, the owner: "Change bets to $10": flat $10 (same cap). Real combos keep their own stake.
 /// Dec 17 01:56 UTC, the owner: "set bets to $5 and restart bot". 10 became 5.
-const LIVE_STAKE_DOLLARS: f64 = 5.0;
+/// Dec 17 15:02 UTC, the owner: "Increase my bets on Kalshi combos and crypto to $20". 5 became 20 (deployed on the server by another thread; synced to main here).
+const LIVE_STAKE_DOLLARS: f64 = 20.0;
 const LIVE_FEE_ROOM: f64 = 0.94;
 
 fn live_flat_stake(balance: f64) -> f64 {
@@ -6068,9 +6069,9 @@ mod tests {
     }
 
     #[test]
-    fn every_real_order_is_five_dollars_or_the_balance_less_fee_room() {
-        assert!((live_flat_stake(250.0) - 5.0).abs() < 1e-9);
-        assert!((live_flat_stake(4.0) - 3.76).abs() < 1e-9);
+    fn every_real_order_is_twenty_dollars_or_the_balance_less_fee_room() {
+        assert!((live_flat_stake(250.0) - 20.0).abs() < 1e-9);
+        assert!((live_flat_stake(10.0) - 9.4).abs() < 1e-9);
         assert!(live_flat_stake(-1.0).abs() < 1e-9);
     }
 
