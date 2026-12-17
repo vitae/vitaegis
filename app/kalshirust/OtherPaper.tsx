@@ -30,9 +30,11 @@ export default function OtherPaper() {
 
   useEffect(() => {
     let alive = true;
-    const load = async () => {
+    const load = async (fresh = false) => {
       try {
-        const res = await fetch('/api/kalshirust/other-paper');
+        const res = await fetch(
+          fresh ? `/api/kalshirust/other-paper?fresh=${Date.now()}` : '/api/kalshirust/other-paper',
+        );
         const body = (await res.json()) as { bets?: Bet[]; error?: string };
         if (!alive) return;
         if (!res.ok || !body.bets) setError(body.error ?? `HTTP ${res.status}`);
@@ -46,9 +48,12 @@ export default function OtherPaper() {
     };
     void load();
     const id = setInterval(() => void load(), POLL_MS);
+    const onPush = () => void load(true);
+    window.addEventListener('kalshirust-refresh', onPush);
     return () => {
       alive = false;
       clearInterval(id);
+      window.removeEventListener('kalshirust-refresh', onPush);
     };
   }, []);
 

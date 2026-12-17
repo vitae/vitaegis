@@ -10,10 +10,14 @@ import { hst, pct, Stat, SubHead, Td, Th } from './ui';
 
 const POLL_MS = 30_000;
 const c = (x: number) => `${x < 0.01 ? (x * 100).toFixed(2) : Math.round(x * 100)}¢`;
-const perDollar = (x: number | null) => (x == null ? '—' : `${x >= 0 ? '+' : '−'}$${Math.abs(x).toFixed(2)}`);
+const perDollar = (x: number | null) =>
+  x == null ? '—' : `${x >= 0 ? '+' : '−'}$${Math.abs(x).toFixed(2)}`;
 const dollars = (x: number | null) =>
-  x == null ? '—' : `${x >= 0 ? '+' : '−'}$${Math.abs(x).toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
-const signTone = (x: number | null) => (x == null ? 'text-white/60' : x >= 0 ? 'text-vitae-green' : 'text-vitae-red');
+  x == null
+    ? '—'
+    : `${x >= 0 ? '+' : '−'}$${Math.abs(x).toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+const signTone = (x: number | null) =>
+  x == null ? 'text-white/60' : x >= 0 ? 'text-vitae-green' : 'text-vitae-red';
 
 function RecordStat({ label, r, sub }: { label: string; r: NflRecord['follow']; sub: string }) {
   return (
@@ -21,7 +25,11 @@ function RecordStat({ label, r, sub }: { label: string; r: NflRecord['follow']; 
       label={label}
       value={r.settled ? `${r.won} of ${r.settled}` : '—'}
       toneClass={signTone(r.perDollar)}
-      sub={r.settled ? `${pct(r.won / r.settled)} won · avg price ${c(r.avgPrice ?? 0)} · ${perDollar(r.perDollar)} per $1` : sub}
+      sub={
+        r.settled
+          ? `${pct(r.won / r.settled)} won · avg price ${c(r.avgPrice ?? 0)} · ${perDollar(r.perDollar)} per $1`
+          : sub
+      }
     />
   );
 }
@@ -29,7 +37,9 @@ function RecordStat({ label, r, sub }: { label: string; r: NflRecord['follow']; 
 function Outcome({ result, side }: { result: string | null | undefined; side?: string }) {
   if (result !== 'yes' && result !== 'no') return <span className="text-white/60">open</span>;
   const won = (side ?? 'yes') === result;
-  return <span className={won ? 'text-vitae-green' : 'text-vitae-red'}>{won ? 'WON' : 'LOST'}</span>;
+  return (
+    <span className={won ? 'text-vitae-green' : 'text-vitae-red'}>{won ? 'WON' : 'LOST'}</span>
+  );
 }
 
 export default function NflTracker() {
@@ -65,12 +75,28 @@ export default function NflTracker() {
     <div className="space-y-8">
       {error && <p className="text-sm text-vitae-red">{error}</p>}
       <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
-        <RecordStat label="Paper copies of big trades" r={rec.follow} sub="scored once each market settles (last 7 days)" />
-        <RecordStat label="Our value legs" r={rec.value} sub="legs 3¢+ under our chance at kickoff, once settled" />
-        <RecordStat label="Every leg we rated" r={rec.allLegs} sub="each rated leg at its kickoff price, once settled" />
+        <RecordStat
+          label="Paper copies of big trades"
+          r={rec.follow}
+          sub="scored once each market settles (last 7 days)"
+        />
+        <RecordStat
+          label="Our value legs"
+          r={rec.value}
+          sub="legs 3¢+ under our chance at kickoff, once settled"
+        />
+        <RecordStat
+          label="Every leg we rated"
+          r={rec.allLegs}
+          sub="each rated leg at its kickoff price, once settled"
+        />
         <Stat
           label="Our combos settled"
-          value={settledCombos.length ? `${settledCombos.filter((x) => x.won).length} of ${settledCombos.length}` : '—'}
+          value={
+            settledCombos.length
+              ? `${settledCombos.filter((x) => x.won).length} of ${settledCombos.length}`
+              : '—'
+          }
           sub="the ladder as it stood at its first kickoff"
         />
       </div>
@@ -79,7 +105,8 @@ export default function NflTracker() {
         <SubHead>Most traded NFL combos on Kalshi, and a $100 bet on each</SubHead>
         {rec.popular.length === 0 ? (
           <p className="mt-3 text-sm text-white/60">
-            No NFL combo has traded since the tracker started. Combos show here as soon as one trades on Kalshi.
+            No NFL combo has traded since the tracker started. Combos show here as soon as one
+            trades on Kalshi.
           </p>
         ) : (
           <div className="mt-3 overflow-x-auto">
@@ -174,7 +201,9 @@ export default function NflTracker() {
       <div>
         <SubHead>Big NFL trades as they happen ($250+ paid, newest first)</SubHead>
         {rec.trades.length === 0 ? (
-          <p className="mt-3 text-sm text-white/60">No big NFL trades recorded yet. The feed is read every minute.</p>
+          <p className="mt-3 text-sm text-white/60">
+            No big NFL trades recorded yet. The feed is read every minute.
+          </p>
         ) : (
           <div className="mt-3 overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -200,7 +229,9 @@ export default function NflTracker() {
                       <Td className="whitespace-normal" title={t.ticker}>
                         {t.title ?? t.ticker}
                       </Td>
-                      <Td className={t.side === 'yes' ? 'text-vitae-green' : 'text-vitae-red'}>{t.side.toUpperCase()}</Td>
+                      <Td className={t.side === 'yes' ? 'text-vitae-green' : 'text-vitae-red'}>
+                        {t.side.toUpperCase()}
+                      </Td>
                       <Td right>{c(t.price)}</Td>
                       <Td right>{Math.round(t.contracts).toLocaleString('en-US')}</Td>
                       <Td right>${Math.round(t.notional).toLocaleString('en-US')}</Td>
@@ -285,10 +316,12 @@ export default function NflTracker() {
       </div>
 
       <p className="max-w-3xl text-xs leading-relaxed text-white/50">
-        Big trades and combo volume come from Kalshi&apos;s public trade feed, read every minute. It shows the side, price and size
-        of every trade but not who made it. A paper copy is what $1 bought at the same price would have made once the market
-        settled. &quot;$100 pays&quot; is profit before fees if every leg lands; &quot;Expected&quot; weighs that by our chance for each leg
-        (shown only when we rated every leg). Records, not bets: nothing here places an order.
+        Big trades and combo volume come from Kalshi&apos;s public trade feed, read every minute. It
+        shows the side, price and size of every trade but not who made it. A paper copy is what $1
+        bought at the same price would have made once the market settled. &quot;$100 pays&quot; is
+        profit before fees if every leg lands; &quot;Expected&quot; weighs that by our chance for
+        each leg (shown only when we rated every leg). Records, not bets: nothing here places an
+        order.
       </p>
     </div>
   );

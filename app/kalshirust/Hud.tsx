@@ -75,6 +75,7 @@ import {
 } from './ui';
 
 const POLL_MS = 1_000;
+const REFRESH_EVENT = 'kalshirust-refresh';
 const CALLS_MS = 30_000;
 const DAY_MS = 86_400_000;
 const TRADE_ROWS = 30;
@@ -119,10 +120,13 @@ export default function Hud() {
   const [error, setError] = useState('');
   const [now, setNow] = useState(() => Date.now());
   const pushed = useRef<KalshirustEvent | null>(null);
+  const refreshTimer = useRef<number | undefined>(undefined);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (fresh = false) => {
     try {
-      const res = await fetch('/api/kalshirust', { cache: 'no-store' });
+      const res = await fetch(fresh ? `/api/kalshirust?fresh=${Date.now()}` : '/api/kalshirust', {
+        cache: 'no-store',
+      });
       const body = (await res.json()) as Payload & { error?: string };
       if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
       setData(withLiveQuote(body, pushed.current));
@@ -155,11 +159,18 @@ export default function Hud() {
         pushed.current = quote;
         setData((d) => (d ? withLiveQuote(d, quote) : d));
       })
+      .on('broadcast', { event: 'refresh' }, () => {
+        window.clearTimeout(refreshTimer.current);
+        refreshTimer.current = window.setTimeout(() => {
+          void load(true);
+          window.dispatchEvent(new Event(REFRESH_EVENT));
+        }, 120);
+      })
       .subscribe();
     return () => {
       void sb.removeChannel(channel);
     };
-  }, []);
+  }, [load]);
 
   const onChanged = useCallback(
     async (patch: Partial<Config>) => {
@@ -338,6 +349,7 @@ export default function Hud() {
                 status={status}
                 now={now}
               />
+              <HandTracker title="Your manual bets · placed in the Kalshi app" />
             </Section>
 
             <Section
@@ -561,13 +573,15 @@ interface AppTrade {
 const APP_MS = 10_000;
 
 /** The owner's own Kalshi app bets, outside the bot, one by one in magenta. No totals. */
-function HandTracker() {
+function HandTracker({ title = 'Your Kalshi app bets · outside the bot' }: { title?: string }) {
   const [trades, setTrades] = useState<AppTrade[] | null>(null);
   useEffect(() => {
     let alive = true;
-    const load = async () => {
+    const load = async (fresh = false) => {
       try {
-        const res = await fetch('/api/kalshirust/app-trades');
+        const res = await fetch(
+          fresh ? `/api/kalshirust/app-trades?fresh=${Date.now()}` : '/api/kalshirust/app-trades',
+        );
         const body = (await res.json()) as { trades?: AppTrade[] };
         if (alive && res.ok && body.trades) setTrades(body.trades);
       } catch {
@@ -576,18 +590,19 @@ function HandTracker() {
     };
     void load();
     const timer = window.setInterval(() => void load(), APP_MS);
+    const onPush = () => void load(true);
+    window.addEventListener(REFRESH_EVENT, onPush);
     return () => {
       alive = false;
       window.clearInterval(timer);
+      window.removeEventListener(REFRESH_EVENT, onPush);
     };
   }, []);
   const open = (trades ?? []).filter((t) => t.result === 'open');
   const recent = (trades ?? []).filter((t) => t.result !== 'open').slice(0, 6);
   return (
     <div className="mt-4 rounded-2xl border border-vitae-magenta/40 bg-vitae-magenta/[0.06] p-4 shadow-[0_0_30px_rgba(255,0,255,0.10)]">
-      <p className="text-[11px] uppercase tracking-[0.2em] text-vitae-magenta/90">
-        Your Kalshi app bets · outside the bot
-      </p>
+      <p className="text-[11px] uppercase tracking-[0.2em] text-vitae-magenta/90">{title}</p>
       {trades == null || trades.length === 0 ? (
         <p className="mt-2 text-sm text-white/60">
           No app bets recorded yet. Each one shows here, one by one, once the bot starts reporting

@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 
 export const dynamic = 'force-dynamic';
@@ -7,9 +7,13 @@ const TTL_MS = 5_000;
 let cache: { at: number; body: unknown } | null = null;
 
 /** The owner's own Kalshi app bets (orders placed outside the bot), newest first. Public, read only, cached 5 s. */
-export async function GET() {
-  const headers = { 'Cache-Control': 'public, s-maxage=5, stale-while-revalidate=30' };
-  if (cache && Date.now() - cache.at < TTL_MS) return NextResponse.json(cache.body, { headers });
+export async function GET(req: NextRequest) {
+  const fresh = req.nextUrl.searchParams.has('fresh');
+  const headers = fresh
+    ? { 'Cache-Control': 'no-store' }
+    : { 'Cache-Control': 'public, s-maxage=5, stale-while-revalidate=30' };
+  if (cache && Date.now() - cache.at < (fresh ? 300 : TTL_MS))
+    return NextResponse.json(cache.body, { headers });
   const db = supabaseAdmin();
   if (!db) return NextResponse.json({ error: 'Supabase is not configured' }, { status: 503 });
   const { data, error } = await db

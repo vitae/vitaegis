@@ -1,6 +1,13 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
-import { comboBoard, marketsFromPicks, movesWith, replayCombos, type ComboRow, type PickRow } from '@/lib/kalshirust-combos';
+import {
+  comboBoard,
+  marketsFromPicks,
+  movesWith,
+  replayCombos,
+  type ComboRow,
+  type PickRow,
+} from '@/lib/kalshirust-combos';
 
 export const dynamic = 'force-dynamic';
 
@@ -62,7 +69,15 @@ export async function GET(req: Request) {
   const markets = picks.length ? marketsFromPicks(picks) : board.markets;
   const { replay, windows: replayWindows } = replayCombos(picks, markets);
   const oil = movesWith(picks, ['BRENT', 'WTI']);
-  const body = { days, asOf: new Date().toISOString(), ...board, markets, replay, replayWindows, oil };
+  const body = {
+    days,
+    asOf: new Date().toISOString(),
+    ...board,
+    markets,
+    replay,
+    replayWindows,
+    oil,
+  };
   cache.set(days, { at: Date.now(), body });
   return NextResponse.json(body, { headers });
 }

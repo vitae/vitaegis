@@ -99,7 +99,7 @@ export default function LiveChart({
   ledger,
   trades,
   paperTrades = [],
-  now,
+  now: secondNow,
 }: {
   status: Summary['status'];
   ledger: LedgerRow[];
@@ -108,6 +108,12 @@ export default function LiveChart({
   now: number;
 }) {
   const id = useId();
+  const [fastNow, setFastNow] = useState(secondNow);
+  useEffect(() => {
+    const timer = window.setInterval(() => setFastNow(Date.now()), 100);
+    return () => window.clearInterval(timer);
+  }, []);
+  const now = Math.max(fastNow, secondNow);
   const svgRef = useRef<SVGSVGElement>(null);
   const feed = useCoinbaseTicker('BTC-USD', TICKS);
   const [minutes, setMinutes] = useState(60);
@@ -147,7 +153,7 @@ export default function LiveChart({
     // One sample a second for the older part of the line; the newest stretch is drawn from every
     // Coinbase trade, in `feed.history`. `price` is read, not watched.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [now]);
+  }, [secondNow]);
 
   const windowClose = Math.ceil((now + 1) / Q) * Q;
   const span = minutes * 60_000;

@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 import {
   onRecord,
@@ -23,19 +23,22 @@ const PAPER_ROWS = 2000;
 const MISSING = 'kalshirust tables missing: run supabase/migrations/20261101130000_kalshirust.sql';
 
 /** How long one read of the tables serves every open HUD: the live quote between reads comes from the bot's push. */
-const TTL_MS = 3_000;
+const TTL_MS = 2_000;
+const FRESH_FLOOR_MS = 300;
 /** A read that takes longer than this is answered with an error instead of hanging the page. */
 const READ_TIMEOUT_MS = 10_000;
 const NO_STORE = { 'Cache-Control': 'no-store' };
-const HEADERS = { 'Cache-Control': 'public, s-maxage=2, stale-while-revalidate=10' };
+const HEADERS = { 'Cache-Control': 'public, s-maxage=1, stale-while-revalidate=10' };
 let cached: { at: number; body: unknown } | null = null;
 let pending: Promise<Answer> | null = null;
 
 type Answer = { status: number; body: unknown };
 
 /** Everything /kalshirust shows, read at most once every few seconds however many pages poll it. Public. */
-export async function GET() {
-  if (!cached || Date.now() - cached.at >= TTL_MS) {
+export async function GET(req: NextRequest) {
+  const fresh = req.nextUrl.searchParams.has('fresh');
+  const headers = fresh ? NO_STORE : HEADERS;
+  if (!cached || Date.now() - cached.at >= (fresh ? FRESH_FLOOR_MS : TTL_MS)) {
     pending ??= Promise.race([
       read(),
       new Promise<Answer>((resolve) =>
@@ -56,9 +59,9 @@ export async function GET() {
     if (answer.status !== 200) {
       return NextResponse.json(answer.body, { status: answer.status, headers: NO_STORE });
     }
-    return NextResponse.json(answer.body, { headers: HEADERS });
+    return NextResponse.json(answer.body, { headers });
   }
-  return NextResponse.json(cached.body, { headers: HEADERS });
+  return NextResponse.json(cached.body, { headers });
 }
 
 /** The bot's mode, newest heartbeat, closed windows, trades, errors, the backtest and the learning log. */

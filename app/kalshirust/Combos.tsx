@@ -5,7 +5,13 @@
 // by a real quote it never accepts. Each leg shows whether it landed, so a missed combo shows which legs missed.
 
 import { useEffect, useMemo, useState } from 'react';
-import { COMBO_RULES, LIVE_RULES, type ComboBet, type ComboBoard, type ComboLeg } from '@/lib/kalshirust-combos';
+import {
+  COMBO_RULES,
+  LIVE_RULES,
+  type ComboBet,
+  type ComboBoard,
+  type ComboLeg,
+} from '@/lib/kalshirust-combos';
 import { cents, hst, pct, Stat, SubHead, Td, Th, tone, usd } from './ui';
 
 const POLL_MS = 15_000;
@@ -31,7 +37,10 @@ function LegChip({ leg }: { leg: ComboLeg }) {
     .filter(Boolean)
     .join(' · ');
   return (
-    <span title={title} className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] ${color}`}>
+    <span
+      title={title}
+      className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] ${color}`}
+    >
       {leg.name}
       <span aria-hidden>{leg.side === 'yes' ? '▲' : '▼'}</span>
       <span className="sr-only">{leg.side === 'yes' ? 'UP' : 'DOWN'}</span>
@@ -86,21 +95,33 @@ export default function Combos() {
 
   if (!board) return <p className="text-sm text-white/60">{error || 'Loading…'}</p>;
   const liveBets = board.bets.filter((b) => b.live);
-  const shownRules = COMBO_RULES.filter((r) => !r.label.includes('retired') || board.rules.some((x) => x.rule === r.rule));
+  const shownRules = COMBO_RULES.filter(
+    (r) => !r.label.includes('retired') || board.rules.some((x) => x.rule === r.rule),
+  );
 
   return (
     <div className="space-y-8">
       {error && <p className="text-sm text-vitae-red">{error}</p>}
 
-      <div className={`rounded-md border px-3 py-2 text-sm ${liveBets.length ? 'border-vitae-green/50 text-vitae-green' : 'border-white/15 text-white/70'}`}>
+      <div
+        className={`rounded-md border px-3 py-2 text-sm ${liveBets.length ? 'border-vitae-green/50 text-vitae-green' : 'border-white/15 text-white/70'}`}
+      >
         {liveBets.length ? (
           <>
-            Real money combo bets made: {liveBets.length}. Last: {ruleLabel(liveBets[0].rule)} at {hst(liveBets[0].placedAt, true)},{' '}
-            {usd(liveBets[0].stake)}
-            {liveBets[0].won == null ? ', open' : liveBets[0].won ? `, won ${signedUsd(liveBets[0].pnl)}` : `, lost ${signedUsd(liveBets[0].pnl)}`}.
+            Real money combo bets made: {liveBets.length}. Last: {ruleLabel(liveBets[0].rule)} at{' '}
+            {hst(liveBets[0].placedAt, true)}, {usd(liveBets[0].stake)}
+            {liveBets[0].won == null
+              ? ', open'
+              : liveBets[0].won
+                ? `, won ${signedUsd(liveBets[0].pnl)}`
+                : `, lost ${signedUsd(liveBets[0].pnl)}`}
+            .
           </>
         ) : (
-          <>No real money combo bet made yet: the bot only buys when a Kalshi maker quotes a fair price. Real-money bets show here and in green below.</>
+          <>
+            No real money combo bet made yet: the bot only buys when a Kalshi maker quotes a fair
+            price. Real-money bets show here and in green below.
+          </>
         )}
       </div>
 
@@ -113,7 +134,13 @@ export default function Combos() {
               label={label}
               value={rec && rec.settled ? `${rec.won} of ${rec.settled}` : '—'}
               toneClass={
-                rec && rec.settled ? (rec.won === rec.settled ? 'text-vitae-green' : 'text-white') : LIVE_RULES.has(r) ? 'text-vitae-green' : 'text-white/60'
+                rec && rec.settled
+                  ? rec.won === rec.settled
+                    ? 'text-vitae-green'
+                    : 'text-white'
+                  : LIVE_RULES.has(r)
+                    ? 'text-vitae-green'
+                    : 'text-white/60'
               }
               sub={
                 rec
@@ -139,7 +166,9 @@ export default function Combos() {
                 setShown(PAGE);
               }}
               className={`rounded-md border px-2.5 py-1 text-[11px] uppercase tracking-[0.14em] ${
-                rule === r.rule ? 'border-vitae-cyan/70 text-vitae-cyan' : 'border-white/15 text-white/60 hover:text-white'
+                rule === r.rule
+                  ? 'border-vitae-cyan/70 text-vitae-cyan'
+                  : 'border-white/15 text-white/60 hover:text-white'
               }`}
             >
               {r.label}
@@ -175,13 +204,17 @@ export default function Combos() {
                   <tr key={b.id} className="border-t border-white/5 align-top">
                     <Td>
                       {hst(b.placedAt, true)}
-                      {b.secsLeft != null && <span className="block text-white/60">{b.secsLeft}s left</span>}
+                      {b.secsLeft != null && (
+                        <span className="block text-white/60">{b.secsLeft}s left</span>
+                      )}
                     </Td>
                     <Td>{hst(b.closeAt)}</Td>
                     <Td className={b.live ? 'font-semibold text-vitae-green' : 'text-vitae-cyan'}>
                       {ruleLabel(b.rule)}
                       {b.live ? (
-                        <span className="mt-0.5 block text-[10px] uppercase tracking-[0.12em]">Real money bet made</span>
+                        <span className="mt-0.5 block text-[10px] uppercase tracking-[0.12em]">
+                          Real money bet made
+                        </span>
                       ) : (
                         <span className="mt-0.5 block text-[10px] text-white/50">paper</span>
                       )}
@@ -195,16 +228,31 @@ export default function Combos() {
                     </Td>
                     <Td right>
                       {b.legs.length}
-                      {b.wanted > b.legs.length && <span className="text-white/60"> of {b.wanted}</span>}
+                      {b.wanted > b.legs.length && (
+                        <span className="text-white/60"> of {b.wanted}</span>
+                      )}
                     </Td>
-                    <Td right title={b.pricedBy === 'quote' ? `best of ${b.quotes} maker quotes` : 'no maker quoted: the legs’ asks multiplied'}>
+                    <Td
+                      right
+                      title={
+                        b.pricedBy === 'quote'
+                          ? `best of ${b.quotes} maker quotes`
+                          : 'no maker quoted: the legs’ asks multiplied'
+                      }
+                    >
                       {cents(b.price * 100, 1)}
-                      <span className="block text-white/60">{b.pricedBy === 'quote' ? `quote (${b.quotes})` : 'legs ×'}</span>
+                      <span className="block text-white/60">
+                        {b.pricedBy === 'quote' ? `quote (${b.quotes})` : 'legs ×'}
+                      </span>
                     </Td>
                     <Td right>{pct(b.chance)}</Td>
                     <Td right>{usd(b.stake)}</Td>
-                    <Td right className="text-vitae-cyan">{signedUsd(b.ifWins)}</Td>
-                    <Td right className={tone(b.expected)}>{signedUsd(b.expected)}</Td>
+                    <Td right className="text-vitae-cyan">
+                      {signedUsd(b.ifWins)}
+                    </Td>
+                    <Td right className={tone(b.expected)}>
+                      {signedUsd(b.expected)}
+                    </Td>
                     <Td right>
                       <Result bet={b} />
                     </Td>
@@ -213,13 +261,17 @@ export default function Combos() {
                     </Td>
                     <Td className="whitespace-normal">
                       <div className="min-w-[8rem]">
-                        {b.missed.length > 0 && <span className="text-vitae-red">Missed: {b.missed.join(', ')}</span>}
+                        {b.missed.length > 0 && (
+                          <span className="text-vitae-red">Missed: {b.missed.join(', ')}</span>
+                        )}
                         {b.dropped.length > 0 && (
                           <span className="block text-white/60" title={b.dropped.join('; ')}>
                             Left out: {b.dropped.map((d) => d.split(' ')[0]).join(', ')}
                           </span>
                         )}
-                        {b.missed.length === 0 && b.dropped.length === 0 && <span className="text-white/60">—</span>}
+                        {b.missed.length === 0 && b.dropped.length === 0 && (
+                          <span className="text-white/60">—</span>
+                        )}
                       </div>
                     </Td>
                   </tr>
@@ -243,8 +295,9 @@ export default function Combos() {
         <div>
           <SubHead>Each combo over the last 7 days, if we had played it every window</SubHead>
           <p className="mt-2 max-w-3xl text-xs text-white/60">
-            {board.replayWindows} past windows, every market&apos;s favourite 2 minutes before the close. The best-8 lists
-            use today&apos;s ranking, so those two rows look a little better than they would have live.
+            {board.replayWindows} past windows, every market&apos;s favourite 2 minutes before the
+            close. The best-8 lists use today&apos;s ranking, so those two rows look a little better
+            than they would have live.
           </p>
           <div className="mt-3 overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -267,7 +320,14 @@ export default function Combos() {
                       <Td>{ruleLabel(r.rule)}</Td>
                       <Td right>{r.windows}</Td>
                       <Td right>{r.allRight}</Td>
-                      <Td right className={tone(rate != null && r.avgChance != null ? rate - r.avgChance : null)}>{pct(rate, 1)}</Td>
+                      <Td
+                        right
+                        className={tone(
+                          rate != null && r.avgChance != null ? rate - r.avgChance : null,
+                        )}
+                      >
+                        {pct(rate, 1)}
+                      </Td>
                       <Td right>{pct(r.avgChance, 1)}</Td>
                       <Td right>{r.avgLegs == null ? '—' : r.avgLegs.toFixed(1)}</Td>
                       <Td>{r.worst ? `${r.worst.name} (${r.worst.misses})` : '—'}</Td>
@@ -284,8 +344,9 @@ export default function Combos() {
         <div>
           <SubHead>Oil on paper: does it move with the others?</SubHead>
           <p className="mt-2 max-w-3xl text-xs text-white/60">
-            How often oil finished the same way (both UP or both DOWN) as each market in the same window, last 7 days.
-            Near 50% means unrelated; far from 50% either way is a link worth using.
+            How often oil finished the same way (both UP or both DOWN) as each market in the same
+            window, last 7 days. Near 50% means unrelated; far from 50% either way is a link worth
+            using.
           </p>
           <div className="mt-3 overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -315,9 +376,9 @@ export default function Combos() {
       <div>
         <SubHead>Easiest markets to call, last 7 days</SubHead>
         <p className="mt-2 max-w-3xl text-xs text-white/60">
-          Each market&apos;s favourite 2 minutes before the close, once per window, best first. The best-8 combos take the
-          top of this list, so the hardest market to call is left out. A market right more often than its price says is
-          one we call better than Kalshi.
+          Each market&apos;s favourite 2 minutes before the close, once per window, best first. The
+          best-8 combos take the top of this list, so the hardest market to call is left out. A
+          market right more often than its price says is one we call better than Kalshi.
         </p>
         {board.markets.length === 0 ? (
           <p className="mt-3 text-sm text-white/60">No settled legs yet.</p>
@@ -344,7 +405,11 @@ export default function Combos() {
                     <tr key={m.name} className="border-t border-white/5">
                       <Td>{m.name}</Td>
                       <Td>{m.commodity ? 'Commodity' : 'Crypto'}</Td>
-                      <Td>{[m.inBestCrypto ? 'crypto' : '', m.inBestMixed ? 'overall' : ''].filter(Boolean).join(', ') || '—'}</Td>
+                      <Td>
+                        {[m.inBestCrypto ? 'crypto' : '', m.inBestMixed ? 'overall' : '']
+                          .filter(Boolean)
+                          .join(', ') || '—'}
+                      </Td>
                       <Td right>{m.settled}</Td>
                       <Td right>{m.right}</Td>
                       <Td right>{pct(rate, 1)}</Td>

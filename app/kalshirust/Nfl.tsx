@@ -13,7 +13,8 @@ const PAGE = 40;
 
 const c = (x: number) => `${Math.round(x * 100)}¢`;
 const signedC = (x: number) => `${x >= 0 ? '+' : '−'}${Math.abs(Math.round(x * 100))}¢`;
-const edgeTone = (x: number) => (x >= 0.03 ? 'text-vitae-green' : x <= -0.03 ? 'text-vitae-red' : 'text-white/70');
+const edgeTone = (x: number) =>
+  x >= 0.03 ? 'text-vitae-green' : x <= -0.03 ? 'text-vitae-red' : 'text-white/70';
 
 function LegChip({ leg }: { leg: Leg }) {
   return (
@@ -34,8 +35,8 @@ function Ladder({ ladder }: { ladder: Combo[] }) {
   if (!ladder.length)
     return (
       <p className="mt-3 text-sm text-white/60">
-        No combo yet: fewer than two legs are 60%+ likely and beat their Kalshi price by 3¢ or more. More legs open as Kalshi
-        lists the weekend&apos;s player markets.
+        No combo yet: fewer than two legs are 60%+ likely and beat their Kalshi price by 3¢ or more.
+        More legs open as Kalshi lists the weekend&apos;s player markets.
       </p>
     );
   const most = [...ladder].reverse().find((x) => x.chance >= 0.5);
@@ -54,10 +55,17 @@ function Ladder({ ladder }: { ladder: Combo[] }) {
         </thead>
         <tbody>
           {ladder.map((x) => (
-            <tr key={x.legs.length} className={`border-t border-white/5 align-top ${x === most ? 'bg-vitae-green/5' : ''}`}>
+            <tr
+              key={x.legs.length}
+              className={`border-t border-white/5 align-top ${x === most ? 'bg-vitae-green/5' : ''}`}
+            >
               <Td right className={x === most ? 'font-semibold text-vitae-green' : ''}>
                 {x.legs.length}
-                {x === most && <span className="block text-[10px] uppercase tracking-[0.12em]">most legs at 50%+</span>}
+                {x === most && (
+                  <span className="block text-[10px] uppercase tracking-[0.12em]">
+                    most legs at 50%+
+                  </span>
+                )}
               </Td>
               <Td right>{pct(x.chance)}</Td>
               <Td right>{c(x.price)}</Td>
@@ -111,7 +119,10 @@ export default function Nfl() {
   }, []);
 
   const legs = useMemo(
-    () => (board?.legs ?? []).filter((l) => (game === 'all' || l.gameId === game) && (!valueOnly || l.edge >= 0.03)),
+    () =>
+      (board?.legs ?? []).filter(
+        (l) => (game === 'all' || l.gameId === game) && (!valueOnly || l.edge >= 0.03),
+      ),
     [board, game, valueOnly],
   );
 
@@ -124,13 +135,21 @@ export default function Nfl() {
       {error && <p className="text-sm text-vitae-red">{error}</p>}
 
       <div className="rounded-md border border-white/15 px-3 py-2 text-sm text-white/70">
-        Picks only: nothing here places a bet. Week {board.week ?? '—'}, player stats through week {board.dataThrough ?? '—'}.
-        Updated {hst(board.asOf)}.
+        Picks only: nothing here places a bet. Week {board.week ?? '—'}, player stats through week{' '}
+        {board.dataThrough ?? '—'}. Updated {hst(board.asOf)}.
       </div>
 
       <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-4">
-        <Stat label="Games with Kalshi legs" value={String(board.games.length)} sub="not kicked off yet" />
-        <Stat label="Legs rated" value={String(board.rated)} sub="one per player stat or game line" />
+        <Stat
+          label="Games with Kalshi legs"
+          value={String(board.games.length)}
+          sub="not kicked off yet"
+        />
+        <Stat
+          label="Legs rated"
+          value={String(board.rated)}
+          sub="one per player stat or game line"
+        />
         <Stat
           label="Legs beating the price"
           value={String(board.value)}
@@ -141,7 +160,9 @@ export default function Nfl() {
           label="Most legs at 50%+"
           value={most ? String(most.legs.length) : '—'}
           toneClass={most ? 'text-vitae-green' : 'text-white/60'}
-          sub={most ? `${pct(most.chance)} to land, costs ${c(most.price)}` : 'no combo qualifies yet'}
+          sub={
+            most ? `${pct(most.chance)} to land, costs ${c(most.price)}` : 'no combo qualifies yet'
+          }
         />
       </div>
 
@@ -157,11 +178,17 @@ export default function Nfl() {
               setShown(PAGE);
             }}
             className={`rounded-md border px-2.5 py-1 text-[11px] uppercase tracking-[0.14em] ${
-              game === g.id ? 'border-vitae-cyan/70 text-vitae-cyan' : 'border-white/15 text-white/60 hover:text-white'
+              game === g.id
+                ? 'border-vitae-cyan/70 text-vitae-cyan'
+                : 'border-white/15 text-white/60 hover:text-white'
             }`}
           >
             {g.label}
-            {g.kickoff && <span className="ml-1 normal-case tracking-normal text-white/40">{hst(g.kickoff)}</span>}
+            {g.kickoff && (
+              <span className="ml-1 normal-case tracking-normal text-white/40">
+                {hst(g.kickoff)}
+              </span>
+            )}
           </button>
         ))}
       </div>
@@ -175,7 +202,11 @@ export default function Nfl() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <SubHead>Every leg: stats chance against Kalshi&apos;s price, best value first</SubHead>
           <label className="flex items-center gap-2 text-xs text-white/60">
-            <input type="checkbox" checked={valueOnly} onChange={(e) => setValueOnly(e.target.checked)} />
+            <input
+              type="checkbox"
+              checked={valueOnly}
+              onChange={(e) => setValueOnly(e.target.checked)}
+            />
             Only legs beating the price
           </label>
         </div>
@@ -208,7 +239,9 @@ export default function Nfl() {
                       {signedC(l.edge)}
                     </Td>
                     <Td className="text-white/60">{l.basis}</Td>
-                    <Td className={l.injury ? 'text-vitae-red' : 'text-white/40'}>{l.injury ?? '—'}</Td>
+                    <Td className={l.injury ? 'text-vitae-red' : 'text-white/40'}>
+                      {l.injury ?? '—'}
+                    </Td>
                   </tr>
                 ))}
               </tbody>
@@ -234,12 +267,14 @@ export default function Nfl() {
       </div>
 
       <p className="max-w-3xl text-xs leading-relaxed text-white/50">
-        How the chance is worked out: player legs use this season&apos;s game logs from nflverse, recent games weighted more,
-        then corrected by a test on every game this season (25,532 player legs, weeks 1-14). In that test legs rated 80-90%
-        landed 84% of the time, but legs rated 90%+ landed only 85% (injuries, blowouts, game plans), so no player leg is rated
-        above 90%. Game results, spreads and totals use the sportsbook line nflverse records. A combo&apos;s chance multiplies its
-        legs, which ignores that legs in the same game move together, and Kalshi&apos;s real combo quote comes from a market
-        maker and is usually worse than the legs bought one by one. Check the injury report before kickoff: statuses show here
+        How the chance is worked out: player legs use this season&apos;s game logs from nflverse,
+        recent games weighted more, then corrected by a test on every game this season (25,532
+        player legs, weeks 1-14). In that test legs rated 80-90% landed 84% of the time, but legs
+        rated 90%+ landed only 85% (injuries, blowouts, game plans), so no player leg is rated above
+        90%. Game results, spreads and totals use the sportsbook line nflverse records. A
+        combo&apos;s chance multiplies its legs, which ignores that legs in the same game move
+        together, and Kalshi&apos;s real combo quote comes from a market maker and is usually worse
+        than the legs bought one by one. Check the injury report before kickoff: statuses show here
         once teams file them for the week.
       </p>
     </div>

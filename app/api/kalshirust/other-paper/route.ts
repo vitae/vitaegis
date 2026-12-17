@@ -1,4 +1,4 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
 
 export const dynamic = 'force-dynamic';
@@ -7,9 +7,13 @@ const TTL_MS = 15_000;
 let cache: { at: number; body: unknown } | null = null;
 
 /** Paper bets on Kalshi's other Bitcoin markets for /kalshirust. Public, read only, cached 15 s. Places no orders. */
-export async function GET() {
-  const headers = { 'Cache-Control': 'public, s-maxage=15, stale-while-revalidate=60' };
-  if (cache && Date.now() - cache.at < TTL_MS) return NextResponse.json(cache.body, { headers });
+export async function GET(req: NextRequest) {
+  const fresh = req.nextUrl.searchParams.has('fresh');
+  const headers = fresh
+    ? { 'Cache-Control': 'no-store' }
+    : { 'Cache-Control': 'public, s-maxage=15, stale-while-revalidate=60' };
+  if (cache && Date.now() - cache.at < (fresh ? 300 : TTL_MS))
+    return NextResponse.json(cache.body, { headers });
   const db = supabaseAdmin();
   if (!db) return NextResponse.json({ error: 'Supabase is not configured' }, { status: 503 });
   const { data, error } = await db

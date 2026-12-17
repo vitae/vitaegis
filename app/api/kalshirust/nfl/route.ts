@@ -12,7 +12,8 @@ let board: { at: number; body: NflBoard } | null = null;
  * that beat their price. Public, read only, cached 5 minutes. Places no orders. */
 export async function GET() {
   const headers = { 'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600' };
-  if (board && Date.now() - board.at < BOARD_TTL_MS) return NextResponse.json(board.body, { headers });
+  if (board && Date.now() - board.at < BOARD_TTL_MS)
+    return NextResponse.json(board.body, { headers });
   try {
     const now = Date.now();
     const body: NflBoard = { ...(await liveBoard(now)), allLegs: undefined };
@@ -20,6 +21,9 @@ export async function GET() {
     return NextResponse.json(body, { headers });
   } catch (e) {
     if (board) return NextResponse.json(board.body, { headers });
-    return NextResponse.json({ error: e instanceof Error ? e.message : 'Could not build the NFL picks' }, { status: 502 });
+    return NextResponse.json(
+      { error: e instanceof Error ? e.message : 'Could not build the NFL picks' },
+      { status: 502 },
+    );
   }
 }
