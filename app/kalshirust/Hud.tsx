@@ -54,6 +54,7 @@ import {
   EMPTY_CONFIG,
   HostPill,
   Pill,
+  WindowsSection,
   type Config,
   type Payload,
 } from './Board';
@@ -91,13 +92,10 @@ const ACCENT_LABEL = { green: 'text-vitae-green/90', cyan: 'text-vitae-cyan/80' 
 const NAV = [
   { id: 'score', title: 'Score' },
   { id: 'now', title: 'Now' },
+  { id: 'windows', title: 'Windows' },
   { id: 'model', title: 'Chart vs market' },
   { id: 'trades', title: 'Trades' },
   { id: 'rules', title: 'Rules' },
-  { id: 'combos', title: 'Combos' },
-  { id: 'nfl', title: 'NFL picks' },
-  { id: 'otherbtc', title: 'Other Bitcoin markets' },
-  { id: 'windows', title: 'Windows' },
   { id: 'calls', title: 'Up or down calls' },
   { id: 'patterns', title: 'Pattern lab' },
   { id: 'comeback', title: 'Comeback' },
@@ -108,6 +106,9 @@ const NAV = [
   { id: 'trends', title: 'Bitcoin Trends' },
   { id: 'gold', title: 'Gold' },
   { id: 'studies', title: 'Studies' },
+  { id: 'otherbtc', title: 'Other Bitcoin markets' },
+  { id: 'combos', title: 'Combos' },
+  { id: 'nfl', title: 'NFL picks' },
 ];
 
 const upDown = (side: 'yes' | 'no' | null) =>
@@ -286,6 +287,7 @@ export default function Hud() {
               note="What the gap rule sees this second: the chart model's chance against Kalshi's price, and whether that clears the bar to bet."
             >
               <NowPanel status={status} trades={[...paperTrades, ...liveTrades]} now={now} />
+              <HandTracker exchange={data.exchange} handTrades={handTrades} />
               <div className="mt-4">
                 <LiveChart
                   status={status}
@@ -296,6 +298,8 @@ export default function Hud() {
                 />
               </div>
             </Section>
+
+            <WindowsSection data={data} now={now} config={config} index="03" />
 
             <Section
               id="calm"
@@ -308,7 +312,7 @@ export default function Hud() {
 
             <Section
               id="model"
-              index="03"
+              index="04"
               title="Chart model vs market"
               note="Every minute from 14 to 5 minutes left in every window, the chart model's UP or DOWN call and the market favourite's, scored on how the window settled. The gap rule only pays if the chart model is right where the two disagree."
             >
@@ -317,7 +321,7 @@ export default function Hud() {
 
             <Section
               id="trades"
-              index="04"
+              index="05"
               title="Trades"
               note={
                 <>
@@ -338,25 +342,18 @@ export default function Hud() {
 
             <Section
               id="rules"
-              index="05"
+              index="06"
               title="Rules scoreboard"
               note="Each rule's record on each account, most profitable first."
             >
               <RuleTable trades={[...paperTrades, ...liveTrades]} />
             </Section>
 
-            <Section
-              id="combos"
-              index="06"
-              title="Combos: $9 real money on BTC+ETH, BTC+ETH+Gold and every leg 90c+"
-              note="Kept apart from the BTC windows. Two minutes before every close the bot takes each 15-minute crypto and metals market's favourite and bets $1 on paper on each combo. Real money ($9 each) on the combos that made money in the Dec 16 review, only in the last 2 minutes, every leg 80%+, never above the legs' price, and only when a maker quotes. The others were dropped. Earlier combos: BTC ETH SOL XRP DOGE, BTC SOL XRP, BTC ETH Gold Silver Platinum, the best 8 (no BTC, oil or copper), ETH SOL XRP DOGE, the 7 coins ETH SOL XRP DOGE BNB HYPE ZEC, 7 coins + 1, ETH + BTC, Gold + Silver, ETH + DOGE + BNB, BTC + Gold, BTC + ETH + Gold and every leg at 90¢+. Oil is tracked on its own. Green legs landed, red legs missed."
-            >
-              <Combos />
-            </Section>
+            <ClassicSections data={data} now={now} config={config} />
 
             <Section
               id="otherbtc"
-              index="BTC+"
+              index="17"
               title={<span className="text-vitae-orange">Other Bitcoin markets</span>}
               note={
                 <>
@@ -371,15 +368,22 @@ export default function Hud() {
             </Section>
 
             <Section
+              id="combos"
+              index="18"
+              title="Combos: $9 real money on BTC+ETH, BTC+ETH+Gold and every leg 90c+"
+              note="Kept apart from the BTC windows. Two minutes before every close the bot takes each 15-minute crypto and metals market's favourite and bets $1 on paper on each combo. Real money ($9 each) on the combos that made money in the Dec 16 review, only in the last 2 minutes, every leg 80%+, never above the legs' price, and only when a maker quotes. The others were dropped. Earlier combos: BTC ETH SOL XRP DOGE, BTC SOL XRP, BTC ETH Gold Silver Platinum, the best 8 (no BTC, oil or copper), ETH SOL XRP DOGE, the 7 coins ETH SOL XRP DOGE BNB HYPE ZEC, 7 coins + 1, ETH + BTC, Gold + Silver, ETH + DOGE + BNB, BTC + Gold, BTC + ETH + Gold and every leg at 90¢+. Oil is tracked on its own. Green legs landed, red legs missed."
+            >
+              <Combos />
+            </Section>
+
+            <Section
               id="nfl"
-              index="NFL"
+              index="19"
               title="NFL picks: legs and combos for the next games"
               note="Every open Kalshi NFL leg for games that haven't kicked off, with a stats chance next to Kalshi's price: player legs from this season's game logs, game legs from the sportsbook line. Combos stack the surest legs that beat their price. Picks only, no bets placed."
             >
               <Nfl />
             </Section>
-
-            <ClassicSections data={data} now={now} config={config} />
           </>
         )}
 
@@ -539,6 +543,52 @@ function expectedOpen(trades: Trade[]): number | null {
   const open = trades.filter((t) => t.settledAt == null && t.side && t.count);
   if (open.length === 0) return null;
   return open.reduce((sum, t) => sum + (winProfitCents(t) ?? 0), 0);
+}
+
+const MAGENTA_TEXT = 'text-vitae-magenta';
+
+/** The owner's own bets from the Kalshi app, outside the bot, in magenta: Kalshi's net on orders placed outside the bot
+ * (the exchange check sees them, the bot lists no single trade), plus any bets placed from the site's old Buy buttons. */
+function HandTracker({
+  exchange,
+  handTrades,
+}: {
+  exchange: ExchangeCheck | null;
+  handTrades: Trade[];
+}) {
+  const outside = exchange?.outsideNetCents ?? null;
+  const settled = handTrades.filter((t) => t.pnlCents != null);
+  const wonCount = settled.filter((t) => (t.pnlCents as number) > 0).length;
+  const sitePnl = settled.reduce((a, t) => a + (t.pnlCents as number), 0);
+  return (
+    <div className="mt-4 rounded-2xl border border-vitae-magenta/40 bg-vitae-magenta/[0.06] p-4 shadow-[0_0_30px_rgba(255,0,255,0.10)]">
+      <p className="text-[11px] uppercase tracking-[0.2em] text-vitae-magenta/90">
+        Your Kalshi app bets · outside the bot
+      </p>
+      <div className="mt-2 flex flex-wrap items-baseline gap-x-8 gap-y-1">
+        <p
+          className={`text-3xl font-semibold ${MAGENTA_TEXT} [text-shadow:0_0_16px_rgba(255,0,255,0.5)]`}
+        >
+          {outside == null ? '—' : signedDollars(outside)}
+        </p>
+        <p className="text-sm text-white/70">
+          {outside == null
+            ? 'Waiting for the exchange check.'
+            : `Kalshi's own record of orders placed outside the bot, since ${hst(
+                exchange?.since != null ? exchange.since * 1000 : null,
+              )}. Totals only: the bot reports no single app trade yet.`}
+        </p>
+      </div>
+      {handTrades.length > 0 && (
+        <p className="mt-2 text-xs text-white/60">
+          <span className={MAGENTA_TEXT}>Site hand bets since the reset</span>: {handTrades.length}{' '}
+          placed, {settled.length} settled
+          {settled.length ? ` · ${wonCount} won, ${settled.length - wonCount} lost · ` : ''}
+          {settled.length ? <span className={tone(sitePnl)}>{signedDollars(sitePnl)}</span> : null}
+        </p>
+      )}
+    </div>
+  );
 }
 
 function AccountRow({

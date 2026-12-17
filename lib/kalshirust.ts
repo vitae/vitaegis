@@ -320,6 +320,8 @@ export interface Windows {
 /** The bot's latest comparison of Kalshi's own records with its trade book. */
 export interface ExchangeCheck {
   at: string;
+  /** Unix seconds the check counts from (the bot's RECONCILE_SINCE); null on reports without it. */
+  since: number | null;
   fills: number;
   settledMarkets: number;
   wins: number;
@@ -351,6 +353,7 @@ export function exchangeCheck(e: KalshirustEvent | undefined): ExchangeCheck | n
     const problems = list('problems');
     return {
       at: e.created_at,
+      since: r.since == null || !Number.isFinite(Number(r.since)) ? null : Number(r.since),
       fills: count('fills'),
       settledMarkets: count('settled_markets'),
       wins: count('wins'),

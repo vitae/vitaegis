@@ -6,6 +6,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   chartCall,
+  dollars,
   minuteVol,
   shortTicker,
   sideLabel,
@@ -244,6 +245,32 @@ export default function LiveChart({
   const downCents =
     book?.noAsk ?? (liveStatus?.yes_bid_cents == null ? null : 100 - liveStatus.yes_bid_cents);
   const model = liveStatus?.model_prob ?? null;
+  const upBid = book?.yesBid ?? liveStatus?.yes_bid_cents ?? null;
+  const downBid =
+    book?.noBid ?? (liveStatus?.yes_ask_cents == null ? null : 100 - liveStatus.yes_ask_cents);
+  const liveBet = useMemo(() => {
+    const open = trades.filter(
+      (t) =>
+        t.live &&
+        t.result == null &&
+        t.settledAt == null &&
+        t.count != null &&
+        t.ticker != null &&
+        t.ticker === currentTicker,
+    );
+    if (open.length === 0) return null;
+    let stake = 0;
+    let expected: number | null = 0;
+    for (const t of open) {
+      const cost = (t.costCents ?? 0) + (t.feeCents ?? 0);
+      stake += cost;
+      const bid = t.side === 'yes' ? upBid : downBid;
+      const ask = t.side === 'yes' ? upCents : downCents;
+      if (expected == null || bid == null || ask == null) expected = null;
+      else expected += ((bid + ask) / 200) * (t.count as number) * 100 - cost;
+    }
+    return { stake, expected: expected == null ? null : Math.round(expected), count: open.length };
+  }, [trades, currentTicker, upBid, downBid, upCents, downCents]);
 
   const volTick = Math.floor(now / 5000);
   const vol = useMemo(() => {
@@ -397,6 +424,17 @@ export default function LiveChart({
             >
               {mmss(left)}
             </p>
+            <p className="mt-1 text-[11px] uppercase tracking-[0.2em] text-vitae-magenta/90">
+              Live bet
+            </p>
+            {liveBet ? (
+              <p className="text-sm font-semibold tabular-nums text-vitae-magenta">
+                {dollars(liveBet.stake)} · expected{' '}
+                {liveBet.expected == null ? '—' : signedDollars(liveBet.expected)}
+              </p>
+            ) : (
+              <p className="text-sm font-semibold text-vitae-magenta/50">none this window</p>
+            )}
           </div>
         </div>
 
@@ -436,10 +474,8 @@ export default function LiveChart({
         ticker={currentTicker}
         upCents={upCents}
         downCents={downCents}
-        upBidCents={book?.yesBid ?? liveStatus?.yes_bid_cents ?? null}
-        downBidCents={
-          book?.noBid ?? (liveStatus?.yes_ask_cents == null ? null : 100 - liveStatus.yes_ask_cents)
-        }
+        upBidCents={upBid}
+        downBidCents={downBid}
         bought={trades.filter(
           (t) => t.live && t.result == null && t.ticker != null && t.ticker === currentTicker,
         )}
