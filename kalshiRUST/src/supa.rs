@@ -70,6 +70,26 @@ impl Supa {
         }
     }
 
+    /// Insert or update rows of `table` by `conflict` (the primary key column).
+    pub async fn upsert_into(&self, table: &str, rows: &[Value], conflict: &str) -> Result<(), String> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let r = self
+            .req(reqwest::Method::POST, &format!("{}?on_conflict={}", table, conflict))
+            .header("Prefer", "return=minimal,resolution=merge-duplicates")
+            .json(rows)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if r.status().is_success() {
+            Ok(())
+        } else {
+            let status = r.status();
+            Err(format!("{} {}", status, r.text().await.unwrap_or_default().chars().take(200).collect::<String>()))
+        }
+    }
+
     /// Delete rows of `table` older than `ts` (RFC 3339).
     pub async fn delete_before(&self, table: &str, ts: &str) -> Result<(), String> {
         let r = self

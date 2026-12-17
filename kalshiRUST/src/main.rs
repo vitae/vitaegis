@@ -2364,6 +2364,17 @@ async fn reconcile_loop(ctx: Arc<Ctx>) {
                     ctx.total_stop(&b);
                     r
                 };
+                if let Some(s) = &ctx.supa {
+                    let iso = |t: i64| chrono::DateTime::from_timestamp(t, 0).map(|d| d.to_rfc3339());
+                    let rows: Vec<serde_json::Value> = report.app_trades.iter().map(|t| json!({
+                        "order_id": t.order_id, "placed_at": iso(t.placed_ts), "ticker": t.ticker, "side": t.side, "count": t.count,
+                        "price_cents": t.price_cents, "fee_cents": t.fee_cents, "settles_at": t.settled_ts.and_then(iso),
+                        "result": t.result, "pnl_cents": t.pnl_cents, "settled_at": t.settled_ts.and_then(iso),
+                    })).collect();
+                    if let Err(e) = s.upsert_into("kalshirust_app_trades", &rows, "order_id").await {
+                        println!("[RECONCILE] Could not write the app trades: {}", e);
+                    }
+                }
                 let changed = last.as_ref() != Some(&report);
                 if changed || now.timestamp() - last_published >= RECONCILE_PUBLISH_SECS {
                     println!(
