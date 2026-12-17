@@ -2880,7 +2880,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
-    if let Some(s) = ctx.supa.clone().filter(|_| SITE_ORDERS_ON) {
+    if let Some(s) = ctx.supa.clone().filter(|_| SITE_ORDERS_ON || CASHOUT_ORDERS_ON) {
         tokio::spawn(manual_orders_loop(ctx.clone(), s, spot_rx.clone()));
     }
 
@@ -4613,6 +4613,14 @@ fn limit_touched(ask: Option<f64>, limit: f64) -> bool {
 /// kalshirust_orders, so buys, limit buys and cash-outs from the site are never placed.
 const SITE_ORDERS_ON: bool = false;
 
+/// Dec 17 16:47 UTC, the owner: the HUD's yellow cash-out button works again; buying from the HUD stays off. With
+/// SITE_ORDERS_ON false the loop claims only action 'cashout' rows and fails every other row without placing anything.
+const CASHOUT_ORDERS_ON: bool = true;
+
+fn site_action_allowed(action: Option<&str>) -> bool {
+    SITE_ORDERS_ON || (CASHOUT_ORDERS_ON && action == Some("cashout"))
+}
+
 async fn manual_orders_loop(ctx: Arc<Ctx>, supa: Supa, spot_rx: tokio::sync::watch::Receiver<f64>) {
     let finish = |id: String, mut patch: serde_json::Value, only_if: &'static str| {
         let supa = supa.clone();
@@ -4623,7 +4631,7 @@ async fn manual_orders_loop(ctx: Arc<Ctx>, supa: Supa, spot_rx: tokio::sync::wat
         }
     };
     // Limit buys a restart left waiting are picked up again.
-    let mut waiting: Vec<WaitingLimit> = supa.get_json("kalshirust_orders?status=eq.waiting&order=created_at.asc&limit=20").await.map_or(Vec::new(), |rows| rows.as_array().into_iter().flatten().filter_map(waiting_from).collect());
+    let mut waiting: Vec<WaitingLimit> = if !SITE_ORDERS_ON { Vec::new() } else { supa.get_json("kalshirust_orders?status=eq.waiting&order=created_at.asc&limit=20").await.map_or(Vec::new(), |rows| rows.as_array().into_iter().flatten().filter_map(waiting_from).collect()) };
     loop {
         sleep(MANUAL_POLL).await;
         let quote = ctx.quote.lock().unwrap().clone();
@@ -4669,6 +4677,10 @@ async fn manual_orders_loop(ctx: Arc<Ctx>, supa: Supa, spot_rx: tokio::sync::wat
                 continue;
             }
             let spot = *spot_rx.borrow();
+            if !site_action_allowed(row["action"].as_str()) {
+                finish(id.to_string(), json!({ "status": "failed", "message": "buying from the HUD is switched off; only cash-outs are placed" }), "").await;
+                continue;
+            }
             let patch = match manual_limit_price(row) {
                 _ if row["action"].as_str() == Some("cashout") => manual_cashout(&ctx, row).await.unwrap_or_else(|message| json!({ "status": "failed", "message": message })),
                 Ok(Some(limit)) => match manual_wait(&ctx, row, limit) {
@@ -6092,6 +6104,13 @@ mod tests {
     fn fitted_and_chart_real_legs_take_every_paper_signal() {
         assert!(!FITTED_REAL_MID_SKIP && !fitted_mid_skip(0.55) && !fitted_mid_skip(0.64) && !fitted_mid_skip(0.54) && !fitted_mid_skip(0.65));
         assert_eq!(CHART_REAL_MAX_PRICE, CHART_MAX_PRICE);
+    }
+
+    #[test]
+    fn the_site_may_cash_out_but_not_buy() {
+        assert!(site_action_allowed(Some("cashout")));
+        assert!(!site_action_allowed(Some("buy")));
+        assert!(!site_action_allowed(None));
     }
 
     #[test]
