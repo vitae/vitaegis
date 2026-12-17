@@ -2,13 +2,14 @@
    Red marks a loss and nothing else. */
 
 /* globals.css puts Jost on every div and p and turns text selection off; a terminal is
-   monospace and its output can be copied. */
+   monospace and its output can be copied. The global rule is !important, so this one
+   has to be too or selection stays off. */
 .term,
 .term * {
   font-family:
     'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
-  user-select: text;
-  -webkit-user-select: text;
+  user-select: text !important;
+  -webkit-user-select: text !important;
 }
 
 .term {
