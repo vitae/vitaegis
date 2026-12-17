@@ -175,6 +175,57 @@ pub struct Report {
     pub book_net: f64,
     pub open_tickers: Vec<String>,
     pub problems: Vec<String>,
+    /// One row per order placed outside the bot and the site: the owner's own Kalshi app bets.
+    #[serde(skip)]
+    pub app_trades: Vec<AppTrade>,
+}
+
+/// An outside order as the HUD lists it (kalshirust_app_trades).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AppTrade {
+    pub order_id: String,
+    pub placed_ts: i64,
+    pub ticker: String,
+    pub side: String,
+    pub count: f64,
+    pub price_cents: f64,
+    pub fee_cents: f64,
+    pub settled_ts: Option<i64>,
+    pub result: &'static str,
+    pub pnl_cents: Option<i64>,
+}
+
+fn app_trades<'a>(fills: impl Iterator<Item = &'a Fill>, settled: &HashMap<&str, &Settlement>) -> Vec<AppTrade> {
+    let mut by_order: BTreeMap<&str, Vec<&Fill>> = BTreeMap::new();
+    for f in fills.filter(|f| f.ticker.starts_with(SERIES_PREFIX)) {
+        by_order.entry(f.order_id.as_str()).or_default().push(f);
+    }
+    let mut out: Vec<AppTrade> = by_order
+        .into_iter()
+        .map(|(order_id, fs)| {
+            let count: f64 = fs.iter().map(|f| f.count).sum();
+            let cost: f64 = fs.iter().map(|f| f.count * f.price).sum();
+            let fee: f64 = fs.iter().map(|f| f.fee).sum();
+            let side = fs[0].outcome.clone();
+            let ticker = fs[0].ticker.clone();
+            let s = settled.get(ticker.as_str());
+            let pnl = s.map(|s| if s.result == side { count - cost - fee } else { -cost - fee });
+            AppTrade {
+                order_id: order_id.to_string(),
+                placed_ts: fs.iter().map(|f| f.ts).min().unwrap_or(0),
+                ticker,
+                side,
+                count,
+                price_cents: if count > 0.0 { cost / count * 100.0 } else { 0.0 },
+                fee_cents: fee * 100.0,
+                settled_ts: s.map(|s| s.settled_ts),
+                result: match pnl { None => "open", Some(p) if p > 0.0 => "won", Some(_) => "lost" },
+                pnl_cents: pnl.map(|p| (p * 100.0).round() as i64),
+            }
+        })
+        .collect();
+    out.sort_by_key(|t| t.placed_ts);
+    out
 }
 
 fn differs(a: f64, b: f64) -> bool {
@@ -267,6 +318,7 @@ pub fn reconcile(fills: &[Fill], settlements: &[Settlement], client_ids: &HashMa
     let client = |o: &str| client_ids.get(o).map(|c| c.as_str());
     let by_bot = |f: &&Fill| !manual.contains(f.order_id.as_str()) && (client(&f.order_id).map_or(known.contains(f.order_id.as_str()), bot_client_id));
     let outside = |f: &&Fill| !manual.contains(f.order_id.as_str()) && !by_bot(f) && client(&f.order_id).map_or(true, |c| !c.starts_with("manual-"));
+    r.app_trades = app_trades(fills.iter().filter(outside), &settled);
     (r.bot_net, r.bot_net_today) = settled_net(&positions_of(fills.iter().filter(by_bot)), &settled, day_start);
     r.outside_net = settled_net(&positions_of(fills.iter().filter(outside)), &settled, day_start).0;
 
@@ -387,6 +439,22 @@ mod tests {
             "placed_ts": 2_000, "close_ts": 3_000, "client_order_id": "sharp-1", "order_id": order, "pnl": pnl,
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn outside_orders_are_listed_one_by_one_open_then_settled() {
+        let fill = |o: &str, c: f64, p: f64, ts: i64| Fill { order_id: o.into(), ticker: T.into(), outcome: "yes".into(), count: c, price: p, fee: 0.10, ts };
+        let fills = vec![fill("app1", 10.0, 0.60, 100), fill("app1", 5.0, 0.62, 101), fill("bot1", 3.0, 0.70, 102)];
+        let ids: HashMap<String, String> = [("bot1".to_string(), format!("learn-{}-1", T))].into();
+        let r = reconcile(&fills, &[], &ids, &[], 0, 0, 1_000);
+        assert_eq!(r.app_trades.len(), 1);
+        let t = &r.app_trades[0];
+        assert_eq!((t.order_id.as_str(), t.result, t.pnl_cents, t.placed_ts), ("app1", "open", None, 100));
+        assert!((t.count - 15.0).abs() < 1e-9 && (t.price_cents - 60.666_666).abs() < 1e-3 && (t.fee_cents - 20.0).abs() < 1e-9);
+        let r = reconcile(&fills, &[settled(T, "yes", 18.0, 900)], &ids, &[], 0, 0, 1_000);
+        assert_eq!((r.app_trades[0].result, r.app_trades[0].pnl_cents), ("won", Some(570)));
+        let r = reconcile(&fills, &[settled(T, "no", 0.0, 900)], &ids, &[], 0, 0, 1_000);
+        assert_eq!((r.app_trades[0].result, r.app_trades[0].pnl_cents), ("lost", Some(-930)));
     }
 
     #[test]
