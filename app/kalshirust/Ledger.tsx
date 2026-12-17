@@ -85,7 +85,7 @@ const HEADS: { label: string; right?: boolean }[] = [
   { label: 'Profit / loss', right: true },
 ];
 
-const cell = 'whitespace-nowrap px-3 py-2';
+const cell = 'whitespace-nowrap px-2 py-1.5';
 
 /** What a bet pays if its side wins, after Kalshi's fee; null without a price or a count. */
 function expectedWinCents(t: Trade): number | null {
@@ -338,13 +338,13 @@ export default function Ledger({
           role="region"
           aria-label="Window ledger, scrollable"
         >
-          <table className="w-full min-w-[980px] border-separate border-spacing-0 text-left text-sm">
-            <thead className="text-[10px] uppercase tracking-[0.18em] text-white/60">
+          <table className="w-full border-separate border-spacing-0 text-left text-xs">
+            <thead className="text-[9px] uppercase tracking-[0.1em] text-white/60">
               <tr>
                 {HEADS.map((h) => (
                   <th
                     key={h.label}
-                    className={`sticky top-0 z-10 whitespace-nowrap border-b border-white/15 bg-black/70 px-3 py-3 font-medium backdrop-blur-md ${h.right ? 'text-right' : ''}`}
+                    className={`sticky top-0 z-10 whitespace-nowrap border-b border-white/15 bg-black/70 px-2 py-2 font-medium backdrop-blur-md ${h.right ? 'text-right' : ''}`}
                   >
                     {h.label === 'Profit / loss' ? (
                       <>
@@ -401,7 +401,7 @@ export default function Ledger({
                       >
                         {clock(r.openMs)} – {clock(r.closeMs)}
                       </span>
-                      <span className="ml-2 text-[11px] text-white/60">{day(r.closeMs)}</span>
+                      <span className="ml-1.5 text-[10px] text-white/60">{day(r.closeMs)}</span>
                       {(realTotal != null || paperTotal != null) && (
                         <div className="mt-1.5 flex flex-wrap gap-1.5">
                           {realTotal != null && <TotalBox pnlCents={realTotal} />}
@@ -443,7 +443,7 @@ export default function Ledger({
                         >
                           {r.outcome === 'UP' ? '▲ UP' : '▼ DOWN'}
                         </span>
-                        <span className="ml-2 text-[11px] text-white/60">
+                        <span className="ml-1.5 text-[10px] text-white/60">
                           {signedPct(r.move, 3)}
                         </span>
                       </>
@@ -505,7 +505,7 @@ export default function Ledger({
                         title={`cost ${dollars(t.costCents)} + fee ${dollars(t.feeCents)}`}
                       >
                         {cents(t.priceCents)} × {t.count ?? '—'}
-                        <span className="ml-2 text-[11px] text-white/60">
+                        <span className="ml-1.5 text-[10px] text-white/60">
                           {dollars((t.costCents ?? 0) + (t.feeCents ?? 0))}
                         </span>
                       </td>
@@ -532,13 +532,13 @@ export default function Ledger({
                         >
                           {clockSeconds(Date.parse(t.at))}
                         </span>
-                        <span className="ml-2 text-[11px] text-white/60">
+                        <span className="ml-1.5 text-[10px] text-white/60">
                           {t.enteredAfterOpenSecs == null
                             ? ''
                             : `${plusMmss(t.enteredAfterOpenSecs)} in · ${plusMmss(WINDOW_SECS - t.enteredAfterOpenSecs).slice(1)} left`}
                         </span>
                         {paper && (
-                          <span className="ml-2 text-[11px] font-semibold text-vitae-cyan/90">
+                          <span className="ml-1.5 text-[10px] font-semibold text-vitae-cyan/90">
                             {ruleOf(t)} rule
                           </span>
                         )}

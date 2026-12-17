@@ -1216,8 +1216,8 @@ function TradeList({
         </p>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[1200px] text-sm">
-            <thead className="text-left text-[10px] uppercase tracking-[0.15em] text-white/50">
+          <table className="w-full text-xs [&_td]:!px-1.5 [&_td]:!py-1.5 [&_th]:!px-1.5 [&_th]:!py-2">
+            <thead className="text-left text-[9px] uppercase tracking-[0.08em] text-white/50">
               <tr>
                 <Th>Bought</Th>
                 <Th>Window</Th>
