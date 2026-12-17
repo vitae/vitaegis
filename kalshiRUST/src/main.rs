@@ -2340,6 +2340,43 @@ async fn ufc_loop(ctx: Arc<Ctx>) {
     }
 }
 
+/// Dec 17 18:24 UTC, owner: the HUD must show his Kalshi app bets in real time. Every few seconds this reads only the
+/// last half hour of fills and orders and inserts the outside orders it has not listed yet as open; the slower
+/// reconcile_loop keeps filling in their final counts and results.
+const APP_FILLS_SECS: u64 = 4;
+const APP_FILLS_LOOKBACK_SECS: i64 = 1800;
+
+async fn app_fills_loop(ctx: Arc<Ctx>) {
+    let Some(supa) = ctx.supa.clone() else { return };
+    let mut seen = std::collections::HashSet::new();
+    loop {
+        sleep(Duration::from_secs(APP_FILLS_SECS)).await;
+        let now = chrono::Utc::now().timestamp();
+        let Ok(rec) = reconcile::fetch_recent(&ctx.client, ctx.rest_base, &ctx.api_key_id, &ctx.pem_path, now - APP_FILLS_LOOKBACK_SECS).await else { continue };
+        let fresh = {
+            let b = ctx.book.lock().await;
+            reconcile::reconcile(&rec.fills, &[], &rec.client_ids, &b.trades, now - APP_FILLS_LOOKBACK_SECS, 0, now).app_trades
+        };
+        let iso = |t: i64| chrono::DateTime::from_timestamp(t, 0).map(|d| d.to_rfc3339());
+        let rows: Vec<serde_json::Value> = fresh.iter().filter(|t| seen.insert(t.order_id.clone())).map(|t| json!({
+            "order_id": t.order_id, "placed_at": iso(t.placed_ts), "ticker": t.ticker, "side": t.side, "count": t.count,
+            "price_cents": t.price_cents, "fee_cents": t.fee_cents, "result": "open",
+        })).collect();
+        if rows.is_empty() {
+            continue;
+        }
+        match supa.insert_into("kalshirust_app_trades", &rows, true).await {
+            Ok(()) => println!("[APP] {} new app bet(s) listed", rows.len()),
+            Err(e) => {
+                for r in &rows {
+                    seen.remove(r["order_id"].as_str().unwrap_or(""));
+                }
+                println!("[APP] Could not list app bets: {}", e);
+            }
+        }
+    }
+}
+
 /// Reads Kalshi's records on a timer, compares them with the book, and publishes the result. Open
 /// positions and today's loss from Kalshi feed the per-window limit and the daily stop.
 async fn reconcile_loop(ctx: Arc<Ctx>) {
@@ -2934,6 +2971,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if ctx.is_live() {
         let c = ctx.clone();
         tokio::spawn(async move { reconcile_loop(c).await });
+        let c = ctx.clone();
+        tokio::spawn(async move { app_fills_loop(c).await });
     }
 
     // Gold's 15-minute market: quotes and results on paper, no orders (gold.rs).
