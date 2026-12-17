@@ -406,6 +406,17 @@ pub async fn fetch(client: &reqwest::Client, base: &str, key_id: &str, pem: &str
     })
 }
 
+/// Fills and orders only, for a quick check of what was just placed.
+pub async fn fetch_recent(client: &reqwest::Client, base: &str, key_id: &str, pem: &str, since: i64) -> Result<Records, String> {
+    let fills = listing(client, base, key_id, pem, "/portfolio/fills", "fills", since).await?;
+    let orders = listing(client, base, key_id, pem, "/portfolio/orders", "orders", since).await?;
+    Ok(Records {
+        fills: fills.iter().filter_map(parse_fill).collect(),
+        settlements: Vec::new(),
+        client_ids: orders.iter().filter_map(|o| Some((o["order_id"].as_str()?.to_string(), o["client_order_id"].as_str().unwrap_or("").to_string()))).collect(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
