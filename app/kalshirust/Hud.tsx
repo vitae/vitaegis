@@ -287,7 +287,7 @@ export default function Hud() {
               note="What the gap rule sees this second: the chart model's chance against Kalshi's price, and whether that clears the bar to bet."
             >
               <NowPanel status={status} trades={[...paperTrades, ...liveTrades]} now={now} />
-              <HandTracker exchange={data.exchange} handTrades={handTrades} />
+              <HandTracker />
               <div className="mt-4">
                 <LiveChart
                   status={status}
@@ -545,47 +545,87 @@ function expectedOpen(trades: Trade[]): number | null {
   return open.reduce((sum, t) => sum + (winProfitCents(t) ?? 0), 0);
 }
 
-const MAGENTA_TEXT = 'text-vitae-magenta';
+interface AppTrade {
+  order_id: string;
+  placed_at: string;
+  ticker: string;
+  side: 'yes' | 'no';
+  count: number | string;
+  price_cents: number | string;
+  fee_cents: number | string;
+  settles_at: string | null;
+  result: 'open' | 'won' | 'lost';
+  pnl_cents: number | null;
+}
 
-/** The owner's own bets from the Kalshi app, outside the bot, in magenta: Kalshi's net on orders placed outside the bot
- * (the exchange check sees them, the bot lists no single trade), plus any bets placed from the site's old Buy buttons. */
-function HandTracker({
-  exchange,
-  handTrades,
-}: {
-  exchange: ExchangeCheck | null;
-  handTrades: Trade[];
-}) {
-  const outside = exchange?.outsideNetCents ?? null;
-  const settled = handTrades.filter((t) => t.pnlCents != null);
-  const wonCount = settled.filter((t) => (t.pnlCents as number) > 0).length;
-  const sitePnl = settled.reduce((a, t) => a + (t.pnlCents as number), 0);
+const APP_MS = 10_000;
+
+/** The owner's own Kalshi app bets, outside the bot, one by one in magenta. No totals. */
+function HandTracker() {
+  const [trades, setTrades] = useState<AppTrade[] | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      try {
+        const res = await fetch('/api/kalshirust/app-trades');
+        const body = (await res.json()) as { trades?: AppTrade[] };
+        if (alive && res.ok && body.trades) setTrades(body.trades);
+      } catch {
+        /* keep the last list */
+      }
+    };
+    void load();
+    const timer = window.setInterval(() => void load(), APP_MS);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+  const open = (trades ?? []).filter((t) => t.result === 'open');
+  const recent = (trades ?? []).filter((t) => t.result !== 'open').slice(0, 6);
   return (
     <div className="mt-4 rounded-2xl border border-vitae-magenta/40 bg-vitae-magenta/[0.06] p-4 shadow-[0_0_30px_rgba(255,0,255,0.10)]">
       <p className="text-[11px] uppercase tracking-[0.2em] text-vitae-magenta/90">
         Your Kalshi app bets · outside the bot
       </p>
-      <div className="mt-2 flex flex-wrap items-baseline gap-x-8 gap-y-1">
-        <p
-          className={`text-3xl font-semibold ${MAGENTA_TEXT} [text-shadow:0_0_16px_rgba(255,0,255,0.5)]`}
-        >
-          {outside == null ? '—' : signedDollars(outside)}
+      {trades == null || trades.length === 0 ? (
+        <p className="mt-2 text-sm text-white/60">
+          No app bets recorded yet. Each one shows here, one by one, once the bot starts reporting
+          them.
         </p>
-        <p className="text-sm text-white/70">
-          {outside == null
-            ? 'Waiting for the exchange check.'
-            : `Kalshi's own record of orders placed outside the bot, since ${hst(
-                exchange?.since != null ? exchange.since * 1000 : null,
-              )}. Totals only: the bot reports no single app trade yet.`}
-        </p>
-      </div>
-      {handTrades.length > 0 && (
-        <p className="mt-2 text-xs text-white/60">
-          <span className={MAGENTA_TEXT}>Site hand bets since the reset</span>: {handTrades.length}{' '}
-          placed, {settled.length} settled
-          {settled.length ? ` · ${wonCount} won, ${settled.length - wonCount} lost · ` : ''}
-          {settled.length ? <span className={tone(sitePnl)}>{signedDollars(sitePnl)}</span> : null}
-        </p>
+      ) : (
+        <ul className="mt-2 space-y-1 text-sm">
+          {[...open, ...recent].map((t) => {
+            const count = Number(t.count);
+            const price = Number(t.price_cents);
+            const stake = Math.round(count * price + Number(t.fee_cents));
+            return (
+              <li
+                key={t.order_id}
+                className="flex flex-wrap items-baseline gap-x-4 gap-y-0.5 text-vitae-magenta"
+              >
+                <span className="text-vitae-magenta/70">{hst(t.placed_at, true)}</span>
+                <span className="font-semibold">
+                  {t.side === 'yes' ? '▲ UP' : '▼ DOWN'} {count}× at {Math.round(price * 10) / 10}¢
+                </span>
+                <span className="text-vitae-magenta/80">{dollars(stake)} bet</span>
+                <span className="text-vitae-magenta/80">
+                  wins {signedDollars(Math.round(count * 100 - stake))}
+                </span>
+                {t.result === 'open' ? (
+                  <span className="text-vitae-magenta/70">open</span>
+                ) : (
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-xs font-semibold ${t.result === 'won' ? 'bg-vitae-green/15 text-vitae-green' : 'bg-vitae-red/15 text-vitae-red'}`}
+                  >
+                    {t.result === 'won' ? 'WON' : 'LOST'}
+                    {t.pnl_cents == null ? '' : ` ${signedDollars(t.pnl_cents)}`}
+                  </span>
+                )}
+              </li>
+            );
+          })}
+        </ul>
       )}
     </div>
   );

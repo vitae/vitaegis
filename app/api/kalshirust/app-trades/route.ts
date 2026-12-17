@@ -1,0 +1,29 @@
+import { NextResponse } from 'next/server';
+import { supabaseAdmin } from '@/lib/supabase';
+
+export const dynamic = 'force-dynamic';
+
+const TTL_MS = 5_000;
+let cache: { at: number; body: unknown } | null = null;
+
+/** The owner's own Kalshi app bets (orders placed outside the bot), newest first. Public, read only, cached 5 s. */
+export async function GET() {
+  const headers = { 'Cache-Control': 'public, s-maxage=5, stale-while-revalidate=30' };
+  if (cache && Date.now() - cache.at < TTL_MS) return NextResponse.json(cache.body, { headers });
+  const db = supabaseAdmin();
+  if (!db) return NextResponse.json({ error: 'Supabase is not configured' }, { status: 503 });
+  const { data, error } = await db
+    .from('kalshirust_app_trades')
+    .select(
+      'order_id, placed_at, ticker, side, count, price_cents, fee_cents, settles_at, result, pnl_cents',
+    )
+    .order('placed_at', { ascending: false })
+    .limit(30);
+  if (error) {
+    if (cache) return NextResponse.json(cache.body, { headers });
+    return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+  const body = { asOf: new Date().toISOString(), trades: data ?? [] };
+  cache = { at: Date.now(), body };
+  return NextResponse.json(body, { headers });
+}
