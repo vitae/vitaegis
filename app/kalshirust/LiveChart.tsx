@@ -262,7 +262,7 @@ export default function LiveChart({
           .flat()
           .filter((p) => p.spot != null)
           .map((p) => ({ t: p.t, p: p.spot as number }));
-    const ticks = index.length > 1 ? index : feed.history;
+    const ticks = feed.history;
     const firstTick = ticks[0]?.t ?? Infinity;
     const firstLive = Math.min(live[0]?.t ?? Infinity, firstTick);
     const merged = [
@@ -273,10 +273,10 @@ export default function LiveChart({
     const thin = new Map<number, Sample>();
     for (const s of merged) thin.set(s.t < now - Q ? Math.floor(s.t / 15_000) * 15_000 : s.t, s);
     return [...thin.values()].sort((a, b) => a.t - b.t);
-  }, [candles, live, index, feed.history, quoteRows, x0, x1, now]);
+  }, [candles, live, feed.history, quoteRows, x0, x1, now]);
 
   const indexPrice = index[index.length - 1]?.p ?? null;
-  const shown = indexPrice ?? price ?? liveStatus?.spot ?? series[series.length - 1]?.p ?? null;
+  const shown = price ?? indexPrice ?? liveStatus?.spot ?? series[series.length - 1]?.p ?? null;
   const strike = liveStatus?.strike ?? null;
   const gap = shown != null && strike ? shown - strike : null;
   const up = gap == null ? null : gap >= 0;
@@ -398,9 +398,13 @@ export default function LiveChart({
               className={`inline-block h-2 w-2 rounded-full ${feed.connected ? `bg-vitae-green ${kalshiStyles.pulse}` : 'bg-vitae-red'}`}
               aria-hidden
             />
-            {indexPrice != null
-              ? `BTC · Kalshi index (BRTI)${indexAvg != null ? ` · 60 s avg ${usd(indexAvg)}` : ''}`
-              : `BTC-USD · Coinbase ${feed.connected ? 'live' : 'reconnecting'}`}
+            {`BTC-USD · Coinbase ${feed.connected ? 'live' : 'reconnecting'}`}
+            {indexPrice != null && (
+              <span className="normal-case tracking-normal text-white/50">
+                · Kalshi index {usd(indexPrice)}
+                {indexAvg != null ? ` · 60 s avg ${usd(indexAvg)}` : ''}
+              </span>
+            )}
           </p>
           <p
             key={shown ?? 'none'}
