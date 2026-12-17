@@ -119,6 +119,7 @@ export default function Hud() {
   const [data, setData] = useState<Payload | null>(null);
   const [error, setError] = useState('');
   const [now, setNow] = useState(() => Date.now());
+  const appTrades = useAppTrades();
   const pushed = useRef<KalshirustEvent | null>(null);
   const refreshTimer = useRef<number | undefined>(undefined);
 
@@ -298,13 +299,14 @@ export default function Hud() {
               note="What the gap rule sees this second: the chart model's chance against Kalshi's price, and whether that clears the bar to bet."
             >
               <NowPanel status={status} trades={[...paperTrades, ...liveTrades]} now={now} />
-              <HandTracker />
+              <HandTracker trades={appTrades} />
               <div className="mt-4">
                 <LiveChart
                   status={status}
                   ledger={ledger}
                   trades={(data.trades ?? []).filter((t) => t.live)}
                   paperTrades={paperTrades}
+                  appBets={appTrades ?? []}
                   now={now}
                 />
               </div>
@@ -349,7 +351,7 @@ export default function Hud() {
                 status={status}
                 now={now}
               />
-              <HandTracker title="Your manual bets · placed in the Kalshi app" />
+              <HandTracker trades={appTrades} title="Your manual bets · placed in the Kalshi app" />
             </Section>
 
             <Section
@@ -573,7 +575,7 @@ interface AppTrade {
 const APP_MS = 10_000;
 
 /** The owner's own Kalshi app bets, outside the bot, one by one in magenta. No totals. */
-function HandTracker({ title = 'Your Kalshi app bets · outside the bot' }: { title?: string }) {
+function useAppTrades() {
   const [trades, setTrades] = useState<AppTrade[] | null>(null);
   useEffect(() => {
     let alive = true;
@@ -598,6 +600,16 @@ function HandTracker({ title = 'Your Kalshi app bets · outside the bot' }: { ti
       window.removeEventListener(REFRESH_EVENT, onPush);
     };
   }, []);
+  return trades;
+}
+
+function HandTracker({
+  trades,
+  title = 'Your Kalshi app bets · outside the bot',
+}: {
+  trades: AppTrade[] | null;
+  title?: string;
+}) {
   const open = (trades ?? []).filter((t) => t.result === 'open');
   const recent = (trades ?? []).filter((t) => t.result !== 'open').slice(0, 6);
   return (

@@ -99,12 +99,21 @@ export default function LiveChart({
   ledger,
   trades,
   paperTrades = [],
+  appBets = [],
   now: secondNow,
 }: {
   status: Summary['status'];
   ledger: LedgerRow[];
   trades: Trade[];
   paperTrades?: Trade[];
+  appBets?: {
+    ticker: string | null;
+    side: 'yes' | 'no';
+    count: number | string;
+    price_cents: number | string;
+    fee_cents: number | string;
+    result: 'open' | 'won' | 'lost';
+  }[];
   now: number;
 }) {
   const id = useId();
@@ -298,9 +307,21 @@ export default function LiveChart({
         t.ticker != null &&
         t.ticker === currentTicker,
     );
-    if (open.length === 0) return null;
+    const app = appBets.filter(
+      (b) => b.result === 'open' && b.ticker != null && b.ticker === currentTicker,
+    );
+    if (open.length === 0 && app.length === 0) return null;
     let stake = 0;
     let expected: number | null = 0;
+    for (const b of app) {
+      const count = Number(b.count);
+      const cost = count * Number(b.price_cents) + Number(b.fee_cents);
+      stake += cost;
+      const bid = b.side === 'yes' ? upBid : downBid;
+      const ask = b.side === 'yes' ? upCents : downCents;
+      if (expected == null || bid == null || ask == null) expected = null;
+      else expected += ((bid + ask) / 200) * count * 100 - cost;
+    }
     for (const t of open) {
       const cost = (t.costCents ?? 0) + (t.feeCents ?? 0);
       stake += cost;
@@ -309,8 +330,12 @@ export default function LiveChart({
       if (expected == null || bid == null || ask == null) expected = null;
       else expected += ((bid + ask) / 200) * (t.count as number) * 100 - cost;
     }
-    return { stake, expected: expected == null ? null : Math.round(expected), count: open.length };
-  }, [trades, currentTicker, upBid, downBid, upCents, downCents]);
+    return {
+      stake,
+      expected: expected == null ? null : Math.round(expected),
+      count: open.length + app.length,
+    };
+  }, [trades, appBets, currentTicker, upBid, downBid, upCents, downCents]);
 
   const volTick = Math.floor(now / 5000);
   const vol = useMemo(() => {
