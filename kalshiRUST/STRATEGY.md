@@ -1457,3 +1457,4 @@ at 65c and up Dec 5-9 29 of 48 (-17%), Dec 10-12 21 of 26 (+10%), Dec 13-16 25 o
 - Dec 16 23:27 UTC, owner: "Change bets to $10", then "Restart bot now". LIVE_STAKE_DOLLARS 20 -> 10 (learn, fitted, chart; capped at 94% of the balance; worst window $40). Real combos stay $9.
 - Dec 17 01:56 UTC, owner: "set bets to $5 and restart bot". LIVE_STAKE_DOLLARS 10 -> 5 (real BTC bets). Combos ($9) and paper unchanged.
 - Dec 17 01:56 UTC, owner "yes" to combos at $5 too: COMBO_LIVE_STAKE_DOLLARS default 9 -> 5 (real combos).
+- Dec 17 09:30 UTC: bot stalled 08:00-09:27 UTC. Kalshi kept the 03:00 ET market listed open past its close and discover_active_kxbtc15m took the first row, so the main loop re-read a dead window every 3 s. Fix: list 10 open markets and pick the soonest one that has not closed (pick_active_market). Needs a restart.

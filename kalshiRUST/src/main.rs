@@ -3085,18 +3085,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 }
 
+/// The window to trade from Kalshi's list of open KXBTC15M markets: the one closing soonest that has not closed yet.
+/// Dec 17 08:00 UTC: Kalshi kept the 03:00 market listed as open past its close, and taking the first row made the bot
+/// re-read that dead window for 1.5 hours (no signals, no results) until it was restarted.
+fn pick_active_market(markets: &[serde_json::Value], now: i64) -> Option<(String, f64, i64)> {
+    markets
+        .iter()
+        .filter_map(|m| {
+            let ticker = m["ticker"].as_str().filter(|t| !t.is_empty())?.to_string();
+            let strike = m["floor_strike"].as_f64()?;
+            let close_ts = m["close_time"].as_str().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()).map(|d| d.timestamp())?;
+            (close_ts > now).then_some((ticker, strike, close_ts))
+        })
+        .min_by_key(|(_, _, close_ts)| *close_ts)
+}
+
 async fn discover_active_kxbtc15m(client: &reqwest::Client, rest_base: &str) -> Result<Option<(String, f64, i64)>, Box<dyn std::error::Error>> {
-    let url = format!("{}/markets?series_ticker=KXBTC15M&status=open&limit=1", rest_base);
+    let url = format!("{}/markets?series_ticker=KXBTC15M&status=open&limit=10", rest_base);
     let resp: serde_json::Value = client.get(&url).send().await?.json().await?;
-    if let Some(first) = resp["markets"].as_array().and_then(|a| a.first()) {
-        let ticker = first["ticker"].as_str().unwrap_or("").to_string();
-        let strike = first["floor_strike"].as_f64();
-        let close_ts = first["close_time"].as_str().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()).map(|d| d.timestamp());
-        if let (false, Some(strike), Some(close_ts)) = (ticker.is_empty(), strike, close_ts) {
-            return Ok(Some((ticker, strike, close_ts)));
-        }
-    }
-    Ok(None)
+    Ok(resp["markets"].as_array().and_then(|a| pick_active_market(a, chrono::Utc::now().timestamp())))
 }
 
 /// Kalshi's order book for the open window, from the `orderbook_delta` channel: the resting bids on each side, keyed by
@@ -6047,6 +6054,17 @@ mod tests {
         assert!(leader(0.87, 0.88, 50_130.0, 50_000.0, 150.0, LEADER_MAX_PRICE, LEADER_MIN_SECS_LEFT, LEADER_MIN_LEAD).is_none(), "SAFE does not");
         assert!(idea_due_at(Some(985), 25.0, 0.70, Some(5.0), 1_000, None, PULLBACK_EXTRA_ENTRIES) && !idea_due_at(Some(985), 29.4, 0.70, Some(5.0), 1_000, None, PULLBACK_EXTRA_ENTRIES), "six entries under an 85% read");
         assert_eq!((risk.settle_min_pwin, risk.settle_trades, risk.early_engine, risk.sharp_slot), (safe.settle_min_pwin, safe.settle_trades, safe.early_engine, safe.sharp_slot));
+    }
+
+    #[test]
+    fn the_active_window_skips_a_market_listed_open_past_its_close() {
+        let m = |t: &str, close: &str| json!({ "ticker": t, "floor_strike": 45000.0, "close_time": close });
+        let list = vec![m("OLD", "2026-12-17T08:00:00Z"), m("NEXT", "2026-12-17T08:15:00Z"), m("LATER", "2026-12-17T08:30:00Z")];
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-17T09:27:00Z").unwrap().timestamp();
+        assert_eq!(pick_active_market(&list, now), None);
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-17T08:05:00Z").unwrap().timestamp();
+        assert_eq!(pick_active_market(&list, now).map(|x| x.0), Some("NEXT".to_string()));
+        assert_eq!(pick_active_market(&[], now), None);
     }
 
     #[test]
