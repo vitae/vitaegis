@@ -252,7 +252,7 @@ const GAP_LIVE: bool = true;
 /// asking to hone in on fitted and chart. Research records since Dec 6-8 ($5 each): fitted 91 of 105 won (+29% on stake; first
 /// buy a window 81%, repeat buys 33 of 33); chart under 65c 56 of 73 (+28%), 65c and up lost. Both added, chart capped at
 /// CHART_REAL_MAX_PRICE.
-const REAL_RULES: &[&str] = &["learn", "fitted", "chart", "sharp"];
+const REAL_RULES: &[&str] = &["learn", "fitted", "chart", "sharp", "late", "sure"];
 /// Dec 16 23:19 UTC, the owner: "Fitted and chart should be live and real money", after a review of the rules since Dec 12
 /// (research: fitted 87 buys 93% +30% of the stake, chart 74 buys 84% +23%). Every chart and fitted paper signal now also
 /// goes to real money: chart's real cap went from 64c to CHART_MAX_PRICE and fitted's 55c-64c real skip is off
@@ -1087,7 +1087,7 @@ const SIM_DAILY_LOSS_LIMIT_DEFAULT: f64 = 30_000.0;
 const SIM_STAKE_DOLLARS: f64 = 1_000.0;
 /// The simulated account restarts at $10,000 from here (Dec 15 03:00 UTC; owner 02:44: "restart the bot and the hud and clear tables").
 /// Older sim trades stay in the records but no longer count toward its balance, stop or form.
-const SIM_START_TS: i64 = 1_797_303_600;
+const SIM_START_TS: i64 = 1_797_307_200;
 
 fn is_sim(t: &paper::Trade) -> bool {
     t.client_order_id.starts_with("sim-") && t.placed_ts >= SIM_START_TS
@@ -1533,7 +1533,7 @@ const PULLBACK_MIN_ENGINE_Z: f64 = 1.0;
 /// trades the paper account only. Its Dec 12 22:56 UTC real buy read 99% on its walk sigma (2.5+ sigmas, stake x3) while
 /// Kalshi asked 73c; BTC fell $61 in the last 3 minutes and it lost $15.07. Its 15 real wins were all at 85c or more.
 /// Back to real money once its paper-account trades from the Dec 13 restart number 20+ with 75%+ won (owner's bar).
-const LATE_LIVE: bool = false;
+const LATE_LIVE: bool = true;
 
 /// Dec 13 03:06 UTC, the owner: "raise my bets to $20". Every real-money bot order is LIVE_STAKE_DOLLARS, whatever the rule
 /// or stake tier asked (no x2/x3, no balance share), and never more than the balance. Paper stays at SIM_STAKE_DOLLARS.
@@ -6096,7 +6096,7 @@ mod tests {
 
     #[test]
     fn only_the_learning_model_trades_real_money() {
-        assert_eq!(REAL_RULES, &["learn", "fitted", "chart", "sharp"]);
+        assert_eq!(REAL_RULES, &["learn", "fitted", "chart", "sharp", "late", "sure"]);
     }
 
     #[test]
