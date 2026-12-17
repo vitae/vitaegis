@@ -57,8 +57,8 @@ const SHARP_RISE_LIVE: bool = false;
 /// Dec 13 03:44 UTC (owner: "whenever a paper bet is made, make a live bet at the same time"): each paper sharp-rise buy
 /// also places a real $20 order (LIVE_STAKE_DOLLARS) on the same side, if the real account's window side allows it. On
 /// from the 04:15 UTC restart; Late and Hermes stay paper, never live (owner 03:52 UTC).
-/// Back to paper only Dec 14 (owner: "fix our rules so we have less losses"): 1 of 3 paper sharp buys won since Dec 11.
-const SHARP_REAL: bool = false;
+/// Dec 17 15:46 UTC (owner: "yes i want it live, restart"): sharp rise real again at the flat stake, one slot per window (paper 2 of 8, +$229.58 since the Dec 10 reset).
+const SHARP_REAL: bool = true;
 /// Dec 8, the owner: "only keep rules above 65%". Of the rules with real trades, dip (0 of 1), chart (0 of 1), comeback
 /// (0 of 3) and comeback8 (1 of 3) are under it. The other three were already paper; this takes the dip rule out of
 /// real money too, whatever the tuner's switch says.
@@ -252,7 +252,7 @@ const GAP_LIVE: bool = true;
 /// asking to hone in on fitted and chart. Research records since Dec 6-8 ($5 each): fitted 91 of 105 won (+29% on stake; first
 /// buy a window 81%, repeat buys 33 of 33); chart under 65c 56 of 73 (+28%), 65c and up lost. Both added, chart capped at
 /// CHART_REAL_MAX_PRICE.
-const REAL_RULES: &[&str] = &["learn", "fitted", "chart"];
+const REAL_RULES: &[&str] = &["learn", "fitted", "chart", "sharp"];
 /// Dec 16 23:19 UTC, the owner: "Fitted and chart should be live and real money", after a review of the rules since Dec 12
 /// (research: fitted 87 buys 93% +30% of the stake, chart 74 buys 84% +23%). Every chart and fitted paper signal now also
 /// goes to real money: chart's real cap went from 64c to CHART_MAX_PRICE and fitted's 55c-64c real skip is off
@@ -6096,7 +6096,7 @@ mod tests {
 
     #[test]
     fn only_the_learning_model_trades_real_money() {
-        assert_eq!(REAL_RULES, &["learn", "fitted", "chart"]);
+        assert_eq!(REAL_RULES, &["learn", "fitted", "chart", "sharp"]);
     }
 
     #[test]
