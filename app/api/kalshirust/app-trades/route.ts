@@ -16,13 +16,20 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(cache.body, { headers });
   const db = supabaseAdmin();
   if (!db) return NextResponse.json({ error: 'Supabase is not configured' }, { status: 503 });
-  const { data, error } = await db
+  const { data: cfg } = await db
+    .from('kalshirust_config')
+    .select('shown_since')
+    .eq('id', 1)
+    .maybeSingle();
+  let query = db
     .from('kalshirust_app_trades')
     .select(
       'order_id, placed_at, ticker, side, count, price_cents, fee_cents, settles_at, result, pnl_cents',
     )
     .order('placed_at', { ascending: false })
     .limit(30);
+  if (cfg?.shown_since) query = query.gte('placed_at', cfg.shown_since);
+  const { data, error } = await query;
   if (error) {
     if (cache) return NextResponse.json(cache.body, { headers });
     return NextResponse.json({ error: error.message }, { status: 500 });
