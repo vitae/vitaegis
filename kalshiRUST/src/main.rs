@@ -1087,7 +1087,7 @@ const SIM_DAILY_LOSS_LIMIT_DEFAULT: f64 = 30_000.0;
 const SIM_STAKE_DOLLARS: f64 = 1_000.0;
 /// The simulated account restarts at $10,000 from here (Dec 15 03:00 UTC; owner 02:44: "restart the bot and the hud and clear tables").
 /// Older sim trades stay in the records but no longer count toward its balance, stop or form.
-const SIM_START_TS: i64 = 1_797_524_100;
+const SIM_START_TS: i64 = 1797558300;
 
 fn is_sim(t: &paper::Trade) -> bool {
     t.client_order_id.starts_with("sim-") && t.placed_ts >= SIM_START_TS
