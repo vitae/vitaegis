@@ -1467,3 +1467,5 @@ at 65c and up Dec 5-9 29 of 48 (-17%), Dec 10-12 21 of 26 (+10%), Dec 13-16 25 o
 - Dec 17 18:24 UTC, owner: app bets must show in real time. app_fills_loop every 4 s reads the last 30 min of fills and orders and inserts new outside orders into kalshirust_app_trades as open (skip dupes); reconcile_loop still finalises counts and results. Needs a restart.
 - Dec 18 01:34 UTC, owner: "restart the bot and the hud": restart at 01:45 UTC; SIM_START_TS / PAPER_START / shown_since 01:45 UTC; carries the 4 s app-fill check (db679e1). Rules unchanged.
 - Dec 18 02:31 UTC, owner: "change paper bets to $100 and restart the bot": SIM_STAKE_DOLLARS 1,000 -> 100, paper daily stop 30,000 -> 3,000. Paper only; real stakes and rules unchanged; HUD and paper counts kept (no reset).
+
+- Dec 18 17:41 UTC, owner: "set combo bets to 5 dollars and set btc bets to $10". Combo half: COMBO_LIVE_STAKE_DOLLARS default 20 -> 5 (real combos; the paper rows of the live rules use the same size). The VPS .env holds 20, so it must be set to 5 at the restart. No filter or rule changed; the Dec 18 review found none that held in both halves.
