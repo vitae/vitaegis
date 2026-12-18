@@ -144,7 +144,7 @@ pub fn ranked(picks: &[Pick], stats: &HashMap<String, (u32, u32)>) -> Vec<Pick> 
 pub const ALT7: &[&str] = &["ETH", "SOL", "XRP", "DOGE", "BNB", "HYPE", "ZEC"];
 /// Markets kept out of every combo; their picks are still tracked. Dec 14 23:53 UTC, the owner: "Remove copper from the
 /// combo bets all together".
-pub const NEVER_IN_COMBOS: &[&str] = &["COPPER"];
+pub const NEVER_IN_COMBOS: &[&str] = &["COPPER", "GOLD"];
 /// The only 15-minute coins any Kalshi maker has priced in a combo (Dec 15 check of 3,000 combo markets: one traded,
 /// BTC ETH SOL XRP DOGE). big5 is those five, big4 the same without BTC.
 pub const BIG5: &[&str] = &["BTC", "ETH", "SOL", "XRP", "DOGE"];
@@ -315,7 +315,7 @@ pub struct Config {
     pub quote_paper: bool,
     pub live_min_leg_p: f64,
     /// Dollars per real-money combo (COMBO_LIVE_STAKE_DOLLARS). Dec 15 01:23 UTC, the owner: "go live on this 5 leg
-    /// combo for $20 a bet"; 01:26 UTC: "change the 5 coin combo bet to $5 a bet"; 06:16 UTC: "change the combo bets to $1"; Dec 16 20:34 UTC: "up our combo bet to 10"; 20:36 UTC: "Change combo bets to 5"; 20:36:58 UTC: "Change combo bets to 9"; Dec 17 01:56 UTC: yes to combos at $5 too; Dec 17 15:02 UTC: "Increase my bets on Kalshi combos and crypto to $20"; Dec 18 17:41 UTC: "set combo bets to 5 dollars".
+    /// combo for $20 a bet"; 01:26 UTC: "change the 5 coin combo bet to $5 a bet"; 06:16 UTC: "change the combo bets to $1"; Dec 16 20:34 UTC: "up our combo bet to 10"; 20:36 UTC: "Change combo bets to 5"; 20:36:58 UTC: "Change combo bets to 9"; Dec 17 01:56 UTC: yes to combos at $5 too; Dec 17 15:02 UTC: "Increase my bets on Kalshi combos and crypto to $20"; Dec 18 17:41 UTC: "set combo bets to 5 dollars"; 17:43 UTC: "btc eth gold as a combo dropped, keep btc eth".
     pub live_stake: f64,
     pub live_min_edge: f64,
     /// Last real-money try (COMBO_LATE_SECS, 0 = off): with this many seconds left the bot asks makers once more and
@@ -332,7 +332,7 @@ pub struct Config {
 
 /// Dec 16 16:19 UTC, the owner: "keep what was profitable and remove what wasn't" (24 h review: max +3.74, btc_eth_gold +1.62,
 /// btc_eth +0.66; btc_gold -1.34 and big5 -7.33 dropped).
-pub const DEFAULT_RULES: &str = "btc_eth,btc_eth_gold,max";
+pub const DEFAULT_RULES: &str = "btc_eth,max";
 
 impl Config {
     /// True when `rule` is recorded: listed, or "all" listed, or bet with real money.
@@ -1269,7 +1269,7 @@ mod tests {
     #[test]
     fn the_profitable_combos_run_by_default() {
         let r: Vec<&str> = DEFAULT_RULES.split(',').collect();
-        assert_eq!(r, vec!["btc_eth", "btc_eth_gold", "max"]);
+        assert_eq!(r, vec!["btc_eth", "max"]);
     }
 
     #[test]
@@ -1349,16 +1349,15 @@ mod tests {
         let mut with_pt = picks.clone();
         with_pt.push(favourite(&leg("PLATINUM", 0.7, 0.72)).unwrap());
         let c2 = build_combos(&with_pt, MAX_P, &none, &commodities());
-        assert_eq!(c2.iter().find(|(r, _)| *r == "btc_eth_metals").unwrap().1.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), vec!["BTC", "ETH", "GOLD", "SILVER", "PLATINUM"]);
+        assert!(c2.iter().all(|(r, _)| *r != "btc_eth_metals"), "gold is out of every combo, so the metals combo that needs it is not built");
         assert_eq!(names_of("big5").unwrap(), vec!["BTC", "ETH", "SOL", "XRP", "DOGE"]);
         assert_eq!(names_of("big4").unwrap(), vec!["ETH", "SOL", "XRP", "DOGE"]);
         assert_eq!(names_of("alt7").unwrap(), vec!["ETH", "SOL", "XRP", "DOGE", "BNB", "HYPE", "ZEC"]);
         assert_eq!(names_of("alt8").unwrap(), vec!["ETH", "SOL", "XRP", "DOGE", "BNB", "HYPE", "ZEC", "NEAR"], "no record yet: the eighth is the next in the owner's order, never BTC");
         assert_eq!(names_of("btc_eth").unwrap(), vec!["ETH", "BTC"]);
-        assert_eq!(names_of("gold_silver").unwrap(), vec!["GOLD", "SILVER"]);
+        assert!(names_of("gold_silver").is_none(), "gold is in no combo (owner Dec 18)");
         assert_eq!(names_of("eth_doge_bnb").unwrap(), vec!["ETH", "DOGE", "BNB"]);
-        assert_eq!(names_of("btc_gold").unwrap(), vec!["BTC", "GOLD"]);
-        assert_eq!(names_of("btc_eth_gold").unwrap(), vec!["BTC", "ETH", "GOLD"]);
+        assert!(names_of("btc_gold").is_none() && names_of("btc_eth_gold").is_none());
         assert_eq!(names_of("max").unwrap(), vec!["BTC", "ETH", "SOL"]);
         assert_eq!(names_of("best8_mixed").unwrap().len(), 8);
         assert!(c.iter().all(|(_, p)| p.iter().all(|p| p.name != "BRENT")), "oil is tracked, never in a combo");

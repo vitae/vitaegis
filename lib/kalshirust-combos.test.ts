@@ -108,7 +108,7 @@ describe('market picks', () => {
     expect(c.get('alt7')?.map((p) => p.name)).toEqual(coins);
     expect(c.get('alt8')?.[7].name).not.toBe('BTC');
     expect(c.get('btc_eth')?.map((p) => p.name)).toEqual(['ETH', 'BTC']);
-    expect(c.get('gold_silver')?.map((p) => p.name)).toEqual(['GOLD', 'SILVER']);
+    expect(c.get('gold_silver')).toBeUndefined();
     expect(c.get('eth_doge_bnb')?.map((p) => p.name)).toEqual(['ETH', 'DOGE', 'BNB']);
     expect(c.get('best8_mixed')).toHaveLength(8);
     expect(c.get('big5')?.map((p) => p.name)).toEqual(['BTC', 'ETH', 'SOL', 'XRP', 'DOGE']);

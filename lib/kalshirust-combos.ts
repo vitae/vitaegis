@@ -23,7 +23,7 @@ export type ComboRule =
   | 'best8_crypto';
 
 /** Combos bet with real money (COMBO_LIVE_RULES in combo.rs). */
-export const LIVE_RULES = new Set<string>(['btc_eth', 'btc_eth_gold', 'max']);
+export const LIVE_RULES = new Set<string>(['btc_eth', 'max']);
 
 export const COMBO_RULES: { rule: ComboRule; label: string; about: string }[] = [
   { rule: 'big5', label: 'BTC ETH SOL XRP DOGE', about: 'The five most traded coins, $1 real money' },
@@ -37,7 +37,7 @@ export const COMBO_RULES: { rule: ComboRule; label: string; about: string }[] = 
   { rule: 'gold_silver', label: 'Gold + Silver', about: 'Gold and silver, when both are trading' },
   { rule: 'eth_doge_bnb', label: 'ETH + DOGE + BNB', about: 'Ethereum, Dogecoin and BNB' },
   { rule: 'btc_gold', label: 'BTC + Gold', about: 'Bitcoin and gold, when gold is trading' },
-  { rule: 'btc_eth_gold', label: 'BTC + ETH + Gold', about: 'Bitcoin, Ethereum and gold, when gold is trading' },
+  { rule: 'btc_eth_gold', label: 'BTC + ETH + Gold (dropped)', about: 'Bitcoin, Ethereum and gold; dropped Dec 18' },
   { rule: 'max', label: 'Max we can call', about: 'Every market whose favourite trades at 90¢ or more (no oil)' },
   { rule: 'top10', label: 'All 10 (retired)', about: 'The first ten open markets; retired Dec 14' },
   { rule: 'all', label: 'Every market (retired)', about: 'Every open market; retired Dec 14' },
@@ -329,7 +329,7 @@ const ALT7 = ['ETH', 'SOL', 'XRP', 'DOGE', 'BNB', 'HYPE', 'ZEC'];
 
 /** The legs each combo would take from one window's picks, the same way the bot builds them (combo.rs). */
 /** Markets kept out of every combo (combo.rs NEVER_IN_COMBOS); their picks are still tracked. */
-export const NEVER_IN_COMBOS = new Set(['COPPER']);
+export const NEVER_IN_COMBOS = new Set(['COPPER', 'GOLD']);
 
 export function combosOf(all: PickRow[], order: string[], maxP = 0.9): [string, PickRow[]][] {
   const window = all.filter((p) => !NEVER_IN_COMBOS.has(p.name));

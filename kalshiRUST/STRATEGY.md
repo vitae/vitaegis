@@ -1469,3 +1469,5 @@ at 65c and up Dec 5-9 29 of 48 (-17%), Dec 10-12 21 of 26 (+10%), Dec 13-16 25 o
 - Dec 18 02:31 UTC, owner: "change paper bets to $100 and restart the bot": SIM_STAKE_DOLLARS 1,000 -> 100, paper daily stop 30,000 -> 3,000. Paper only; real stakes and rules unchanged; HUD and paper counts kept (no reset).
 
 - Dec 18 17:41 UTC, owner: "set combo bets to 5 dollars and set btc bets to $10". Combo half: COMBO_LIVE_STAKE_DOLLARS default 20 -> 5 (real combos; the paper rows of the live rules use the same size). The VPS .env holds 20, so it must be set to 5 at the restart. No filter or rule changed; the Dec 18 review found none that held in both halves.
+- Dec 18 17:43 UTC, owner: "btc eth gold as a combo dropped, keep btc eth". DEFAULT_RULES btc_eth,max (live and paper); btc_eth_gold dropped. Stake $5. Old rows stay on the HUD.
+- Dec 18 17:44 UTC, owner: "remove GOLD from the combos as it is too volatile". NEVER_IN_COMBOS = COPPER, GOLD: no combo has a Gold leg (max, btc_eth, and the retired Gold rules are not built). Gold picks are still tracked. Real combos: btc_eth and max, $5.
