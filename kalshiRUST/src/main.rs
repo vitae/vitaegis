@@ -1081,10 +1081,11 @@ fn rules_line_safe() -> String {
 /// 10,000". Every paper-account buy is SIM_STAKE_DOLLARS whatever rule or stake tier asked; the daily stop scales with it.
 const SIM_BANKROLL_DEFAULT: f64 = 10_000.0;
 /// Dec 15 06:51 UTC, the owner: "on paper bet $1000 every time". Stake and daily stop x10.
-const SIM_DAILY_LOSS_LIMIT_DEFAULT: f64 = 30_000.0;
+const SIM_DAILY_LOSS_LIMIT_DEFAULT: f64 = 3_000.0;
 /// Dec 15 08:51 UTC, the owner: "bet 5000 for paper hands". 1,000 became 5,000.
 /// 11:46 UTC, the owner: "switch paper to $1000 bets". 5,000 became 1,000.
-const SIM_STAKE_DOLLARS: f64 = 1_000.0;
+/// Dec 18 02:31 UTC, the owner: "change paper bets to $100". 1,000 became 100; the daily stop scales to 3,000.
+const SIM_STAKE_DOLLARS: f64 = 100.0;
 /// The simulated account restarts at $10,000 from here (Dec 15 03:00 UTC; owner 02:44: "restart the bot and the hud and clear tables").
 /// Older sim trades stay in the records but no longer count toward its balance, stop or form.
 const SIM_START_TS: i64 = 1797558300;
