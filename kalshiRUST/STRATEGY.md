@@ -1472,3 +1472,4 @@ at 65c and up Dec 5-9 29 of 48 (-17%), Dec 10-12 21 of 26 (+10%), Dec 13-16 25 o
 - Dec 18 17:43 UTC, owner: "btc eth gold as a combo dropped, keep btc eth". DEFAULT_RULES btc_eth,max (live and paper); btc_eth_gold dropped. Stake $5. Old rows stay on the HUD.
 - Dec 18 17:44 UTC, owner: "remove GOLD from the combos as it is too volatile". NEVER_IN_COMBOS = COPPER, GOLD: no combo has a Gold leg (max, btc_eth, and the retired Gold rules are not built). Gold picks are still tracked. Real combos: btc_eth and max, $5.
 - Dec 18 17:41 UTC, owner: "set combo bets to 5 dollars and set btc bets to 10": LIVE_STAKE_DOLLARS 20 -> 10 (real BTC bets, all rules; worst window with one slot per rule and fitted x2 about $50). Paper stays $100. Combos $5 via the combo thread.
+- Dec 19 18:53 UTC, owner: "set our bets to $20": LIVE_STAKE_DOLLARS 10 -> 20 (real BTC bets). Combos stay $5 and paper $100 until the owner says otherwise. Needs a restart.
