@@ -417,7 +417,7 @@ impl Config {
             },
             live_daily_stop: num("COMBO_LIVE_DAILY_STOP_DOLLARS", 25.0),
             live_min_leg_p: num("COMBO_LIVE_MIN_LEG_P", LIVE_MIN_LEG_P),
-            live_stake: num("COMBO_LIVE_STAKE_DOLLARS", 5.0),
+            live_stake: num("COMBO_LIVE_STAKE_DOLLARS", 10.0),
             late_secs: num("COMBO_LATE_SECS", 60.0) as i64,
             late_until: num("COMBO_LATE_UNTIL_SECS", 20.0) as i64,
             live_floor: num("COMBO_LIVE_FLOOR", LIVE_FLOOR),
