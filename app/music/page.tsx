@@ -35,6 +35,11 @@ const posts: CategoryPost[] = [
     label: 'Tipper · Setlists',
     blurb: 'Tipper setlists in running order, starting with RRX25DOWN.',
   },
+  {
+    href: '/baleen',
+    label: 'Tipper · Baleen on Keys',
+    blurb: 'The chords of Baleen on a keyboard synth, with a 49-key MIDI trainer and Ableton setup.',
+  },
 ];
 
 const label = 'text-[11px] font-semibold uppercase tracking-[0.25em] text-vitae-green';
