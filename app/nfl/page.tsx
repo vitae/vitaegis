@@ -12,6 +12,49 @@ export const metadata: Metadata = {
   openGraph: { title: 'NFL | VITAEGIS', description: DESCRIPTION, type: 'website' },
 };
 
+const PICKS = [
+  {
+    n: 1,
+    legs: 'Emanuel Wilson 25+ rush yds (SEA @ PHI, Sat 12 PM) + Jared Goff 175+ pass yds (DET @ MIN, Sun 3:20 PM)',
+    chance: 69,
+    price: 57,
+    pays: 8.8,
+    max: 63,
+  },
+  {
+    n: 2,
+    legs: 'Jakobi Meyers 20+ rec yds (JAX @ HOU, Sun 8 AM) + Jordan Mason 20+ rush yds (DET @ MIN, Sun 3:20 PM)',
+    chance: 79,
+    price: 56,
+    pays: 8.9,
+    max: 72,
+  },
+  {
+    n: 3,
+    legs: 'Jakobi Meyers 20+ rec yds + Henry 25+ rec yds (NE @ KC, Mon 3:15 PM)',
+    chance: 62,
+    price: 36,
+    pays: 13.9,
+    max: 56,
+  },
+  {
+    n: 4,
+    legs: 'Jakobi Meyers 20+ rec yds + Jared Goff 175+ pass yds',
+    chance: 77,
+    price: 56,
+    pays: 8.9,
+    max: 70,
+  },
+  {
+    n: 5,
+    legs: 'Jordan Mason 25+ rush yds + Caleb Douglas 25+ rec yds (MIA @ GB, Sun 8 AM)',
+    chance: 67,
+    price: 58,
+    pays: 8.6,
+    max: 61,
+  },
+];
+
 function NflLogo() {
   return (
     <svg
@@ -65,8 +108,42 @@ export default function NflPage() {
         </header>
 
         <Section
-          id="nfl"
+          id="picks"
           index="01"
+          title="Our $5 combo picks"
+          note="Planned picks, bought by hand in the Kalshi app. This page does not place bets and doesn't know which were bought or at what price. Chance is our stats estimate; buy at the max price or lower. Times are Honolulu."
+        >
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="text-white/60">
+                <tr>
+                  <th className="py-1 pr-3">#</th>
+                  <th className="py-1 pr-3">Combo</th>
+                  <th className="py-1 pr-3 text-right">Chance</th>
+                  <th className="py-1 pr-3 text-right">Legs cost</th>
+                  <th className="py-1 pr-3 text-right">Max price</th>
+                  <th className="py-1 text-right">$5 pays about</th>
+                </tr>
+              </thead>
+              <tbody>
+                {PICKS.map((p) => (
+                  <tr key={p.n} className="border-t border-white/5">
+                    <td className="py-1.5 pr-3 text-vitae-green">{p.n}</td>
+                    <td className="py-1.5 pr-3">{p.legs}</td>
+                    <td className="py-1.5 pr-3 text-right text-vitae-green">{p.chance}%</td>
+                    <td className="py-1.5 pr-3 text-right">{p.price}¢</td>
+                    <td className="py-1.5 pr-3 text-right">{p.max}¢</td>
+                    <td className="py-1.5 text-right">${p.pays.toFixed(2)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Section>
+
+        <Section
+          id="nfl"
+          index="02"
           title="NFL picks: legs, combos and the tracker"
           note="Every open Kalshi NFL leg for games that haven't kicked off, with a stats chance next to Kalshi's price: player legs from this season's game logs, game legs from the sportsbook line. Combos stack the surest legs that beat their price. Picks only, no bets placed."
         >
