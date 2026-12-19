@@ -134,34 +134,51 @@
 }
 .dx-files {
   position: absolute;
+  z-index: 2;
   left: 24px;
   top: 22px;
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  pointer-events: none;
 }
-.dx-files span {
+.dx-files button {
   font: 500 11px var(--mono);
-  padding: 4px 9px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  padding: 6px 11px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
   border-radius: 999px;
-  color: rgba(255, 255, 255, 0.4);
-  background: rgba(0, 0, 0, 0.5);
+  color: rgba(255, 255, 255, 0.55);
+  background: rgba(0, 0, 0, 0.55);
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s, box-shadow 0.15s;
+}
+.dx-files button:hover {
+  color: #fff;
+  border-color: var(--g);
 }
 .dx-files .on {
   color: #fff;
   border-color: var(--g);
   box-shadow: 0 0 12px rgba(0, 255, 0, 0.35);
 }
-.dx-files .on::before {
+.dx-files button::before {
   content: '';
   display: inline-block;
   width: 6px;
   height: 6px;
   margin-right: 6px;
   border-radius: 50%;
+  background: rgba(255, 255, 255, 0.3);
+}
+.dx-files .on::before {
   background: var(--g);
+}
+.dx-files .viewing {
+  color: #000;
+  background: var(--g);
+  font-weight: 700;
+}
+.dx-files .viewing::before {
+  background: #000;
 }
 .dx-mode {
   position: absolute;

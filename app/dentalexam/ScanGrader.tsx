@@ -61,7 +61,15 @@ const FIELDS: [keyof Params, string, string, number][] = [
   ['failUnder', 'Auto-fail underfill below', 'mm', 0.05],
 ];
 
-type Api = { setStep: (n: number, instant?: boolean) => void; setTol: (t: number) => void; setMesh: (on: boolean) => void };
+type Scan = 'before' | 'after' | 'reference';
+
+const SCANS: [Scan, string, string][] = [
+  ['before', 'before.stl', 'PREPARED CAVITY'],
+  ['after', 'after.stl', 'FINISHED FILLING'],
+  ['reference', 'reference.stl', 'IDEAL TOOTH'],
+];
+
+type Api = { setStep: (n: number, instant?: boolean) => void; showScan: (s: Scan) => void; setTol: (t: number) => void; setMesh: (on: boolean) => void };
 
 export default function ScanGrader() {
   const tooth = useMemo(() => buildTooth(), []);
@@ -70,6 +78,7 @@ export default function ScanGrader() {
   const [params, setParams] = useState<Params>(DEFAULTS);
   const [mesh, setMesh] = useState(true);
   const [playing, setPlaying] = useState(false);
+  const [view, setView] = useState<Scan | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const tipRef = useRef<HTMLDivElement>(null);
@@ -96,8 +105,9 @@ export default function ScanGrader() {
 
   useEffect(() => {
     live.current.step = step;
-    api.current?.setStep(step);
-  }, [step]);
+    if (view) api.current?.showScan(view);
+    else api.current?.setStep(step);
+  }, [step, view]);
 
   useEffect(() => {
     api.current?.setMesh(mesh);
@@ -118,6 +128,7 @@ export default function ScanGrader() {
       if ((e.target as HTMLElement).closest('input')) return;
       if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
       setPlaying(false);
+      setView(null);
       setStep((s) => Math.min(5, Math.max(1, s + (e.key === 'ArrowRight' ? 1 : -1))));
     };
     window.addEventListener('keydown', onKey);
@@ -285,9 +296,10 @@ export default function ScanGrader() {
       const end = d > 0 ? HR : HB;
       return k < 0.5 ? tmp.copy(HG).lerp(mid, k * 2) : tmp.copy(mid).lerp(end, (k - 0.5) * 2);
     };
-    const paint = (mode: 'prep' | 'fill' | 'dim' | 'heat') => {
+    const paint = (mode: 'prep' | 'fill' | 'dim' | 'heat' | 'plain') => {
       for (let k = 0; k < V; k++) {
-        if (mode === 'prep') tmp.copy(ENAMEL).lerp(DENTIN, 1 - smooth(0.82, 1.0, T.edge[k]));
+        if (mode === 'plain') tmp.copy(ENAMEL);
+        else if (mode === 'prep') tmp.copy(ENAMEL).lerp(DENTIN, 1 - smooth(0.82, 1.0, T.edge[k]));
         else if (mode === 'fill') tmp.copy(ENAMEL).lerp(FILL, T.inside[k]);
         else if (mode === 'dim') tmp.copy(DIM);
         else {
@@ -300,9 +312,9 @@ export default function ScanGrader() {
       }
       toothGeo.attributes.color.needsUpdate = true;
     };
-    const shape = (t: number) => {
+    const shape = (t: number, from = T.prep, to = T.after) => {
       const p = toothGeo.attributes.position.array as Float32Array;
-      for (let k = 0; k < V; k++) p[k * 3 + 1] = T.prep[k] + (T.after[k] - T.prep[k]) * t;
+      for (let k = 0; k < V; k++) p[k * 3 + 1] = from[k] + (to[k] - from[k]) * t;
       toothGeo.attributes.position.needsUpdate = true;
       toothGeo.computeVertexNormals();
     };
@@ -364,8 +376,28 @@ export default function ScanGrader() {
       }
     };
 
+    const showScan = (s: Scan) => {
+      current = 0;
+      ghost.visible = false;
+      sheet.visible = false;
+      clip.constant = 1e4;
+      lineMat.color.set(0x00ff00);
+      lineMat.opacity = 0.6;
+      nbMat.color.copy(ENAMEL);
+      if (s === 'before') shape(0);
+      else if (s === 'after') shape(1);
+      else shape(1, T.prep, T.ideal);
+      paint(s === 'before' ? 'prep' : s === 'after' ? 'fill' : 'plain');
+      camFrom.copy(camera.position);
+      camGoal.set(3, 24, 15);
+      animStart = performance.now();
+      anim = reduce ? 1 : 0;
+      if (anim === 1) camera.position.copy(camGoal);
+    };
+
     api.current = {
       setStep: applyStep,
+      showScan,
       setTol: () => {
         if (current >= 4) paint('heat');
       },
@@ -449,6 +481,7 @@ export default function ScanGrader() {
 
   const go = (n: number) => {
     setPlaying(false);
+    setView(null);
     setStep(Math.min(5, Math.max(1, n)));
   };
   const setField = (key: keyof Params, value: string) => {
@@ -469,15 +502,31 @@ export default function ScanGrader() {
         </svg>
         <span className="dx-rule dx-rule-x" aria-hidden />
         <span className="dx-rule dx-rule-y" aria-hidden />
-        <div className="dx-files" aria-hidden>
-          <span className={step === 1 || step >= 3 ? 'on' : ''}>before.stl</span>
-          <span className={step >= 2 ? 'on' : ''}>after.stl</span>
-          <span className={step >= 4 ? 'on' : ''}>reference.stl</span>
+        <div className="dx-files" role="group" aria-label="View a single scan">
+          {SCANS.map(([id, file]) => {
+            const used = id === 'before' ? step === 1 || step >= 3 : id === 'after' ? step >= 2 : step >= 4;
+            return (
+              <button
+                key={id}
+                type="button"
+                className={view === id ? 'on viewing' : !view && used ? 'on' : ''}
+                aria-pressed={view === id}
+                title={view === id ? 'Back to the walkthrough' : `View ${file} on its own`}
+                onClick={() => {
+                  setPlaying(false);
+                  setView(view === id ? null : id);
+                }}
+              >
+                {file}
+              </button>
+            );
+          })}
         </div>
         <div className="dx-mode" aria-hidden>
-          {STEPS[step - 1][1]} · TOOTH #31 · SIMULATED DATA
+          {view ? `VIEWING ${view.toUpperCase()}.STL · ${SCANS.find((s) => s[0] === view)![2]}` : STEPS[step - 1][1]} ·
+          TOOTH #31 · SIMULATED DATA
         </div>
-        {step >= 4 && (
+        {step >= 4 && !view && (
           <div className="dx-legend">
             <strong>Deviation from ideal</strong>
             <i />
@@ -500,7 +549,7 @@ export default function ScanGrader() {
         <ol className="dx-steps">
           {STEPS.map(([title], i) => (
             <li key={title}>
-              <button onClick={() => go(i + 1)} aria-current={step === i + 1 ? 'step' : undefined}>
+              <button onClick={() => go(i + 1)} aria-current={!view && step === i + 1 ? 'step' : undefined}>
                 <span>{String(i + 1).padStart(2, '0')}</span>
                 {title}
               </button>
@@ -521,6 +570,7 @@ export default function ScanGrader() {
           <button
             onClick={() => {
               if (playing) return setPlaying(false);
+              setView(null);
               setStep(1);
               setPlaying(true);
             }}
