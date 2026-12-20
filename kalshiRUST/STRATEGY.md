@@ -1484,3 +1484,9 @@ Owner: "recognize reversals and flips early at the lowest price... a reversal ru
 - Replay on status heartbeats Nov 2 to Dec 20 (first trigger per window, fill at the ask, fees included, with the near-strike skip applied): 182 trades, about 54% won at 29c, about +22c a contract. By period: Nov 2-19 63 trades 56% (+26c), Nov 20-Dec 4 26 trades 62% (+32c), Dec 5-12 55 trades 53% (+20c), Dec 13-20 38 trades 42% (+12c). Edge is shrinking in the last period. Price bands 10-40c all positive; rises of 12c+ were rare (5 trades) and did not do better. Picked from one grid on the same data, so expect less. Earlier comeback rules (late, buy-the-cheap-side-no-trigger) lost; the trigger here is the price already rising.
 - Caveat: fills assume the ask shown at the heartbeat is takeable. Needs a restart to run; paper first, real money only on the owner's OK.
 - Dec 20 20:17 UTC, owner "yes" to adding Chart and Fitted to the $100 paper account: both now also call sim_record (flat $100, same one-side-per-window, near-strike, news, mid-band and Hermes guards as the other sim rules) beside their shadow research rows and real orders. Needs a restart.
+
+## Dec 20: paper trial, no learn buy $100+ from the strike
+
+Owner "yes" to a paper test. Paper learn buys (and "learn wait") skip when BTC is $100 or more from the strike; the real leg is
+unchanged so it stays the comparison. Learn buys at 50-79c since Dec 10: $100+ won 70% paper (-43% on stake, 23 buys) and
+50% real (-61%, 6); $30-100 won 72-93%, +14% to +29%. Thin sample; judge at 20+ paper-skipped windows.

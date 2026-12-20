@@ -185,6 +185,13 @@ const LEARN_BET_MAX_SECS_LEFT: f64 = 720.0;
 /// left won 73% and lost 16% of stake on paper (45 buys) and 9% real (10); 10+ min won 80% (+19%), under 7 min 79% (+18%).
 const LEARN_SKIP_FROM_SECS_LEFT: f64 = 420.0;
 const LEARN_SKIP_TO_SECS_LEFT: f64 = 600.0;
+/// Dec 20, owner "yes" to a paper test: no paper learn buy with BTC LEARN_PAPER_MAX_STRIKE_DOLLARS or more from the strike.
+/// Learn buys Dec 10-20 at 50-79c: $100+ away won 70% on paper (-43% on stake, 23 buys) and 50% real (-61%, 6 buys);
+/// every nearer band won 72-93% and profited. Paper only so the real leg stays the comparison; real money needs the owner's OK.
+const LEARN_PAPER_MAX_STRIKE_DOLLARS: f64 = 100.0;
+fn learn_paper_dist_ok(spot: f64, strike: f64) -> bool {
+    (spot - strike).abs() < LEARN_PAPER_MAX_STRIKE_DOLLARS
+}
 fn learn_bet_secs_ok(rem: f64) -> bool {
     (LEARN_BET_MIN_SECS_LEFT..=LEARN_BET_MAX_SECS_LEFT).contains(&rem) && !(LEARN_SKIP_FROM_SECS_LEFT..LEARN_SKIP_TO_SECS_LEFT).contains(&rem)
 }
@@ -4002,7 +4009,7 @@ async fn run_window(
                         }
                     };
                     if learn_buys < LEARN_MAX_BUYS && strike_crosses < CHOPPY_MAX_CROSSES && leg_on(ctx, true) && learn_bet_secs_ok(rem) {
-                        let entry = learn_entry(p, bid, ask).filter(|e| learn_far(spot, strike, learn_z) && e.price >= LEARN_PAPER_MIN_PRICE - 1e-9 && !calm_trend_skip(&ctx.chop.lock().unwrap(), close_ts, calm_trend, e.side)).map(|e| (e, learn_net_edge(p, &e)));
+                        let entry = learn_entry(p, bid, ask).filter(|e| learn_far(spot, strike, learn_z) && learn_paper_dist_ok(spot, strike) && e.price >= LEARN_PAPER_MIN_PRICE - 1e-9 && !calm_trend_skip(&ctx.chop.lock().unwrap(), close_ts, calm_trend, e.side)).map(|e| (e, learn_net_edge(p, &e)));
                         let better = |e: &models::Edge, net: f64| learn_buys == 0 || (learn_side == Some(e.side) && net >= learn_best + LEARN_REBUY_STEP - 1e-9 && now - learn_last_buy >= LEARN_REBUY_GAP_SECS);
                         if let Some((edge, net)) = entry.filter(|(e, net)| better(e, *net)) {
                             let (balance, allowed) = sim_state(ctx).await;
@@ -4026,7 +4033,7 @@ async fn run_window(
                         match wait_sig {
                             None => {
                                 if (LEARN_WAIT_MIN_SECS_LEFT..=LEARN_WAIT_MAX_SECS_LEFT).contains(&rem) {
-                                    if let Some(e) = learn_entry(p, bid, ask).filter(|e| learn_far(spot, strike, learn_z) && e.price >= LEARN_PAPER_MIN_PRICE - 1e-9) {
+                                    if let Some(e) = learn_entry(p, bid, ask).filter(|e| learn_far(spot, strike, learn_z) && learn_paper_dist_ok(spot, strike) && e.price >= LEARN_PAPER_MIN_PRICE - 1e-9) {
                                         wait_sig = Some((e.side, e.price, now));
                                     }
                                 }
@@ -5907,6 +5914,7 @@ mod tests {
         assert!(rebuy_entry(0.57, Side::Yes, 0.55, 0.73, 0.53).is_none(), "the model no longer rates it");
         assert!(rebuy_entry(0.36, Side::No, 0.55, 0.73, 0.53).is_some() && rebuy_entry(0.52, Side::Yes, 0.42, 0.60, 0.40).is_none());
         assert!(learn_entry(0.45, 0.29, 0.30).is_none(), "under 50c is the underdog");
+        assert!(learn_paper_dist_ok(50_099.0, 50_000.0) && learn_paper_dist_ok(49_901.0, 50_000.0) && !learn_paper_dist_ok(50_100.0, 50_000.0) && !learn_paper_dist_ok(49_850.0, 50_000.0));
         assert_eq!(learn_wait_step(0.65, 0.66, 60), LearnWait::Wait);
         assert_eq!(learn_wait_step(0.65, 0.63, 60), LearnWait::Dipped);
         assert_eq!(learn_wait_step(0.65, 0.64, 180), LearnWait::Buy);
