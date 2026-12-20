@@ -1380,6 +1380,36 @@ fn sharp_entry(moved: f64, yes_bid: f64, yes_ask: f64) -> Option<models::Edge> {
     rule_entry(SHARP_RULES, moved, yes_bid, yes_ask)
 }
 
+/// Dec 20 (owner: "recognize reversals and flips early at the lowest price"): paper-only reversal rule. Buys the trailing
+/// side the first time its ask is 10-40c, up 8c or more over the last 45-90 s, with a 2c spread, 60-600 s left, one a window.
+/// Replay of every window Nov 2 to Dec 20 (status heartbeats, 182 trades after the near-strike skip): 54% won at 29c,
+/// +22c a contract after fees, positive in each of four periods. Not in REAL_RULES.
+const REVERSAL_MIN_PRICE: f64 = 0.10;
+const REVERSAL_MAX_PRICE: f64 = 0.40;
+const REVERSAL_MIN_RISE: f64 = 0.08;
+const REVERSAL_MAX_SPREAD: f64 = 0.02;
+const REVERSAL_MIN_SECS_LEFT: f64 = 60.0;
+const REVERSAL_MAX_SECS_LEFT: f64 = 600.0;
+const REVERSAL_EDGE: f64 = 0.10;
+
+fn reversal_entry(bid: f64, ask: f64, then_bid: f64, then_ask: f64) -> Option<models::Edge> {
+    let in_band = |p: f64| p >= REVERSAL_MIN_PRICE - 1e-9 && p <= REVERSAL_MAX_PRICE + 1e-9;
+    let (side, price) = if in_band(ask) && ask - then_ask >= REVERSAL_MIN_RISE - 1e-9 {
+        (Side::Yes, ask)
+    } else if in_band(1.0 - bid) && then_bid - bid >= REVERSAL_MIN_RISE - 1e-9 {
+        (Side::No, 1.0 - bid)
+    } else {
+        return None;
+    };
+    if ask - bid > REVERSAL_MAX_SPREAD + 1e-9 {
+        return None;
+    }
+    let p_win = (price + REVERSAL_EDGE).min(1.0);
+    let p_yes = match side { Side::Yes => p_win, Side::No => 1.0 - p_win };
+    let cents = models::ev_cents(p_yes, side, price);
+    (cents > 0.0).then_some(models::Edge { side, price, cents, p_yes })
+}
+
 
 /// The favourite at this quote, if a side asks 95c to 98c: (side, the price a bid would rest at, its ask).
 fn fav_quote(yes_bid: f64, yes_ask: f64, secs_left: f64) -> Option<(Side, f64, f64)> {
@@ -3403,6 +3433,7 @@ async fn run_window(
     let mut sharp_next = 0usize;
     let mut fav_attempts = 0u32;
     let mut dip_done = false;
+    let mut reversal_done = false;
     let mut chart_done = false;
     let mut gap_done = false;
     let mut learn_samples: Vec<online::Sample> = Vec::new();
@@ -4124,6 +4155,20 @@ async fn run_window(
                     None => println!("[SHARP] {} | {:.0}s left | YES mid {:+.1}c in {} s, YES {:.0}c/{:.0}c | fits no rule, no trade", ticker, rem, moved * 100.0, SHARP_LOOKBACK_SECS, bid * 100.0, ask * 100.0),
                 },
                 _ => println!("[SHARP] {} | {:.0}s left | no price history for the check, no trade", ticker, rem),
+            }
+        }
+
+        // ---- reversal slot, paper only ----------------------------------------------
+        if mode.sharp_slot && !reversal_done && rem >= REVERSAL_MIN_SECS_LEFT && rem <= REVERSAL_MAX_SECS_LEFT {
+            if let (Some(bid), Some(ask)) = (yes_bid, yes_ask) {
+                if let Some(edge) = dip_reference(&quote_samples, now).and_then(|(tb, ta)| reversal_entry(bid, ask, tb, ta)) {
+                    reversal_done = true;
+                    let (balance, allowed) = sim_state(ctx).await;
+                    let note = format!("reversal | {:.0}s left | {} ask up {:.0}c+ in about a minute to {:.0}c | BTC {:+.3}% from the strike | assumed edge {:.0}c | sim balance ${:.2}", rem, edge.side.as_str().to_uppercase(), REVERSAL_MIN_RISE * 100.0, edge.price * 100.0, (spot / strike - 1.0) * 100.0, REVERSAL_EDGE * 100.0, balance);
+                    if leg_on(ctx, true) && allowed && sim_record(ctx, &ticker, strike, close_ts, spot, edge, SIM_STAKE_DOLLARS, "reversal", &note).await {
+                        sim_window_side.get_or_insert(edge.side.as_str());
+                    }
+                }
             }
         }
 
@@ -5989,6 +6034,16 @@ mod tests {
         assert!(sharp_entry(0.25, 0.65, 0.66).is_some());
         assert!(sharp_entry(-0.25, 0.60, 0.61).is_none(), "NO at 40c is in the dropped band");
         assert!(sharp_entry(-0.25, 0.30, 0.31).is_some());
+    }
+
+    #[test]
+    fn the_reversal_rule_buys_a_cheap_side_that_just_rose() {
+        assert!(reversal_entry(0.30, 0.31, 0.20, 0.21).is_some(), "YES 21c to 31c");
+        assert!(reversal_entry(0.69, 0.70, 0.79, 0.80).map_or(false, |e| e.side == Side::No), "NO 31c up from 21c");
+        assert!(reversal_entry(0.30, 0.31, 0.25, 0.26).is_none(), "only 5c up");
+        assert!(reversal_entry(0.45, 0.46, 0.35, 0.36).is_none(), "46c is above the band");
+        assert!(reversal_entry(0.05, 0.06, 0.01, 0.02).is_none(), "6c is below the band");
+        assert!(reversal_entry(0.27, 0.31, 0.20, 0.21).is_none(), "4c spread");
     }
 
     #[test]
