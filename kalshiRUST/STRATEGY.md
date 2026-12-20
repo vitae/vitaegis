@@ -1490,3 +1490,11 @@ Owner: "recognize reversals and flips early at the lowest price... a reversal ru
 Owner "yes" to a paper test. Paper learn buys (and "learn wait") skip when BTC is $100 or more from the strike; the real leg is
 unchanged so it stays the comparison. Learn buys at 50-79c since Dec 10: $100+ won 70% paper (-43% on stake, 23 buys) and
 50% real (-61%, 6); $30-100 won 72-93%, +14% to +29%. Thin sample; judge at 20+ paper-skipped windows.
+
+## Dec 20: paper rule "forecast" (volatility forecast of the 15-minute close)
+
+Owner: predict where BTC ends at the close from price history. Close ~ Normal(spot, 0.8 x mean of the 5-minute and 1-hour
+volatility x sqrt(secs left)); P(up) = P(close above the strike). Replay Dec 10-20 (about 900 windows): beat Kalshi's price on
+log loss at 7 and 10 min left in both halves (0.4614 vs 0.4654, 0.5318 vs 0.5409; worse at 5, 3 and 1.5 min). The first 50-79c
+signal 5c over ask and fee in 405-615 s won 73% at 67c, +3.7c a buy (+5.3c / +2.6c by half, 464 windows). The 0.8 scale was
+fitted on the same data. Paper only, one buy a window, same paper skips as every sim buy; real money needs the owner's OK.

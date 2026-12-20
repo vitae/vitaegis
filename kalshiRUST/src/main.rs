@@ -192,6 +192,20 @@ const LEARN_PAPER_MAX_STRIKE_DOLLARS: f64 = 100.0;
 fn learn_paper_dist_ok(spot: f64, strike: f64) -> bool {
     (spot - strike).abs() < LEARN_PAPER_MAX_STRIKE_DOLLARS
 }
+/// Dec 20, owner: "predict where the price will end up at the end of the 15 minute window ... create this intricately".
+/// Paper rule "forecast": BTC at the close ~ Normal(spot, FORECAST_VOL_SCALE x blended volatility x sqrt(secs left)), the
+/// volatility the mean of the last 5 minutes' and last hour's, and P(up) = P(close above the strike). Dec 10-20 replay at 7-10
+/// min left: its log loss beat Kalshi's price in both halves (0.4614 vs 0.4654 at 7m, 0.5318 vs 0.5409 at 10m; 5 and 3 min
+/// left it did not), and the first 50-79c signal 5c over ask and fee each window won 73% at 67c, +3.7c a buy (+5.3 / +2.6c by
+/// half, 464 windows). The 0.8 scale is fitted on the same data, so this is a paper trial. Paper only, once a window.
+const FORECAST_ON: bool = true;
+const FORECAST_VOL_SCALE: f64 = 0.8;
+const FORECAST_MIN_SECS_LEFT: f64 = 405.0;
+const FORECAST_MAX_SECS_LEFT: f64 = 615.0;
+fn forecast_p_up(spot: f64, strike: f64, secs_left: f64, sigma_short: f64, sigma_long: f64) -> Option<f64> {
+    let sigma = (sigma_short + sigma_long) / 2.0 * FORECAST_VOL_SCALE;
+    (spot > 0.0 && strike > 0.0 && secs_left > 0.0 && sigma > 0.0).then(|| models::norm_cdf((spot / strike).ln() / (sigma * secs_left.sqrt())))
+}
 fn learn_bet_secs_ok(rem: f64) -> bool {
     (LEARN_BET_MIN_SECS_LEFT..=LEARN_BET_MAX_SECS_LEFT).contains(&rem) && !(LEARN_SKIP_FROM_SECS_LEFT..LEARN_SKIP_TO_SECS_LEFT).contains(&rem)
 }
@@ -3457,6 +3471,7 @@ async fn run_window(
     let mut rebuy_done = false;
     let mut wait_sig: Option<(Side, f64, i64)> = None;
     let mut wait_done = false;
+    let mut forecast_done = false;
     let mut rebuy_low: Option<f64> = None;
     let mut learn_p: Option<f64> = None;
     let mut strike_side: Option<i8> = None;
@@ -4026,6 +4041,21 @@ async fn run_window(
                                 }
                             } else {
                                 println!("[SIM] {} | learn {} @ {:.0}c: the simulated account's daily stop is hit", ticker, edge.side.as_str().to_uppercase(), edge.price * 100.0);
+                            }
+                        }
+                    }
+                    if FORECAST_ON && !forecast_done && strike_crosses < CHOPPY_MAX_CROSSES && leg_on(ctx, true) && (FORECAST_MIN_SECS_LEFT..=FORECAST_MAX_SECS_LEFT).contains(&rem) {
+                        let (s5, s60) = { let v = ctx.vol.lock().unwrap(); (v.sigma_per_sec_over(now, 5, 3), v.sigma_per_sec(now)) };
+                        if let (Some(s5), Some(s60)) = (s5, s60) {
+                            if let Some(pf) = forecast_p_up(spot, strike, rem, s5, s60) {
+                                if let Some(edge) = learn_entry(pf, bid, ask) {
+                                    let (balance, allowed) = sim_state(ctx).await;
+                                    let note = format!("forecast | {:.0}s left | BTC {:+.0} from the strike, close forecast {:.0}% up against an ask of {:.0}c | volatility {:.2}/{:.2} per sqrt-second x {:.1} | sim balance ${:.2}",
+                                        rem, spot - strike, pf * 100.0, edge.price * 100.0, s5 * spot, s60 * spot, FORECAST_VOL_SCALE, balance);
+                                    if allowed && sim_record(ctx, &ticker, strike, close_ts, spot, edge, LEARN_STAKE_DOLLARS.min(balance), "forecast", &note).await {
+                                        forecast_done = true;
+                                    }
+                                }
                             }
                         }
                     }
@@ -5914,6 +5944,9 @@ mod tests {
         assert!(rebuy_entry(0.57, Side::Yes, 0.55, 0.73, 0.53).is_none(), "the model no longer rates it");
         assert!(rebuy_entry(0.36, Side::No, 0.55, 0.73, 0.53).is_some() && rebuy_entry(0.52, Side::Yes, 0.42, 0.60, 0.40).is_none());
         assert!(learn_entry(0.45, 0.29, 0.30).is_none(), "under 50c is the underdog");
+        let pf = forecast_p_up(50_100.0, 50_000.0, 500.0, 0.00001, 0.00001).unwrap();
+        assert!(pf > 0.5 && pf < 1.0 && forecast_p_up(50_000.0, 50_000.0, 500.0, 0.00001, 0.00001).map_or(false, |p| (p - 0.5).abs() < 1e-9));
+        assert!(forecast_p_up(49_900.0, 50_000.0, 500.0, 0.00001, 0.00001).unwrap() < 0.5 && forecast_p_up(50_000.0, 50_000.0, 0.0, 0.00001, 0.00001).is_none());
         assert!(learn_paper_dist_ok(50_099.0, 50_000.0) && learn_paper_dist_ok(49_901.0, 50_000.0) && !learn_paper_dist_ok(50_100.0, 50_000.0) && !learn_paper_dist_ok(49_850.0, 50_000.0));
         assert_eq!(learn_wait_step(0.65, 0.66, 60), LearnWait::Wait);
         assert_eq!(learn_wait_step(0.65, 0.63, 60), LearnWait::Dipped);
