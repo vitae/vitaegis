@@ -273,7 +273,7 @@ const GAP_LIVE: bool = true;
 /// asking to hone in on fitted and chart. Research records since Dec 6-8 ($5 each): fitted 91 of 105 won (+29% on stake; first
 /// buy a window 81%, repeat buys 33 of 33); chart under 65c 56 of 73 (+28%), 65c and up lost. Both added, chart capped at
 /// CHART_REAL_MAX_PRICE.
-const REAL_RULES: &[&str] = &["learn", "fitted", "chart", "sharp", "late"];
+const REAL_RULES: &[&str] = &["learn", "fitted", "chart", "sharp", "late", "settle"];
 /// Dec 16 23:19 UTC, the owner: "Fitted and chart should be live and real money", after a review of the rules since Dec 12
 /// (research: fitted 87 buys 93% +30% of the stake, chart 74 buys 84% +23%). Every chart and fitted paper signal now also
 /// goes to real money: chart's real cap went from 64c to CHART_MAX_PRICE and fitted's 55c-64c real skip is off
@@ -693,14 +693,14 @@ fn mode_params(name: &str) -> ModeParams {
             bets_per_window: f("BETS_PER_WINDOW", 1.0) as usize,
             min_secs_left: f("MIN_SECS_LEFT", 90.0),
             max_secs_left: f("MAX_SECS_LEFT", 300.0),
-            settle_min_pwin: f("SETTLE_MIN_PWIN", 0.75),
-            settle_min_known: f("SETTLE_MIN_KNOWN", 0.0) as usize,
+            settle_min_pwin: f("SETTLE_MIN_PWIN", 0.88),
+            settle_min_known: f("SETTLE_MIN_KNOWN", 25.0) as usize,
             settle_min_edge_cents: f("SETTLE_MIN_EDGE_CENTS", 2.0),
             settle_second_min_pwin: f("SETTLE_SECOND_MIN_PWIN", 0.95),
             settle_second_min_known: SETTLE_SECOND_MIN_KNOWN,
             kelly_mult: 0.0,
             sure_mult: f("SURE_BET_MULT", 1.0),
-            settle_trades: 0,
+            settle_trades: 1,
             early_engine: env::var("EARLY_ENGINE").map(|v| v.eq_ignore_ascii_case("true")).unwrap_or(false),
             max_price: f("SETTLE_MAX_PRICE", 0.97),
             min_ev_dollars: f("MIN_EV_DOLLARS", 0.15),
@@ -1649,9 +1649,54 @@ fn real_stake(trades: &[paper::Trade], tag: &str, balance: f64, p_side: f64, pri
 /// Unix ms of the newest Coinbase price, for the feed check.
 static SPOT_AT_MS: AtomicI64 = AtomicI64::new(0);
 
+/// Cross-venue order flow pointing against `side`: the reason a buy should wait, or None. Missing fields never block.
+fn microstructure_hostile(f: &serde_json::Value, side: Side) -> Option<String> {
+    let sign = if side == Side::Yes { 1.0 } else { -1.0 };
+    if let Some(ofi) = f["cb_ofi10"].as_f64() {
+        if sign * ofi < -3.0 {
+            return Some(format!("Coinbase order flow {:+.1} over 10s is against this side", ofi));
+        }
+    }
+    if let (Some(net), Some(vol)) = (f["hl_net60"].as_f64(), f["hl_vol60"].as_f64()) {
+        if vol >= 5.0 && sign * (net / vol) < -0.35 {
+            return Some(format!("Hyperliquid taker flow {:+.0}% over 60s is against this side", net / vol * 100.0));
+        }
+    }
+    if let (Some(hl), Some(cb)) = (f["hl_px"].as_f64().filter(|p| *p > 0.0), f["cbm_px"].as_f64().filter(|p| *p > 0.0)) {
+        let lead = (hl - cb) / cb * 10_000.0;
+        if sign * lead < -4.0 {
+            return Some(format!("Hyperliquid leads Coinbase by {:+.1} bps against this side", lead));
+        }
+    }
+    None
+}
+
+/// Paper-only early reversal: a cheap trailing side (15c to 28c ask) with 2 to 9 minutes left, BTC 0.25 to 0.85 engine
+/// sigmas from the strike, when Hyperliquid already trades toward the strike and Coinbase flow and book agree.
+fn early_reversal_signal(yes_bid: f64, yes_ask: f64, eval_spot: f64, strike: f64, secs_left: f64, z: Option<f64>, f: &serde_json::Value) -> Option<models::Edge> {
+    if !(120.0..=540.0).contains(&secs_left) || !z.map_or(false, |z| (0.25..=0.85).contains(&z)) {
+        return None;
+    }
+    let (side, ask, sign) = if eval_spot < strike { (Side::Yes, yes_ask, 1.0) } else { (Side::No, 1.0 - yes_bid, -1.0) };
+    if !(0.15..=0.28).contains(&ask) {
+        return None;
+    }
+    let (hl, cb) = (f["hl_px"].as_f64().filter(|p| *p > 0.0)?, f["cbm_px"].as_f64().filter(|p| *p > 0.0)?);
+    if sign * ((hl - cb) / cb * 10_000.0) < 3.0 || sign * f["cb_ofi10"].as_f64()? < 2.5 || sign * f["cb_imb10"].as_f64()? < 0.20 {
+        return None;
+    }
+    let p_rev = (ask + 0.12).min(0.45);
+    let p_yes = if side == Side::Yes { p_rev } else { 1.0 - p_rev };
+    let cents = models::ev_cents(p_yes, side, ask);
+    (cents > 0.0).then_some(models::Edge { side, price: ask, cents, p_yes })
+}
+
 /// Every check a real order must pass before it is sent, or the reason it may not go.
 fn real_entry_problem(ctx: &Ctx, ticker: &str, tag: &str, strike: f64, close_ts: i64, spot: f64, side: Side, _trades: &[paper::Trade]) -> Option<String> {
     let now = chrono::Utc::now().timestamp();
+    if let Some((_, title)) = ext::high_news_between(close_ts - 900 - NEWS_SKIP_BEFORE_SECS, close_ts) {
+        return Some(format!("high-impact US news in window: {}", title));
+    }
     // Dec 16 00:36 UTC, the owner: "remove this rule": no pause after a real loss; the other checks below stay.
     let (book_age_ms, spread) = match ctx.quote.lock().unwrap().as_ref().filter(|q| q.ticker == ticker) {
         Some(q) => (Some(q.at.elapsed().as_millis() as i64), q.yes_bid.zip(q.yes_ask).map(|(b, a)| a - b)),
@@ -1685,6 +1730,12 @@ fn real_entry_problem(ctx: &Ctx, ticker: &str, tag: &str, strike: f64, close_ts:
     match guard::cushion_z(spot, strike, yes, rem, sigma, BASIS_ALLOW_DOLLARS) {
         Some(z) if z >= min_cushion_z(tag) => {}
         z => return Some(format!("cushion {} sigmas, needs {:.2}", z.map_or("n/a".into(), |z| format!("{:.2}", z)), min_cushion_z(tag))),
+    }
+    if tag != "settle" {
+        let f = market_features(&ctx.vol.lock().unwrap(), None, now);
+        if let Some(why) = microstructure_hostile(&f, side) {
+            return Some(format!("microstructure: {}", why));
+        }
     }
     guard::final_minute_problem(rem, spot, strike, yes, rolling, &raw, as_of, close_ts, sigma * spot * 60f64.sqrt())
 }
@@ -3457,6 +3508,7 @@ async fn run_window(
     let mut reversal_done = false;
     let mut chart_done = false;
     let mut gap_done = false;
+    let mut early_rev_done = false;
     let mut learn_samples: Vec<online::Sample> = Vec::new();
     let mut learn_last = 0i64;
     let mut learn_buys = 0u32;
@@ -3648,6 +3700,10 @@ async fn run_window(
         eval_owed = false;
         let no_ask = yes_bid.map(|b| 1.0 - b);
         let spot = *spot_rx.borrow();
+        let eval_spot = {
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            ctx.brti.lock().unwrap().anchor(now_ms).map(|a| a.price).unwrap_or(spot)
+        };
         count_strike_cross(&mut strike_side, &mut strike_crosses, spot, strike);
         if chop_told != Some(strike_crosses) {
             chop_told = Some(strike_crosses);
@@ -3886,7 +3942,7 @@ async fn run_window(
             }
             // ---- the fitted rule, paper only (FIT_W) ----
             if let Some(s) = sigma.filter(|s| *s > 0.0 && spot > 0.0 && strike > 0.0 && rem > 0.0) {
-                let z = (spot / strike).ln() / (s * rem.sqrt());
+                let z = (eval_spot / strike).ln() / (s * rem.sqrt());
                 let p_fit = fitted_p_yes(bid, ask, z, range.and_then(|(lo, hi)| range_position(Side::Yes, spot, lo, hi)), rem);
                 if let Some((side, price, edge)) = fitted_entry(bid, ask, p_fit, rem).filter(|(side, _, _)| same_side_as_held(fitted_side, *side)) {
                     let st = ideas.entry("fitted").or_insert((None, 0.0, 0));
@@ -3949,7 +4005,7 @@ async fn run_window(
         // ---- chart slot ---------------------------------------------------------------
         if mode.sharp_slot && adaptive.chart_enabled && !chart_done && rem >= CHART_MIN_SECS_LEFT {
             let sigma = ctx.vol.lock().unwrap().sigma_per_sec(now);
-            if let Some(edge) = yes_bid.zip(yes_ask).zip(sigma).and_then(|((bid, ask), s)| chart_entry(bid, ask, spot, strike, rem, s)) {
+            if let Some(edge) = yes_bid.zip(yes_ask).zip(sigma).and_then(|((bid, ask), s)| chart_entry(bid, ask, eval_spot, strike, rem, s)) {
                 // One look a window: the first quote the chart beats by the gap.
                 chart_done = true;
                 let p_side = match edge.side { Side::Yes => edge.p_yes, Side::No => 1.0 - edge.p_yes };
@@ -4004,16 +4060,27 @@ async fn run_window(
         }
 
         // ---- learning model (simulated account, and the real one at $5 a window) ---------
-        if now != learn_last {
-            learn_last = now;
+        let learn_tick = now != learn_last;
+        learn_last = now;
+        {
             if let (Some(bid), Some(ask)) = (yes_bid, yes_ask) {
                 let f = market_features(&ctx.vol.lock().unwrap(), book.depth(FEATURE_DEPTH_CENTS), now);
-                if let Some(smp) = online::sample((bid + ask) / 2.0, &f) {
+                if let Some(smp) = online::sample((bid + ask) / 2.0, rem, &f) {
                     let p = ctx.learner.lock().unwrap().p_up(&smp);
                     learn_p = Some(p);
-                    let learn_z = engine_z(spot, strike, rem, ctx.vol.lock().unwrap().sigma_15m());
-                    if (LEARN_MIN_SECS_LEFT..=LEARN_MAX_SECS_LEFT).contains(&rem) {
+                    let learn_z = engine_z(eval_spot, strike, rem, ctx.vol.lock().unwrap().sigma_15m());
+                    if learn_tick && (LEARN_MIN_SECS_LEFT..=LEARN_MAX_SECS_LEFT).contains(&rem) {
                         learn_samples.push(smp);
+                    }
+                    if !early_rev_done && leg_on(ctx, true) {
+                        if let Some(edge) = early_reversal_signal(bid, ask, eval_spot, strike, rem, learn_z, &f) {
+                            early_rev_done = true;
+                            let (balance, allowed) = sim_state(ctx).await;
+                            let note = format!("early reversal | {:.0}s left | {} @ {:.0}c, Hyperliquid and Coinbase flow turning toward the strike | BTC {:+.0} from the strike | sim balance ${:.2}", rem, edge.side.as_str().to_uppercase(), edge.price * 100.0, spot - strike, balance);
+                            if allowed {
+                                sim_record(ctx, &ticker, strike, close_ts, spot, edge, LEARN_STAKE_DOLLARS.min(balance), "early_rev", &note).await;
+                            }
+                        }
                     }
                     let calm_trend = {
                         let v = ctx.vol.lock().unwrap();
@@ -4024,7 +4091,7 @@ async fn run_window(
                         }
                     };
                     if learn_buys < LEARN_MAX_BUYS && strike_crosses < CHOPPY_MAX_CROSSES && leg_on(ctx, true) && learn_bet_secs_ok(rem) {
-                        let entry = learn_entry(p, bid, ask).filter(|e| learn_far(spot, strike, learn_z) && learn_paper_dist_ok(spot, strike) && e.price >= LEARN_PAPER_MIN_PRICE - 1e-9 && !calm_trend_skip(&ctx.chop.lock().unwrap(), close_ts, calm_trend, e.side)).map(|e| (e, learn_net_edge(p, &e)));
+                        let entry = learn_entry(p, bid, ask).filter(|e| learn_far(eval_spot, strike, learn_z) && learn_paper_dist_ok(spot, strike) && e.price >= LEARN_PAPER_MIN_PRICE - 1e-9 && !calm_trend_skip(&ctx.chop.lock().unwrap(), close_ts, calm_trend, e.side)).map(|e| (e, learn_net_edge(p, &e)));
                         let better = |e: &models::Edge, net: f64| learn_buys == 0 || (learn_side == Some(e.side) && net >= learn_best + LEARN_REBUY_STEP - 1e-9 && now - learn_last_buy >= LEARN_REBUY_GAP_SECS);
                         if let Some((edge, net)) = entry.filter(|(e, net)| better(e, *net)) {
                             let (balance, allowed) = sim_state(ctx).await;
@@ -4063,7 +4130,7 @@ async fn run_window(
                         match wait_sig {
                             None => {
                                 if (LEARN_WAIT_MIN_SECS_LEFT..=LEARN_WAIT_MAX_SECS_LEFT).contains(&rem) {
-                                    if let Some(e) = learn_entry(p, bid, ask).filter(|e| learn_far(spot, strike, learn_z) && learn_paper_dist_ok(spot, strike) && e.price >= LEARN_PAPER_MIN_PRICE - 1e-9) {
+                                    if let Some(e) = learn_entry(p, bid, ask).filter(|e| learn_far(eval_spot, strike, learn_z) && learn_paper_dist_ok(spot, strike) && e.price >= LEARN_PAPER_MIN_PRICE - 1e-9) {
                                         wait_sig = Some((e.side, e.price, now));
                                     }
                                 }
@@ -4093,7 +4160,7 @@ async fn run_window(
                     let live_try = if learn_live_buys == 0 { learn_live_tries < LEARN_LIVE_TRIES } else { learn_live_buys < LEARN_LIVE_MAX_BUYS };
                     if live_try && strike_crosses < CHOPPY_MAX_CROSSES && now - learn_live_last >= LEARN_REBUY_GAP_SECS && leg_on(ctx, false) && learn_bet_secs_ok(rem) {
                         let held = window_side;
-                        if let Some(edge) = learn_entry(p, bid, ask).filter(|e| learn_far(spot, strike, learn_z) && e.price >= LEARN_PAPER_MIN_PRICE - 1e-9).filter(|e| learn_live_buys == 0 || (held == Some(e.side.as_str()) && learn_net_edge(p, e) >= learn_live_best + LEARN_REBUY_STEP - 1e-9)) {
+                        if let Some(edge) = learn_entry(p, bid, ask).filter(|e| learn_far(eval_spot, strike, learn_z) && e.price >= LEARN_PAPER_MIN_PRICE - 1e-9).filter(|e| learn_live_buys == 0 || (held == Some(e.side.as_str()) && learn_net_edge(p, e) >= learn_live_best + LEARN_REBUY_STEP - 1e-9)) {
                             let net = learn_net_edge(p, &edge);
                             let balance = *ctx.balance.lock().unwrap();
                             let dollars = live_stake(LEARN_LIVE_STAKE_DOLLARS.min(mode.max_order_dollars), true, ctx.stake_fraction, balance);
@@ -6031,7 +6098,7 @@ mod tests {
     fn normal_checks_the_sharp_rise_at_five_four_three_and_one_minutes() {
         std::env::remove_var("BETS_PER_WINDOW");
         let m = mode_params("NORMAL");
-        assert_eq!((m.bets_per_window, m.settle_trades), (1, 0));
+        assert_eq!((m.bets_per_window, m.settle_trades), (1, 1));
         assert_eq!(SHARP_CHECKS_SECS_LEFT, &[300.0, 240.0, 180.0, 60.0]);
     }
 
@@ -6274,8 +6341,49 @@ mod tests {
     }
 
     #[test]
+    fn microstructure_blocks_only_flow_against_the_side() {
+        let f = json!({"cb_ofi10": -4.0, "hl_net60": -4.0, "hl_vol60": 10.0, "hl_px": 49_980.0, "cbm_px": 50_000.0});
+        assert!(microstructure_hostile(&f, Side::Yes).is_some());
+        assert!(microstructure_hostile(&f, Side::No).is_none());
+        assert!(microstructure_hostile(&json!({"cb_ofi10": -2.9}), Side::Yes).is_none());
+        assert!(microstructure_hostile(&json!({"cb_ofi10": 3.1}), Side::No).is_some());
+        assert!(microstructure_hostile(&json!({"hl_net60": -3.6, "hl_vol60": 10.0}), Side::Yes).is_some());
+        assert!(microstructure_hostile(&json!({"hl_net60": -3.0, "hl_vol60": 4.9}), Side::Yes).is_none(), "thin Hyperliquid volume");
+        assert!(microstructure_hostile(&json!({"hl_net60": -3.4, "hl_vol60": 10.0}), Side::Yes).is_none());
+        assert!(microstructure_hostile(&json!({"hl_px": 49_979.0, "cbm_px": 50_000.0}), Side::Yes).is_some(), "past -4 bps");
+        assert!(microstructure_hostile(&json!({"hl_px": 49_981.0, "cbm_px": 50_000.0}), Side::Yes).is_none());
+        assert!(microstructure_hostile(&json!({}), Side::Yes).is_none());
+    }
+
+    #[test]
+    fn early_reversal_needs_a_cheap_trailing_side_and_flow_toward_the_strike() {
+        let f = json!({"hl_px": 50_020.0, "cbm_px": 50_000.0, "cb_ofi10": 3.0, "cb_imb10": 0.3});
+        // BTC under the strike, YES asks 20c: the trailing side is YES.
+        let e = early_reversal_signal(0.19, 0.20, 49_990.0, 50_000.0, 300.0, Some(0.5), &f).unwrap();
+        assert_eq!(e.side, Side::Yes);
+        assert!((e.price - 0.20).abs() < 1e-9 && e.cents > 0.0 && (e.p_yes - 0.32).abs() < 1e-9);
+        // BTC over the strike: NO trails; flow must point down.
+        let down = json!({"hl_px": 49_980.0, "cbm_px": 50_000.0, "cb_ofi10": -3.0, "cb_imb10": -0.3});
+        let n = early_reversal_signal(0.79, 0.80, 50_010.0, 50_000.0, 300.0, Some(0.5), &down).unwrap();
+        assert_eq!(n.side, Side::No);
+        assert!((n.price - 0.21).abs() < 1e-9 && (n.p_yes - 0.67).abs() < 1e-9);
+        assert!(early_reversal_signal(0.79, 0.80, 50_010.0, 50_000.0, 300.0, Some(0.5), &f).is_none(), "flow the wrong way");
+        let go = |bid, ask, secs, z, f: &serde_json::Value| early_reversal_signal(bid, ask, 49_990.0, 50_000.0, secs, z, f);
+        assert!(go(0.19, 0.20, 119.0, Some(0.5), &f).is_none() && go(0.19, 0.20, 541.0, Some(0.5), &f).is_none());
+        assert!(go(0.19, 0.20, 300.0, Some(0.24), &f).is_none() && go(0.19, 0.20, 300.0, Some(0.86), &f).is_none() && go(0.19, 0.20, 300.0, None, &f).is_none());
+        assert!(go(0.13, 0.14, 300.0, Some(0.5), &f).is_none() && go(0.28, 0.29, 300.0, Some(0.5), &f).is_none());
+        let weak = |k: &str, v: f64| { let mut g = f.clone(); g[k] = json!(v); g };
+        assert!(go(0.19, 0.20, 300.0, Some(0.5), &weak("hl_px", 50_014.0)).is_none(), "2.8 bps lead");
+        assert!(go(0.19, 0.20, 300.0, Some(0.5), &weak("cb_ofi10", 2.4)).is_none());
+        assert!(go(0.19, 0.20, 300.0, Some(0.5), &weak("cb_imb10", 0.19)).is_none());
+        assert!(go(0.19, 0.20, 300.0, Some(0.5), &json!({})).is_none());
+        // The assumed win chance is capped at 45%.
+        assert!(early_reversal_signal(0.26, 0.27, 49_990.0, 50_000.0, 300.0, Some(0.5), &f).unwrap().p_yes <= 0.45);
+    }
+
+    #[test]
     fn only_the_learning_model_trades_real_money() {
-        assert_eq!(REAL_RULES, &["learn", "fitted", "chart", "sharp", "late"]);
+        assert_eq!(REAL_RULES, &["learn", "fitted", "chart", "sharp", "late", "settle"]);
     }
 
     #[test]
@@ -6326,9 +6434,11 @@ mod tests {
     }
 
     #[test]
-    fn normal_last_90_floor_defaults_to_the_75_percent_target() {
+    fn normal_last_90_floor_defaults_to_the_88_percent_target() {
         std::env::remove_var("SETTLE_MIN_PWIN");
-        assert_eq!(mode_params("NORMAL").settle_min_pwin, 0.75);
+        std::env::remove_var("SETTLE_MIN_KNOWN");
+        assert_eq!(mode_params("NORMAL").settle_min_pwin, 0.88);
+        assert_eq!(mode_params("NORMAL").settle_min_known, 25);
     }
 
     #[test]
