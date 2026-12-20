@@ -5944,9 +5944,9 @@ mod tests {
         assert!(rebuy_entry(0.57, Side::Yes, 0.55, 0.73, 0.53).is_none(), "the model no longer rates it");
         assert!(rebuy_entry(0.36, Side::No, 0.55, 0.73, 0.53).is_some() && rebuy_entry(0.52, Side::Yes, 0.42, 0.60, 0.40).is_none());
         assert!(learn_entry(0.45, 0.29, 0.30).is_none(), "under 50c is the underdog");
-        let pf = forecast_p_up(50_100.0, 50_000.0, 500.0, 0.00001, 0.00001).unwrap();
-        assert!(pf > 0.5 && pf < 1.0 && forecast_p_up(50_000.0, 50_000.0, 500.0, 0.00001, 0.00001).map_or(false, |p| (p - 0.5).abs() < 1e-9));
-        assert!(forecast_p_up(49_900.0, 50_000.0, 500.0, 0.00001, 0.00001).unwrap() < 0.5 && forecast_p_up(50_000.0, 50_000.0, 0.0, 0.00001, 0.00001).is_none());
+        let pf = forecast_p_up(50_100.0, 50_000.0, 500.0, 0.0001, 0.0001).unwrap();
+        assert!(pf > 0.5 && pf < 1.0 && forecast_p_up(50_000.0, 50_000.0, 500.0, 0.0001, 0.0001).map_or(false, |p| (p - 0.5).abs() < 1e-9));
+        assert!(forecast_p_up(49_900.0, 50_000.0, 500.0, 0.0001, 0.0001).unwrap() < 0.5 && forecast_p_up(50_000.0, 50_000.0, 0.0, 0.0001, 0.0001).is_none());
         assert!(learn_paper_dist_ok(50_099.0, 50_000.0) && learn_paper_dist_ok(49_901.0, 50_000.0) && !learn_paper_dist_ok(50_100.0, 50_000.0) && !learn_paper_dist_ok(49_850.0, 50_000.0));
         assert_eq!(learn_wait_step(0.65, 0.66, 60), LearnWait::Wait);
         assert_eq!(learn_wait_step(0.65, 0.63, 60), LearnWait::Dipped);
