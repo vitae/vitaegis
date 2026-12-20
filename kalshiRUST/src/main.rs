@@ -3874,6 +3874,11 @@ async fn run_window(
                         fitted_side = Some(side);
                         let p_side = match side { Side::Yes => p_fit, Side::No => 1.0 - p_fit };
                         shadow(ctx, &ticker, strike, close_ts, spot, side, price, Some(p_side), "fitted", &format!("paper fitted | {:.0}s left | bought at {:.0}c | fitted chance {:.0}% | edge {:+.1}c after 1c and the fee | BTC {:+.3}% from the strike | entry {} this window", rem, price * 100.0, p_side * 100.0, edge, (spot / strike - 1.0) * 100.0, st.2)).await;
+                        if leg_on(ctx, true) {
+                            let sim_edge = models::Edge { side, price, cents: edge, p_yes: p_fit };
+                            let sim_note = format!("fitted | {:.0}s left | bought at {:.0}c | fitted chance {:.0}% | edge {:+.1}c after 1c and the fee | BTC {:+.3}% from the strike | entry {} this window", rem, price * 100.0, p_side * 100.0, edge, (spot / strike - 1.0) * 100.0, st.2);
+                            sim_record(ctx, &ticker, strike, close_ts, spot, sim_edge, SIM_STAKE_DOLLARS, "fitted", &sim_note).await;
+                        }
                         if !fitted_mid_skip(price) && leg_on(ctx, false) && window_side.map_or(true, |w| w == side.as_str()) {
                             let real_ok = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
                             let real = live_flat_stake(*ctx.balance.lock().unwrap());
@@ -3929,6 +3934,9 @@ async fn run_window(
                 let note = format!("chart rule | {:.0}s left | chart {:.0}% against an ask of {:.0}c | BTC {:+.3}% from the strike", rem, p_side * 100.0, edge.price * 100.0, (spot / strike - 1.0) * 100.0);
                 // Paper only since Dec 8, 11:00 UTC: its one real trade lost $14.12 and the weeks it was not chosen on lost.
                 shadow(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "chart", &format!("paper {}", note)).await;
+                if leg_on(ctx, true) {
+                    sim_record(ctx, &ticker, strike, close_ts, spot, edge, SIM_STAKE_DOLLARS, "chart", &note).await;
+                }
                 if edge.price <= CHART_REAL_MAX_PRICE + 1e-9 && leg_on(ctx, false) && window_side.map_or(true, |w| w == edge.side.as_str()) {
                     let real_ok = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
                     let real = live_flat_stake(*ctx.balance.lock().unwrap());
