@@ -1498,3 +1498,4 @@ volatility x sqrt(secs left)); P(up) = P(close above the strike). Replay Dec 10-
 log loss at 7 and 10 min left in both halves (0.4614 vs 0.4654, 0.5318 vs 0.5409; worse at 5, 3 and 1.5 min). The first 50-79c
 signal 5c over ask and fee in 405-615 s won 73% at 67c, +3.7c a buy (+5.3c / +2.6c by half, 464 windows). The 0.8 scale was
 fitted on the same data. Paper only, one buy a window, same paper skips as every sim buy; real money needs the owner's OK.
+- Dec 20 21:36 UTC, owner: "restart bot" + "clear hud and restart": restart 21:45 UTC with the paper-only forecast rule (644e341) and the other merged paper trials; SIM_START_TS / PAPER_START / shown_since 21:45 UTC. Real stakes and rules unchanged.
