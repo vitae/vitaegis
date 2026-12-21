@@ -203,6 +203,14 @@ const FORECAST_ON: bool = true;
 const FORECAST_VOL_SCALE: f64 = 0.8;
 const FORECAST_MIN_SECS_LEFT: f64 = 405.0;
 const FORECAST_MAX_SECS_LEFT: f64 = 615.0;
+/// Dec 21 20:36 UTC, owner: "don't select up when it is an obvious down". Every paper rule except forecast and final skips a
+/// buy whose side the whole-window forecast gives under this chance of finishing right. Replay Dec 10-21 (constant volatility
+/// approximation): 94 paper bets sat under 35% and 25 won (27%), about their price, so this removes bets that were priced fairly; it
+/// is a guard against obvious wrong-way bets, not a measured gain.
+const FORECAST_VETO_MIN: f64 = 0.35;
+fn forecast_veto(sim_rule: &str, p_side: Option<f64>) -> bool {
+    !matches!(sim_rule, "forecast" | "final") && p_side.map_or(false, |p| p < FORECAST_VETO_MIN)
+}
 fn forecast_p_up(spot: f64, strike: f64, secs_left: f64, sigma_short: f64, sigma_long: f64) -> Option<f64> {
     let sigma = (sigma_short + sigma_long) / 2.0 * FORECAST_VOL_SCALE;
     (spot > 0.0 && strike > 0.0 && secs_left > 0.0 && sigma > 0.0).then(|| models::norm_cdf((spot / strike).ln() / (sigma * secs_left.sqrt())))
@@ -1259,6 +1267,16 @@ async fn sim_record(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, sp
         println!("[SIM] {} | {} {} @ {:.0}c skipped: 60-69c with {}s left", ticker, rule, edge.side.as_str().to_uppercase(), edge.price * 100.0, secs_left);
         return false;
     }
+    {
+        let now_ts = chrono::Utc::now().timestamp();
+        let (s5, s60) = { let v = ctx.vol.lock().unwrap(); (v.sigma_per_sec_over(now_ts, 5, 3), v.sigma_per_sec(now_ts)) };
+        let p_up = s5.zip(s60).and_then(|(a, b)| forecast_p_up(spot, strike, secs_left as f64, a, b));
+        let p_side = p_up.map(|p| match edge.side { Side::Yes => p, Side::No => 1.0 - p });
+        if forecast_veto(rule, p_side) {
+            println!("[SIM] {} | {} {} @ {:.0}c skipped: the close forecast gives this side only {:.0}%", ticker, rule, edge.side.as_str().to_uppercase(), edge.price * 100.0, p_side.unwrap_or(0.0) * 100.0);
+            return false;
+        }
+    }
     if let Some(held) = against_window_side(ctx, ticker, true, edge.side).await {
         println!("[SIM] {} | {} {} @ {:.0}c skipped: this window already bet {}", ticker, rule, edge.side.as_str().to_uppercase(), edge.price * 100.0, held.to_uppercase());
         return false;
@@ -1469,6 +1487,8 @@ fn sharp_entry(moved: f64, yes_bid: f64, yes_ask: f64) -> Option<models::Edge> {
 /// side the first time its ask is 10-40c, up 8c or more over the last 45-90 s, with a 2c spread, 60-600 s left, one a window.
 /// Replay of every window Nov 2 to Dec 20 (status heartbeats, 182 trades after the near-strike skip): 54% won at 29c,
 /// +22c a contract after fees, positive in each of four periods. Not in REAL_RULES.
+/// Dec 21 20:35 UTC (owner card "Pause Reversal only"): the rule is off; Squeeze breakout keeps running. Replay Dec 10-21 found it break-even at best.
+const REVERSAL_ON: bool = false;
 const REVERSAL_MIN_PRICE: f64 = 0.10;
 /// Dec 21 18:46 UTC (owner chose "Buy only under 20c"): 40c became 19c. Since Dec 20 under 20c won 3 of 9 for +$1,085; 20-39c won 3 of 28 for -$1,884.
 const REVERSAL_MAX_PRICE: f64 = 0.19;
@@ -4409,7 +4429,7 @@ async fn run_window(
         }
 
         // ---- reversal slot, paper only ----------------------------------------------
-        if mode.sharp_slot && !reversal_done && rem >= REVERSAL_MIN_SECS_LEFT && rem <= REVERSAL_MAX_SECS_LEFT {
+        if REVERSAL_ON && mode.sharp_slot && !reversal_done && rem >= REVERSAL_MIN_SECS_LEFT && rem <= REVERSAL_MAX_SECS_LEFT {
             if let (Some(bid), Some(ask)) = (yes_bid, yes_ask) {
                 if let Some(edge) = dip_reference(&quote_samples, now).and_then(|(tb, ta)| reversal_entry(bid, ask, tb, ta)) {
                     reversal_done = true;
@@ -6523,6 +6543,14 @@ mod tests {
     fn fitted_and_chart_real_legs_take_every_paper_signal() {
         assert!(!FITTED_REAL_MID_SKIP && !fitted_mid_skip(0.55) && !fitted_mid_skip(0.64) && !fitted_mid_skip(0.54) && !fitted_mid_skip(0.65));
         assert_eq!(CHART_REAL_MAX_PRICE, CHART_MAX_PRICE);
+    }
+
+    #[test]
+    fn the_close_forecast_vetoes_obvious_wrong_way_paper_bets() {
+        assert!(forecast_veto("learn", Some(0.20)) && forecast_veto("reversal", Some(0.34)));
+        assert!(!forecast_veto("learn", Some(0.35)) && !forecast_veto("learn", Some(0.80)));
+        assert!(!forecast_veto("learn", None), "no volatility, no veto");
+        assert!(!forecast_veto("forecast", Some(0.05)) && !forecast_veto("final", Some(0.05)));
     }
 
     #[test]
