@@ -157,7 +157,7 @@ export default function SystemMap() {
         </div>
         <div className={s.card}>
           <h3 style={{ color: '#0080ff' }}>HOW CODE SHIPS</h3>
-          <p>You and Claude Code edit on the PC. Merging to main on GitHub deploys the HUD on Vercel. Bot and Hermes updates go from the PC over SSH on Tailscale, and the GitHub deploy job (tests, build, restart outside a window's last 2 minutes) also pushes kalshiRUST changes from main.</p>
+          <p>You and Claude Code edit on the PC. Merging to main on GitHub deploys the HUD on Vercel. Bot and Hermes updates go from the PC over SSH on Tailscale, and the GitHub deploy job (tests, build, restart outside the last 2 minutes of a window) also pushes kalshiRUST changes from main.</p>
         </div>
         <div className={s.card}>
           <h3 style={{ color: '#ffff00' }}>HERMES IS SEPARATE</h3>
