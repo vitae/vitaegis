@@ -1,3 +1,4 @@
+pub mod analog;
 pub mod analytics;
 pub mod combo;
 pub mod ext;

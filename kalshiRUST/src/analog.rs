@@ -1,0 +1,142 @@
+//! Historical analog matcher: each finished window leaves one normalised vector a minute with how it settled. The chance
+//! for the current state is the distance-weighted outcome of the nearest past states, one per past window. Paper only.
+use serde::{Deserialize, Serialize};
+use std::collections::{HashSet, VecDeque};
+
+pub const MAX_POINTS: usize = 15_000;
+pub const K: usize = 25;
+pub const MAX_AVG_DIST: f64 = 1.15;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct AnalogPoint {
+    pub ticker: String,
+    pub v: [f64; 7],
+    pub up: bool,
+}
+
+#[derive(Default)]
+pub struct AnalogBook {
+    path: Option<String>,
+    points: VecDeque<AnalogPoint>,
+}
+
+impl AnalogBook {
+    pub fn load(path: &str) -> Self {
+        let mut book = Self { path: Some(path.to_string()), points: VecDeque::new() };
+        if let Ok(text) = std::fs::read_to_string(path) {
+            for p in text.lines().filter_map(|l| serde_json::from_str::<AnalogPoint>(l).ok()) {
+                book.push(p);
+            }
+        }
+        book
+    }
+
+    pub fn len(&self) -> usize {
+        self.points.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.points.is_empty()
+    }
+
+    fn push(&mut self, p: AnalogPoint) {
+        self.points.push_back(p);
+        while self.points.len() > MAX_POINTS {
+            self.points.pop_front();
+        }
+    }
+
+    /// Each input scaled so one unit is roughly one meaningful step of difference.
+    pub fn encode(signed_z: f64, secs_left: f64, vol_ratio: f64, move_1m_z: f64, move_5m_z: f64, hl_lead_bps: f64, ofi10: f64) -> [f64; 7] {
+        [
+            signed_z.clamp(-3.0, 3.0),
+            (secs_left / 900.0).clamp(0.0, 1.0) * 3.0,
+            (vol_ratio - 1.0).clamp(-1.0, 2.0),
+            move_1m_z.clamp(-3.0, 3.0) * 0.5,
+            move_5m_z.clamp(-3.0, 3.0) * 0.5,
+            (hl_lead_bps / 5.0).tanh(),
+            (ofi10 / 5.0).tanh(),
+        ]
+    }
+
+    pub fn record_window(&mut self, ticker: &str, vectors: &[[f64; 7]], up: bool) {
+        for v in vectors.iter().filter(|v| v.iter().all(|x| x.is_finite())) {
+            self.push(AnalogPoint { ticker: ticker.to_string(), v: *v, up });
+        }
+        let Some(path) = &self.path else { return };
+        let text: String = self.points.iter().filter_map(|p| serde_json::to_string(p).ok()).map(|l| l + "\n").collect();
+        let tmp = format!("{}.tmp", path);
+        if std::fs::write(&tmp, text).is_ok() {
+            let _ = std::fs::rename(&tmp, path);
+        }
+    }
+
+    /// (P(up), mean distance) from the K nearest past windows, or None with fewer than K windows or too far a match.
+    pub fn predict(&self, current_ticker: &str, cur: [f64; 7]) -> Option<(f64, f64)> {
+        let mut near: Vec<(f64, &AnalogPoint)> = self
+            .points
+            .iter()
+            .filter(|p| p.ticker != current_ticker)
+            .map(|p| (p.v.iter().zip(cur.iter()).map(|(a, b)| (a - b).powi(2)).sum::<f64>().sqrt(), p))
+            .collect();
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut seen = HashSet::new();
+        let picked: Vec<(f64, bool)> = near.iter().filter(|(_, p)| seen.insert(p.ticker.as_str())).take(K).map(|(d, p)| (*d, p.up)).collect();
+        if picked.len() < K {
+            return None;
+        }
+        let avg = picked.iter().map(|(d, _)| d).sum::<f64>() / K as f64;
+        if avg > MAX_AVG_DIST {
+            return None;
+        }
+        let total: f64 = picked.iter().map(|(d, _)| 1.0 / (d + 0.1)).sum();
+        let up: f64 = picked.iter().filter(|(_, up)| *up).map(|(d, _)| 1.0 / (d + 0.1)).sum();
+        Some((up / total, avg))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encode_scales_and_clamps() {
+        let v = AnalogBook::encode(5.0, 450.0, 1.5, -4.0, 1.0, 5.0, -5.0);
+        assert_eq!(v[0], 3.0);
+        assert!((v[1] - 1.5).abs() < 1e-9 && (v[2] - 0.5).abs() < 1e-9);
+        assert!((v[3] + 1.5).abs() < 1e-9 && (v[4] - 0.5).abs() < 1e-9);
+        assert!((v[5] - 1.0f64.tanh()).abs() < 1e-9 && (v[6] + 1.0f64.tanh()).abs() < 1e-9);
+    }
+
+    #[test]
+    fn predict_takes_one_neighbour_per_past_window() {
+        let mut b = AnalogBook::default();
+        let zero = [0.0; 7];
+        // One window with 100 identical points counts once, so 24 windows are one short.
+        b.record_window("A", &vec![zero; 100], true);
+        for i in 0..23 {
+            b.record_window(&format!("W{}", i), &[zero], false);
+        }
+        assert!(b.predict("NOW", zero).is_none());
+        b.record_window("Z", &[zero], false);
+        let (p, d) = b.predict("NOW", zero).unwrap();
+        assert!((p - 1.0 / 25.0).abs() < 1e-9 && d == 0.0, "{} {}", p, d);
+        assert!(b.predict("Z", zero).is_none(), "the current window is never its own analog");
+        assert!(b.predict("NOW", [2.0; 7]).is_none(), "too far");
+    }
+
+    #[test]
+    fn the_book_is_capped_and_reloads() {
+        let path = std::env::temp_dir().join("analogs_test.jsonl");
+        let path = path.to_str().unwrap();
+        let _ = std::fs::remove_file(path);
+        let mut b = AnalogBook::load(path);
+        b.record_window("OLD", &[[1.0; 7]], true);
+        b.record_window("NEW", &vec![[0.0; 7]; MAX_POINTS], false);
+        assert_eq!(b.len(), MAX_POINTS);
+        let back = AnalogBook::load(path);
+        assert_eq!(back.len(), MAX_POINTS);
+        assert!(back.points.iter().all(|p| p.ticker == "NEW"));
+        let _ = std::fs::remove_file(path);
+    }
+}

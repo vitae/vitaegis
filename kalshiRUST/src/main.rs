@@ -14,7 +14,7 @@ use tokio_tungstenite::{connect_async, tungstenite::protocol::Message};
 use analytics::{ExecutionSignal, KalshiBookTop, KxBtc15mEngine};
 use models::{best_edge, clamp_binding, clamp_prob, prob_above, taker_fee, tradable_price, v2_fill_cost, v2_order_terms, Side};
 use paper::{Trade, TradeBook};
-use kalshi_btc_bot::{combo, ext, gold, learn, maker_loop, online, reconcile, topup, ufc};
+use kalshi_btc_bot::{analog, combo, ext, gold, learn, maker_loop, online, reconcile, topup, ufc};
 use scanner::ScanConfig;
 use std::collections::VecDeque;
 use supa::Supa;
@@ -177,6 +177,7 @@ const GAP_STAKE_DOLLARS: f64 = 10.0;
 /// over the ask and the fee, $10 flat. It starts as Kalshi's price, so it bets only once its learned weights move it off
 /// the price.
 const LEARNER_FILE: &str = "learner.json";
+const ANALOG_FILE: &str = "analogs.jsonl";
 const LEARN_MIN_SECS_LEFT: f64 = 60.0;
 const LEARN_MAX_SECS_LEFT: f64 = 840.0;
 const LEARN_BET_MIN_SECS_LEFT: f64 = 120.0;
@@ -757,6 +758,7 @@ struct Ctx {
     /// The open window's top of book, for the site's Buy buttons.
     quote: std::sync::Mutex<Option<LiveQuote>>,
     learner: std::sync::Mutex<online::Learner>,
+    analog: std::sync::Mutex<analog::AnalogBook>,
     /// What the HUD's learning log has already been told (learn.rs).
     learn: std::sync::Mutex<learn::Journal>,
     /// Real-money entries rest post-only bids through maker_loop instead of buying at the ask; None unless USE_MAKER_LOOP=true.
@@ -1669,6 +1671,34 @@ fn microstructure_hostile(f: &serde_json::Value, side: Side) -> Option<String> {
         }
     }
     None
+}
+
+/// The squeeze rule has no fitted model: it assumes its side wins this much more often than the ask says.
+const SQUEEZE_ASSUMED_EDGE: f64 = 0.08;
+
+/// Paper-only volatility squeeze breakout: 2.5 to 10 minutes left, BTC within 0.35 engine sigmas of the strike, recent
+/// volatility at most 75% of the hour's, then Hyperliquid, Coinbase order flow and the Coinbase book all break one way.
+fn squeeze_breakout_signal(yes_bid: f64, yes_ask: f64, secs_left: f64, z: Option<f64>, vol_ratio: Option<f64>, f: &serde_json::Value) -> Option<models::Edge> {
+    if !(150.0..=600.0).contains(&secs_left) || !z.map_or(false, |z| z <= 0.35) || !vol_ratio.map_or(false, |r| r <= 0.75) {
+        return None;
+    }
+    let (hl, cb) = (f["hl_px"].as_f64().filter(|p| *p > 0.0)?, f["cbm_px"].as_f64().filter(|p| *p > 0.0)?);
+    let lead = (hl - cb) / cb * 10_000.0;
+    let (ofi, imb) = (f["cb_ofi10"].as_f64()?, f["cb_imb10"].as_f64()?);
+    let (side, ask) = if lead >= 4.0 && ofi >= 3.5 && imb >= 0.25 {
+        (Side::Yes, yes_ask)
+    } else if lead <= -4.0 && ofi <= -3.5 && imb <= -0.25 {
+        (Side::No, 1.0 - yes_bid)
+    } else {
+        return None;
+    };
+    if !(0.35 - 1e-9..=0.58 + 1e-9).contains(&ask) {
+        return None;
+    }
+    let p_side = ask + SQUEEZE_ASSUMED_EDGE;
+    let p_yes = if side == Side::Yes { p_side } else { 1.0 - p_side };
+    let cents = models::ev_cents(p_yes, side, ask);
+    (cents > 0.0).then_some(models::Edge { side, price: ask, cents, p_yes })
 }
 
 /// Every check a real order must pass before it is sent, or the reason it may not go.
@@ -2822,6 +2852,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         topup: topup::TopUp::from_env(),
         quote: std::sync::Mutex::new(None),
         learner: std::sync::Mutex::new(online::Learner::load(LEARNER_FILE)),
+        analog: std::sync::Mutex::new(analog::AnalogBook::load(ANALOG_FILE)),
         learn: Default::default(),
         maker: maker_loop::MakerConfig::from_env(),
         maker_feeds: std::sync::Mutex::new(None),
@@ -3488,6 +3519,10 @@ async fn run_window(
     let mut reversal_done = false;
     let mut chart_done = false;
     let mut gap_done = false;
+    let mut squeeze_done = false;
+    let mut analog_done = false;
+    let mut analog_last = 0i64;
+    let mut analog_vecs: Vec<[f64; 7]> = Vec::new();
     let mut learn_samples: Vec<online::Sample> = Vec::new();
     let mut learn_last = 0i64;
     let mut learn_buys = 0u32;
@@ -4051,6 +4086,48 @@ async fn run_window(
                     if learn_tick && (LEARN_MIN_SECS_LEFT..=LEARN_MAX_SECS_LEFT).contains(&rem) {
                         learn_samples.push(smp);
                     }
+                    let (sigma_short, sigma_long, back_1m, back_5m) = {
+                        let v = ctx.vol.lock().unwrap();
+                        (v.sigma_per_sec_over(now, 15, 10), v.sigma_per_sec(now), v.close_ago(now, 60), v.close_ago(now, 300))
+                    };
+                    if !squeeze_done && leg_on(ctx, true) && !near_strike_skip(spot, strike, rem as i64) {
+                        let vol_ratio = sigma_short.zip(sigma_long).filter(|(_, l)| *l > 0.0).map(|(s, l)| s / l);
+                        if let Some(edge) = squeeze_breakout_signal(bid, ask, rem, learn_z, vol_ratio, &f) {
+                            squeeze_done = true;
+                            let (balance, allowed) = sim_state(ctx).await;
+                            let note = format!("squeeze breakout | {:.0}s left | {} @ {:.0}c, quiet market breaking out | BTC {:+.0} from the strike | sim balance ${:.2}", rem, edge.side.as_str().to_uppercase(), edge.price * 100.0, spot - strike, balance);
+                            if allowed {
+                                sim_record(ctx, &ticker, strike, close_ts, spot, edge, LEARN_STAKE_DOLLARS.min(balance), "squeeze", &note).await;
+                            }
+                        }
+                    }
+                    if learn_tick && rem > 0.0 && eval_spot > 0.0 && strike > 0.0 {
+                        if let (Some(short), Some(long), Some(b1), Some(b5)) = (sigma_short, sigma_long.filter(|l| *l > 0.0), back_1m, back_5m) {
+                            let lead = match (f["hl_px"].as_f64().filter(|p| *p > 0.0), f["cbm_px"].as_f64().filter(|p| *p > 0.0)) {
+                                (Some(hl), Some(cb)) => (hl - cb) / cb * 10_000.0,
+                                _ => 0.0,
+                            };
+                            let cur = analog::AnalogBook::encode((eval_spot / strike).ln() / (long * rem.sqrt()), rem, short / long,
+                                (spot / b1).ln() / (long * 60f64.sqrt()), (spot / b5).ln() / (long * 300f64.sqrt()), lead, f["cb_ofi10"].as_f64().unwrap_or(0.0));
+                            if now - analog_last >= 60 {
+                                analog_last = now;
+                                analog_vecs.push(cur);
+                            }
+                            if !analog_done && leg_on(ctx, true) && !near_strike_skip(spot, strike, rem as i64) {
+                                let predicted = ctx.analog.lock().unwrap().predict(&ticker, cur);
+                                let edge = predicted.and_then(|(p_yes, _)| best_edge(p_yes, Some(ask), Some(1.0 - bid))).filter(|e| e.cents >= 10.0 && (0.20..=0.75).contains(&e.price));
+                                if let Some(edge) = edge {
+                                    analog_done = true;
+                                    let (balance, allowed) = sim_state(ctx).await;
+                                    let p_side = match edge.side { Side::Yes => edge.p_yes, Side::No => 1.0 - edge.p_yes };
+                                    let note = format!("analog matcher | {:.0}s left | {:.0}% of similar past moments against an ask of {:.0}c | BTC {:+.0} from the strike | sim balance ${:.2}", rem, p_side * 100.0, edge.price * 100.0, spot - strike, balance);
+                                    if allowed {
+                                        sim_record(ctx, &ticker, strike, close_ts, spot, edge, LEARN_STAKE_DOLLARS.min(balance), "analog", &note).await;
+                                    }
+                                }
+                            }
+                        }
+                    }
                     let calm_trend = {
                         let v = ctx.vol.lock().unwrap();
                         let open = close_ts - 900;
@@ -4528,6 +4605,7 @@ async fn run_window(
         }
         let settled = ctx.brti.lock().unwrap().rolling_at_time(close_ts);
         if let Some(s) = settled {
+            ctx.analog.lock().unwrap().record_window(&ticker, &analog_vecs, s >= strike);
             let (summary, windows) = {
                 let mut l = ctx.learner.lock().unwrap();
                 l.learn(&learn_samples, s >= strike);
@@ -6322,6 +6400,28 @@ mod tests {
         assert!(microstructure_hostile(&json!({"hl_px": 49_979.0, "cbm_px": 50_000.0}), Side::Yes).is_some(), "past -4 bps");
         assert!(microstructure_hostile(&json!({"hl_px": 49_981.0, "cbm_px": 50_000.0}), Side::Yes).is_none());
         assert!(microstructure_hostile(&json!({}), Side::Yes).is_none());
+    }
+
+    #[test]
+    fn squeeze_needs_a_quiet_market_at_the_strike_and_every_flow_one_way() {
+        let up = json!({"hl_px": 50_025.0, "cbm_px": 50_000.0, "cb_ofi10": 4.0, "cb_imb10": 0.3});
+        let down = json!({"hl_px": 49_975.0, "cbm_px": 50_000.0, "cb_ofi10": -4.0, "cb_imb10": -0.3});
+        let go = |bid, ask, secs, z, ratio, f: &serde_json::Value| squeeze_breakout_signal(bid, ask, secs, z, ratio, f);
+        let y = go(0.47, 0.48, 300.0, Some(0.2), Some(0.6), &up).unwrap();
+        assert!(y.side == Side::Yes && (y.p_yes - 0.56).abs() < 1e-9 && y.cents > 0.0);
+        let n = go(0.52, 0.53, 300.0, Some(0.2), Some(0.6), &down).unwrap();
+        assert!(n.side == Side::No && (n.price - 0.48).abs() < 1e-9);
+        assert!(go(0.47, 0.48, 150.0, Some(0.35), Some(0.75), &up).is_some() && go(0.47, 0.48, 600.0, Some(0.2), Some(0.6), &up).is_some());
+        assert!(go(0.47, 0.48, 149.0, Some(0.2), Some(0.6), &up).is_none() && go(0.47, 0.48, 601.0, Some(0.2), Some(0.6), &up).is_none());
+        assert!(go(0.47, 0.48, 300.0, Some(0.36), Some(0.6), &up).is_none() && go(0.47, 0.48, 300.0, None, Some(0.6), &up).is_none());
+        assert!(go(0.47, 0.48, 300.0, Some(0.2), Some(0.76), &up).is_none() && go(0.47, 0.48, 300.0, Some(0.2), None, &up).is_none());
+        assert!(go(0.33, 0.34, 300.0, Some(0.2), Some(0.6), &up).is_none() && go(0.58, 0.59, 300.0, Some(0.2), Some(0.6), &up).is_none());
+        for (k, v) in [("hl_px", 50_019.0), ("cb_ofi10", 3.4), ("cb_imb10", 0.24)] {
+            let mut weak = up.clone();
+            weak[k] = json!(v);
+            assert!(go(0.47, 0.48, 300.0, Some(0.2), Some(0.6), &weak).is_none(), "{}", k);
+        }
+        assert!(go(0.47, 0.48, 300.0, Some(0.2), Some(0.6), &json!({})).is_none());
     }
 
     #[test]
