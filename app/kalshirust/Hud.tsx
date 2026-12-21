@@ -58,6 +58,7 @@ import {
   type Config,
   type Payload,
 } from './Board';
+import { recordLatency } from '@/lib/latency-probe';
 import LiveChart from './LiveChart';
 import {
   clock,
@@ -157,6 +158,7 @@ export default function Hud() {
       .channel(LIVE_TOPIC)
       .on('broadcast', { event: 'status' }, ({ payload }) => {
         const quote = payload as KalshirustEvent;
+        if (quote.created_at) recordLatency('quote', Date.now() - Date.parse(quote.created_at));
         pushed.current = quote;
         setData((d) => (d ? withLiveQuote(d, quote) : d));
       })

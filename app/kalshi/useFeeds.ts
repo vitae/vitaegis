@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { supabaseBrowser } from '@/lib/supabase-browser';
 import type { TickPayload } from '@/lib/kalshi';
+import { recordLatency } from '@/lib/latency-probe';
 
 interface Handlers {
   onTick: (tick: TickPayload) => void;
@@ -55,15 +56,18 @@ export function useCoinbaseTicker(product = 'BTC-USD', keep = 240): BtcFeed {
   useEffect(() => {
     let ws: WebSocket | null = null;
     let closed = false;
-    let retry = 1000;
+    let retry = 250;
     let timer: number | undefined;
     let frame: number | undefined;
     let pending: { t: number; p: number }[] = [];
+    let received: number[] = [];
 
     const flush = () => {
       frame = undefined;
       const ticks = pending;
+      const stamps = received;
       pending = [];
+      received = [];
       const next = ticks[ticks.length - 1];
       if (!next) return;
       setFeed((s) => ({
@@ -72,12 +76,15 @@ export function useCoinbaseTicker(product = 'BTC-USD', keep = 240): BtcFeed {
         history: [...s.history, ...ticks].slice(-keep),
         connected: true,
       }));
+      window.requestAnimationFrame((painted) => {
+        for (const rx of stamps) recordLatency('render', painted - rx);
+      });
     };
 
     const connect = () => {
       ws = new WebSocket('wss://ws-feed.exchange.coinbase.com');
       ws.onopen = () => {
-        retry = 1000;
+        retry = 250;
         ws?.send(
           JSON.stringify({ type: 'subscribe', product_ids: [product], channels: ['ticker'] }),
         );
@@ -86,14 +93,17 @@ export function useCoinbaseTicker(product = 'BTC-USD', keep = 240): BtcFeed {
       ws.onmessage = (e) => {
         const m = JSON.parse(e.data as string) as { type?: string; price?: string; time?: string };
         if (m.type !== 'ticker' || !m.price) return;
-        pending.push({ t: m.time ? Date.parse(m.time) : Date.now(), p: Number(m.price) });
+        const stamp = m.time ? Date.parse(m.time) : Date.now();
+        recordLatency('exchange', Date.now() - stamp);
+        pending.push({ t: stamp, p: Number(m.price) });
+        received.push(performance.now());
         if (frame === undefined) frame = window.requestAnimationFrame(flush);
       };
       ws.onclose = () => {
         setFeed((s) => ({ ...s, connected: false }));
         if (closed) return;
         timer = window.setTimeout(connect, retry);
-        retry = Math.min(retry * 2, 15_000);
+        retry = Math.min(retry * 2, 5_000);
       };
       ws.onerror = () => ws?.close();
     };

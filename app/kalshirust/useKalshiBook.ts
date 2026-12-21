@@ -4,6 +4,7 @@
 // buttons show the price an order would pay now rather than the bot's last heartbeat.
 
 import { useEffect, useState } from 'react';
+import { recordLatency } from '@/lib/latency-probe';
 
 export interface KalshiBook {
   ticker: string;
@@ -33,12 +34,14 @@ export function useKalshiBook(ticker: string | null): KalshiBook | null {
       wait = BOOK_MS;
       if (document.visibilityState === 'visible') {
         try {
+          const sent = performance.now();
           const res = await fetch(`/api/kalshirust/book?ticker=${encodeURIComponent(ticker)}`, {
             cache: 'no-store',
           });
           if (!res.ok) wait = BACKOFF_MS;
           if (res.ok) {
             const body = (await res.json()) as Omit<KalshiBook, 'at'>;
+            recordLatency('book', performance.now() - sent);
             if (!stopped && body.ticker === ticker) setBook({ ...body, at: Date.now() });
           }
         } catch {

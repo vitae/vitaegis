@@ -18,6 +18,7 @@ import {
 } from '@/lib/kalshirust';
 import { windowCloseMs, type LedgerRow } from '@/lib/kalshirust-patterns';
 import { useCoinbaseTicker } from '../kalshi/useFeeds';
+import { latencyStats, type LatencyKey } from '@/lib/latency-probe';
 import kalshiStyles from '../kalshi/kalshi.module.css';
 
 const CYAN = '#00ffff';
@@ -130,6 +131,27 @@ export default function LiveChart({
   const [live, setLive] = useState<Sample[]>([]);
   const [quotes, setQuotes] = useState<Record<string, WindowPoint[]>>({});
   const [hover, setHover] = useState<number | null>(null);
+  const [probe, setProbe] = useState<string | null>(null);
+  useEffect(() => {
+    if (!new URLSearchParams(window.location.search).has('latency')) return;
+    const labels: [LatencyKey, string][] = [
+      ['render', 'tick to pixel'],
+      ['exchange', 'Coinbase to browser'],
+      ['quote', 'bot quote to browser'],
+      ['book', 'book round trip'],
+    ];
+    const timer = window.setInterval(() => {
+      setProbe(
+        labels
+          .map(([k, name]) => {
+            const s = latencyStats(k);
+            return s ? `${name}: p50 ${s.p50} ms, p95 ${s.p95} ms (${s.n})` : `${name}: no data`;
+          })
+          .join('  |  '),
+      );
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
   const [index, setIndex] = useState<Sample[]>([]);
   const [indexAvg, setIndexAvg] = useState<number | null>(null);
 
@@ -495,6 +517,7 @@ export default function LiveChart({
               </span>
             )}
           </p>
+          {probe && <p className="mt-1 font-mono text-[10px] text-white/50">{probe}</p>}
           <p
             key={shown ?? 'none'}
             className={`mt-1 text-4xl font-semibold tabular-nums sm:text-5xl ${shownDir === 'up' ? kalshiStyles.up : shownDir === 'down' ? kalshiStyles.down : ''}`}
