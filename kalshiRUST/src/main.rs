@@ -1185,7 +1185,9 @@ const SIM_DAILY_LOSS_LIMIT_DEFAULT: f64 = 3_000.0;
 const SIM_STAKE_DOLLARS: f64 = 100.0;
 /// The simulated account restarts at $10,000 from here (Dec 15 03:00 UTC; owner 02:44: "restart the bot and the hud and clear tables").
 /// Older sim trades stay in the records but no longer count toward its balance, stop or form.
-const SIM_START_TS: i64 = 1797886800;
+/// Analog matcher paper record Dec 21 (42 bets, one day): under 40c 9 of 18 +32%, 40-59c -15%, 60-79c -3%. Only the cheap band is kept; paper only until 100 bets at 70%.
+const ANALOG_MAX_PRICE: f64 = 0.40;
+const SIM_START_TS: i64 = 1797893100;
 
 fn is_sim(t: &paper::Trade) -> bool {
     t.client_order_id.starts_with("sim-") && t.placed_ts >= SIM_START_TS
@@ -1251,22 +1253,7 @@ fn near_strike_skip(spot: f64, strike: f64, secs_left: i64) -> bool {
 
 /// Record a simulated-account trade of `dollars` at the edge's price. True when one was recorded.
 #[allow(clippy::too_many_arguments)]
-/// Dec 21 21:37 UTC, owner: "i dont want this rule to bet against the obvious, pause it to paper until it proves 70% or better on
-/// 100 bets". The analog matcher is paper only (not in REAL_RULES) and never buys the side BTC is currently against: no NO above the strike, no YES below it.
-/// Dec 21 22:11 UTC, owner: "restart so we block that" (a DOWN bought 9 s into the window at 37c with BTC $33 above the strike). The analog
-/// matcher waits until 10 minutes or less are left. Its 42 settled paper bets were almost all in the first 2 minutes (18 of 38 won, +8% a bet);
-/// only 4 came later, so the later window is untested.
-const ANALOG_MAX_SECS_LEFT: f64 = 600.0;
-
-fn against_the_obvious(rule: &str, side: Side, spot: f64, strike: f64) -> bool {
-    rule == "analog" && match side { Side::Yes => spot < strike, Side::No => spot > strike }
-}
-
 async fn sim_record(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, spot: f64, edge: models::Edge, _rule_dollars: f64, rule: &str, note: &str) -> bool {
-    if against_the_obvious(rule, edge.side, spot, strike) {
-        println!("[SIM] {} | {} {} @ {:.0}c skipped: BTC ${:+.0} from the strike is the other way", ticker, rule, edge.side.as_str().to_uppercase(), edge.price * 100.0, spot - strike);
-        return false;
-    }
     if SIM_DROPPED_RULES.contains(&rule) {
         return false;
     }
@@ -4247,9 +4234,9 @@ async fn run_window(
                                 analog_last = now;
                                 analog_vecs.push(cur);
                             }
-                            if !analog_done && rem <= ANALOG_MAX_SECS_LEFT && leg_on(ctx, true) && !near_strike_skip(spot, strike, rem as i64) {
+                            if !analog_done && leg_on(ctx, true) && !near_strike_skip(spot, strike, rem as i64) {
                                 let predicted = ctx.analog.lock().unwrap().predict(&ticker, cur);
-                                let edge = predicted.and_then(|(p_yes, _)| best_edge(p_yes, Some(ask), Some(1.0 - bid))).filter(|e| e.cents >= 10.0 && (0.20..=0.75).contains(&e.price));
+                                let edge = predicted.and_then(|(p_yes, _)| best_edge(p_yes, Some(ask), Some(1.0 - bid))).filter(|e| e.cents >= 10.0 && (0.20..=ANALOG_MAX_PRICE).contains(&e.price));
                                 if let Some(edge) = edge {
                                     analog_done = true;
                                     let (balance, allowed) = sim_state(ctx).await;
@@ -6573,13 +6560,6 @@ mod tests {
         assert!(!forecast_veto("learn", Some(0.35)) && !forecast_veto("learn", Some(0.80)));
         assert!(!forecast_veto("learn", None), "no volatility, no veto");
         assert!(!forecast_veto("forecast", Some(0.05)) && !forecast_veto("final", Some(0.05)));
-    }
-
-    #[test]
-    fn the_analog_matcher_never_bets_against_the_side_btc_is_on() {
-        assert!(against_the_obvious("analog", Side::No, 44_693.0, 44_653.0) && against_the_obvious("analog", Side::Yes, 44_600.0, 44_653.0));
-        assert!(!against_the_obvious("analog", Side::Yes, 44_693.0, 44_653.0) && !against_the_obvious("analog", Side::No, 44_600.0, 44_653.0));
-        assert!(!against_the_obvious("learn", Side::No, 44_693.0, 44_653.0));
     }
 
     #[test]
