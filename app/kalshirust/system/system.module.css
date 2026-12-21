@@ -153,3 +153,37 @@
     animation: none;
   }
 }
+
+.detail {
+  max-width: 1400px;
+  margin: 28px auto 0;
+}
+.detailTitle {
+  font-size: clamp(16px, 2vw, 22px);
+  letter-spacing: 0.08em;
+  color: #00ff00;
+  margin: 0 0 6px;
+}
+.detailGrid {
+  margin-top: 14px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 14px;
+}
+.tasksHead {
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  color: #fff;
+  margin: 12px 0 4px;
+}
+.tasks {
+  list-style: disc;
+  margin: 0;
+  padding-left: 18px;
+  color: #cfcfcf;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.tasks li {
+  margin-bottom: 4px;
+}
