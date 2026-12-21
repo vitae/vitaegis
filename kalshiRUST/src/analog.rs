@@ -2,6 +2,7 @@
 //! for the current state is the distance-weighted outcome of the nearest past states, one per past window. Paper only.
 use serde::{Deserialize, Serialize};
 use std::collections::{HashSet, VecDeque};
+use std::time::SystemTime;
 
 pub const MAX_POINTS: usize = 15_000;
 pub const K: usize = 25;
@@ -18,11 +19,16 @@ pub struct AnalogPoint {
 pub struct AnalogBook {
     path: Option<String>,
     points: VecDeque<AnalogPoint>,
+    last_mtime: Option<SystemTime>,
+}
+
+fn file_mtime(path: &str) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
 impl AnalogBook {
     pub fn load(path: &str) -> Self {
-        let mut book = Self { path: Some(path.to_string()), points: VecDeque::new() };
+        let mut book = Self { path: Some(path.to_string()), points: VecDeque::new(), last_mtime: file_mtime(path) };
         if let Ok(text) = std::fs::read_to_string(path) {
             for p in text.lines().filter_map(|l| serde_json::from_str::<AnalogPoint>(l).ok()) {
                 book.push(p);
@@ -37,6 +43,26 @@ impl AnalogBook {
 
     pub fn is_empty(&self) -> bool {
         self.points.is_empty()
+    }
+
+    pub fn unique_windows(&self) -> usize {
+        self.points.iter().map(|p| p.ticker.as_str()).collect::<HashSet<_>>().len()
+    }
+
+    /// Takes the file's points when something else has written it since we last read or wrote it.
+    pub fn maybe_reload(&mut self) -> bool {
+        let Some(path) = self.path.clone() else { return false };
+        let Some(mtime) = file_mtime(&path) else { return false };
+        if self.last_mtime.is_some_and(|last| mtime <= last) {
+            return false;
+        }
+        let fresh = Self::load(&path);
+        if fresh.points.is_empty() {
+            return false;
+        }
+        self.points = fresh.points;
+        self.last_mtime = fresh.last_mtime;
+        true
     }
 
     fn push(&mut self, p: AnalogPoint) {
@@ -67,7 +93,9 @@ impl AnalogBook {
         let text: String = self.points.iter().filter_map(|p| serde_json::to_string(p).ok()).map(|l| l + "\n").collect();
         let tmp = format!("{}.tmp", path);
         if std::fs::write(&tmp, text).is_ok() {
-            let _ = std::fs::rename(&tmp, path);
+            if std::fs::rename(&tmp, path).is_ok() {
+                self.last_mtime = file_mtime(path);
+            }
         }
     }
 
@@ -137,6 +165,31 @@ mod tests {
         let back = AnalogBook::load(path);
         assert_eq!(back.len(), MAX_POINTS);
         assert!(back.points.iter().all(|p| p.ticker == "NEW"));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn reloads_only_when_another_writer_replaces_the_file() {
+        let dir = std::env::temp_dir();
+        let path = dir.join(format!("analogs_reload_{}.jsonl", std::process::id()));
+        let other = dir.join(format!("analogs_reload_{}_new.jsonl", std::process::id()));
+        let (path, other) = (path.to_str().unwrap(), other.to_str().unwrap());
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(other);
+        let mut b = AnalogBook::load(path);
+        assert!(!b.maybe_reload(), "no file yet");
+        b.record_window("OURS", &[[1.0; 7]], true);
+        assert!(!b.maybe_reload(), "our own write");
+
+        let mut replacement = AnalogBook::load(other);
+        replacement.record_window("THEIRS", &[[0.0; 7], [2.0; 7]], false);
+        let later = b.last_mtime.unwrap() + std::time::Duration::from_secs(5);
+        std::fs::File::options().write(true).open(other).unwrap().set_modified(later).unwrap();
+        std::fs::rename(other, path).unwrap();
+        assert!(b.maybe_reload());
+        assert_eq!((b.len(), b.unique_windows()), (2, 1));
+        assert!(b.points.iter().all(|p| p.ticker == "THEIRS" && !p.up));
+        assert!(!b.maybe_reload());
         let _ = std::fs::remove_file(path);
     }
 }

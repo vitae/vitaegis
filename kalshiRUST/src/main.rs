@@ -3607,6 +3607,12 @@ async fn run_window(
     let mut last_eval = Instant::now().checked_sub(EVAL_MIN_GAP).unwrap_or_else(Instant::now);
     let mut eval_owed = false;
     let mut last_msg = Instant::now();
+    {
+        let mut analog_book = ctx.analog.lock().unwrap();
+        if analog_book.maybe_reload() {
+            println!("[ANALOG] {} | book reloaded from {}: points {} windows {}", ticker, ANALOG_FILE, analog_book.len(), analog_book.unique_windows());
+        }
+    }
 
     loop {
         if last_msg.elapsed() > KALSHI_WS_SILENCE {
