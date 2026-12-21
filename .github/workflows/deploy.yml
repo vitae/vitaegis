@@ -45,6 +45,19 @@ jobs:
       - name: Copy to the server
         run: scp -i ~/.ssh/id_rsa /tmp/kalshirust.tar.gz "$REMOTE_USER@$HOST:/tmp/kalshirust.tar.gz"
 
+      - name: Sync research scripts (tuner.py, learn loop)
+        run: |
+          tar --exclude=__pycache__ --exclude='*.jsonl' --exclude='*.csv' --exclude=data -czf /tmp/research.tar.gz -C kalshiRUST research
+          scp -i ~/.ssh/id_rsa /tmp/research.tar.gz "$REMOTE_USER@$HOST:/tmp/research.tar.gz"
+          ssh -i ~/.ssh/id_rsa "$REMOTE_USER@$HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          cd /opt/kalshirust
+          mkdir -p backups/research-$(date +%Y%m%d-%H%M)
+          cp -a research/. backups/research-$(date +%Y%m%d-%H%M)/ 2>/dev/null || true
+          tar -xzf /tmp/research.tar.gz
+          rm -f /tmp/research.tar.gz
+          REMOTE
+
       # The live service is kalshi-bot, running /opt/kalshirust. Tests must pass before any restart,
       # and a restart waits until it is not inside a window's last 2 minutes. Repository logs are
       # public, so nothing here prints the bot's settings or journal.
