@@ -175,3 +175,6 @@ test-results/
 *.key
 *.pem
 __pycache__/
+
+# Gemini helper output
+kalshiRUST/SYNC/
