@@ -21,7 +21,8 @@ const NODES: Node[] = [
   { id: 'tailscale', x: 470, y: 470, w: 260, h: 150, color: '#0080ff', title: 'TAILSCALE MESH', sub: 'Private encrypted tunnel', lines: ['PC to both servers over SSH', 'No public ports needed'] },
   { id: 'vercel', x: 470, y: 760, w: 260, h: 150, color: '#ffffff', title: 'VERCEL', sub: 'vitaegis.com, Next.js', lines: ['/kalshirust is your HUD', 'Deploys from main on every merge'] },
   { id: 'bot', x: 850, y: 40, w: 340, h: 345, color: '#00ff00', title: 'BOT SERVER', sub: 'AWS Lightsail, kalshi_btc_bot', lines: ['1  Ingest exchange feeds, every tick', '2  100 ms loop in Rust checks every rule', '3  Models the strike, stake and edge', '4  Places and manages Kalshi orders', '5  Logs 1 s ticks and every trade', 'Live and paper accounts side by side'] },
-  { id: 'hermes', x: 850, y: 490, w: 340, h: 200, color: '#ffff00', title: 'HERMES SERVER', sub: 'Separate server from the bot', lines: ['Reviews every losing trade', 'Optimization report 6 AM and 6 PM HST', 'Sends the report to Signal', 'Reads and writes Supabase'] },
+  { id: 'hermes', x: 850, y: 490, w: 340, h: 215, color: '#ffff00', title: 'HERMES SERVER', sub: 'Separate server from the bot', lines: ['Reviews every losing trade', 'Optimization report 6 AM and 6 PM HST', 'Sends the report to Signal', 'Reads trades from Supabase', 'Reaches the bot by SSH, paper skips only'] },
+  { id: 'signal', x: 850, y: 750, w: 340, h: 70, color: '#00ffff', title: 'SIGNAL', sub: 'Reports land on your phone', lines: [] },
   { id: 'feeds', x: 1280, y: 40, w: 290, h: 210, color: '#00ffff', title: 'PRICE FEEDS', sub: 'Live Bitcoin data', lines: ['Coinbase  trades and order book', 'Kraken  Bitstamp  Gemini', 'Hyperliquid futures', 'Buy and sell flow, every second'] },
   { id: 'kalshi', x: 1280, y: 285, w: 290, h: 110, color: '#ffffff', title: 'KALSHI API', sub: 'KXBTC15M, 15-minute Bitcoin', lines: ['Strike, order book, orders, fills'] },
   { id: 'supabase', x: 1280, y: 440, w: 290, h: 250, color: '#00ff00', title: 'SUPABASE', sub: 'Postgres and Realtime', lines: ['kalshirust_ticks_1s', 'kalshirust_events', 'market_windows  trade_executions', 'Realtime broadcast to the HUD'] },
@@ -39,8 +40,10 @@ const FLOWS: Flow[] = [
   { id: 'f7', d: 'M730 105 L800 105 L800 835 L730 835', color: '#ffffff', label: 'Merge to main deploys', lx: 806, ly: 800 },
   { id: 'f8', d: 'M1280 145 L1190 145', color: '#00ffff', label: 'Streams', lx: 1235, ly: 134 },
   { id: 'f9', d: 'M1190 340 L1280 340', color: '#ffffff', bi: true, label: 'Orders', lx: 1235, ly: 328 },
-  { id: 'f10', d: 'M1190 360 L1235 360 L1235 520 L1280 520', color: '#00ff00', label: '1 s ticks, trades', lx: 1235, ly: 450 },
+  { id: 'f10', d: 'M1190 360 L1235 360 L1235 520 L1280 520', color: '#00ff00', label: '1 s ticks, trades', lx: 1235, ly: 560 },
   { id: 'f11', d: 'M1190 620 L1280 620', color: '#ffff00', bi: true, label: 'Reviews', lx: 1235, ly: 608 },
+  { id: 'f14', d: 'M1020 705 L1020 750', color: '#ffff00', label: 'Reports', lx: 1032, ly: 733 },
+  { id: 'f15', d: 'M1020 490 L1020 385', color: '#ffff00', bi: true, label: 'ssh: losses, skips', lx: 1032, ly: 445 },
   { id: 'f12', d: 'M1425 690 L1425 860 L730 860', color: '#00ff00', label: 'Realtime to the HUD', lx: 1000, ly: 850 },
   { id: 'f13', d: 'M730 135 L765 135 L765 240 L850 240', color: '#808080', dead: true, label: 'Deploy job: off', lx: 772, ly: 262 },
 ];
@@ -158,7 +161,7 @@ export default function SystemMap() {
         </div>
         <div className={s.card}>
           <h3 style={{ color: '#ffff00' }}>HERMES IS SEPARATE</h3>
-          <p>Hermes runs on its own server, apart from the bot. It studies losing trades, writes the twice-daily optimization report, and sends it to Signal. It reads the bot’s trades from Supabase.</p>
+          <p>Hermes runs on its own server, apart from the bot. It studies losing trades, writes the twice-daily optimization report, and sends it to Signal. It reads trades from Supabase, reaches the bot over SSH for losses and paper skips, and sends reports to Signal.</p>
         </div>
         <div className={s.card}>
           <h3 style={{ color: '#ffffff' }}>THE CHART</h3>
