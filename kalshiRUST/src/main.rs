@@ -209,9 +209,15 @@ fn forecast_p_up(spot: f64, strike: f64, secs_left: f64, sigma_short: f64, sigma
 }
 /// Dec 21, owner: the final minute settles on the average of 60 one-second BRTI prints, so a late spike moves it only 1/60 a
 /// second. The tracker keeps the first print of each of the last 60 seconds and projects the settlement as those prints plus the
-/// current price for the seconds still to come; a late entry must sit MIN_STRIKE_CUSHION_USD or more on its side of the strike
+/// current price for the seconds still to come; a late entry must sit MIN_STRIKE_CUSHION_USD (default $10) or more on its side of the strike
 /// on that projection (inside the last 90 s). The paper rule "final" is exempt: it buys exactly when the projection is near the strike.
-const MIN_STRIKE_CUSHION_USD: f64 = 10.0;
+const DEFAULT_MIN_STRIKE_CUSHION_USD: f64 = 10.0;
+fn parse_min_strike_cushion_usd(raw: Option<&str>) -> f64 {
+    raw.and_then(|v| v.trim().parse::<f64>().ok()).filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(DEFAULT_MIN_STRIKE_CUSHION_USD)
+}
+fn load_min_strike_cushion_usd() -> f64 {
+    parse_min_strike_cushion_usd(std::env::var("MIN_STRIKE_CUSHION_USD").ok().as_deref())
+}
 #[derive(Debug)]
 struct FinalMinuteBrtiTracker {
     samples: [Option<f64>; 60],
@@ -2817,6 +2823,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     dotenvy::from_filename(".env.local").ok();
     env_logger::init();
     println!("[+] KALSHIRUST starting: Kalshi 15m BTC engine + market sniper");
+    let min_strike_cushion_usd = load_min_strike_cushion_usd();
+    println!("[+] late-window strike cushion guard: ${:.2} (MIN_STRIKE_CUSHION_USD)", min_strike_cushion_usd);
 
     let env_type = env::var("KALSHI_ENVIRONMENT").unwrap_or_else(|_| "demo".to_string());
     let (rest_base, ws_host): (&'static str, &'static str) = if env_type == "production" {
@@ -3310,7 +3318,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         println!("[STOP] Daily loss limit ${:.0} reached (${:+.2} realized today). No new live trades until 00:00 UTC.", ctx.daily_loss_limit, b.stop_pnl_today());
                     }
                 }
-                if let Err(e) = run_window(&ctx, ticker, strike, close_ts, &mut spot_rx).await {
+                if let Err(e) = run_window(&ctx, ticker, strike, close_ts, &mut spot_rx, min_strike_cushion_usd).await {
                     eprintln!("[!] WebSocket stream error: {}. Reconnecting in 3s...", e);
                     if let Some(s) = &ctx.supa {
                         s.event(json!({ "kind": "error", "mode": ctx.mode_label(), "live": ctx.is_live(), "message": format!("ws: {}", e) }));
@@ -3520,6 +3528,7 @@ async fn run_window(
     strike: f64,
     close_ts: i64,
     spot_rx: &mut tokio::sync::watch::Receiver<f64>,
+    min_strike_cushion_usd: f64,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let ws_url = format!("wss://{}/trade-api/ws/v2", ctx.ws_host);
     let timestamp = chrono::Utc::now().timestamp_millis().to_string();
@@ -4010,8 +4019,8 @@ async fn run_window(
             let sure = sure_hit.map(|(side, price, _)| (side, price, format!("BTC {:.1}+ sigmas past the strike{}", SURE_MIN_Z, if price >= SURE_TOP_MIN_PRICE - 1e-9 { " on the larger of the hour and 15-minute volatility" } else { "" })));
             for (rule, hit) in [("pullback", pullback), ("late", late), ("sure", sure)] {
                 let Some((side, price, why)) = hit else { continue };
-                if rem <= 90.0 && !brti_tracker.passes_cushion_guard(side, eval_spot, strike, rem, MIN_STRIKE_CUSHION_USD) {
-                    log::debug!("{} | {} {} @ {:.0}c skipped: under ${:.0} past the strike on the projected settlement with {:.0}s left", ticker, rule, side.as_str(), price * 100.0, MIN_STRIKE_CUSHION_USD, rem);
+                if rem <= 90.0 && !brti_tracker.passes_cushion_guard(side, eval_spot, strike, rem, min_strike_cushion_usd) {
+                    log::debug!("{} | {} {} @ {:.0}c skipped: under ${:.2} past the strike on the projected settlement with {:.0}s left", ticker, rule, side.as_str(), price * 100.0, min_strike_cushion_usd, rem);
                     continue;
                 }
                 let p_yes = match rule { "pullback" => p_pull, "sure" => p_sure, _ => p_yes };
@@ -4548,10 +4557,10 @@ async fn run_window(
                         println!("[FALLING] {} | {} @ {:.1}c has a falling price, no trade", ticker, edge.side.as_str().to_uppercase(), edge.price * 100.0);
                         falling_logged = true;
                     }
-                    let cushion_ok = rem > 90.0 || brti_tracker.passes_cushion_guard(edge.side, eval_spot, strike, rem, MIN_STRIKE_CUSHION_USD);
+                    let cushion_ok = rem > 90.0 || brti_tracker.passes_cushion_guard(edge.side, eval_spot, strike, rem, min_strike_cushion_usd);
                     if settle_ok && analytics_ok && !falling && !cushion_ok && !cushion_told {
                         cushion_told = true;
-                        log::debug!("{} | settle {} @ {:.0}c skipped: under ${:.0} past the strike on the projected settlement with {:.0}s left", ticker, edge.side.as_str(), edge.price * 100.0, MIN_STRIKE_CUSHION_USD, rem);
+                        log::debug!("{} | settle {} @ {:.0}c skipped: under ${:.2} past the strike on the projected settlement with {:.0}s left", ticker, edge.side.as_str(), edge.price * 100.0, min_strike_cushion_usd, rem);
                     }
                     if settle_ok && analytics_ok && !falling && cushion_ok {
                         let count = (dollars / edge.price).floor() as u32;
@@ -6164,6 +6173,13 @@ mod tests {
         let pf = forecast_p_up(50_100.0, 50_000.0, 500.0, 0.0001, 0.0001).unwrap();
         assert!(pf > 0.5 && pf < 1.0 && forecast_p_up(50_000.0, 50_000.0, 500.0, 0.0001, 0.0001).map_or(false, |p| (p - 0.5).abs() < 1e-9));
         assert!(forecast_p_up(49_900.0, 50_000.0, 500.0, 0.0001, 0.0001).unwrap() < 0.5 && forecast_p_up(50_000.0, 50_000.0, 0.0, 0.0001, 0.0001).is_none());
+        assert_eq!(parse_min_strike_cushion_usd(None), 10.0);
+        assert_eq!(parse_min_strike_cushion_usd(Some("")), 10.0);
+        assert_eq!(parse_min_strike_cushion_usd(Some("15.5")), 15.5);
+        assert_eq!(parse_min_strike_cushion_usd(Some(" 0 ")), 0.0);
+        for bad in ["-5", "abc", "NaN", "inf"] {
+            assert_eq!(parse_min_strike_cushion_usd(Some(bad)), 10.0, "{}", bad);
+        }
         let mut tr = FinalMinuteBrtiTracker::new();
         for sl in [59.9, 59.5, 59.1] {
             tr.update(sl, 100_000.0 + sl);
