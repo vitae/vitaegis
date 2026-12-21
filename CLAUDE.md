@@ -79,3 +79,6 @@ When asked to "tell Gemini ..." (text or Nano Banana images), run
 `powershell -NoProfile -File C:\VITAEGIS\kalshiRUST\SYNC\ask-gemini.ps1 -Mode image|text -Prompt "..."`
 (source: `scripts/ask-gemini.ps1`). It prints the saved file paths in `kalshiRUST/SYNC/` (gitignored). The key is in
 `%USERPROFILE%\.vitaegis\gemini.env`; never print or commit it. It is request-and-reply, not a live chat.
+
+When Gemini needs Claude, it runs `powershell -NoProfile -File C:\VITAEGIS\kalshiRUST\SYNC\ask-claude.ps1 -Prompt "..."`
+(source: `scripts/ask-claude.ps1`); the reply lands in `kalshiRUST/SYNC/claude-*.md`. It runs `claude -p` with default permissions, so it cannot edit files or run commands without approval.
