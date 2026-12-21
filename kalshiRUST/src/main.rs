@@ -1418,7 +1418,8 @@ fn sharp_entry(moved: f64, yes_bid: f64, yes_ask: f64) -> Option<models::Edge> {
 /// Replay of every window Nov 2 to Dec 20 (status heartbeats, 182 trades after the near-strike skip): 54% won at 29c,
 /// +22c a contract after fees, positive in each of four periods. Not in REAL_RULES.
 const REVERSAL_MIN_PRICE: f64 = 0.10;
-const REVERSAL_MAX_PRICE: f64 = 0.40;
+/// Dec 21 18:46 UTC (owner chose "Buy only under 20c"): 40c became 19c. Since Dec 20 under 20c won 3 of 9 for +$1,085; 20-39c won 3 of 28 for -$1,884.
+const REVERSAL_MAX_PRICE: f64 = 0.19;
 const REVERSAL_MIN_RISE: f64 = 0.08;
 const REVERSAL_MAX_SPREAD: f64 = 0.02;
 const REVERSAL_MIN_SECS_LEFT: f64 = 60.0;
@@ -6245,12 +6246,13 @@ mod tests {
 
     #[test]
     fn the_reversal_rule_buys_a_cheap_side_that_just_rose() {
-        assert!(reversal_entry(0.30, 0.31, 0.20, 0.21).is_some(), "YES 21c to 31c");
-        assert!(reversal_entry(0.69, 0.70, 0.79, 0.80).map_or(false, |e| e.side == Side::No), "NO 31c up from 21c");
-        assert!(reversal_entry(0.30, 0.31, 0.25, 0.26).is_none(), "only 5c up");
-        assert!(reversal_entry(0.45, 0.46, 0.35, 0.36).is_none(), "46c is above the band");
+        assert!(reversal_entry(0.14, 0.15, 0.06, 0.07).is_some(), "YES 7c to 15c");
+        assert!(reversal_entry(0.85, 0.86, 0.93, 0.94).map_or(false, |e| e.side == Side::No), "NO 15c up from 7c");
+        assert!(reversal_entry(0.14, 0.15, 0.10, 0.11).is_none(), "only 4c up");
+        assert!(reversal_entry(0.29, 0.30, 0.20, 0.21).is_none(), "30c is above the band");
+        assert!(reversal_entry(0.19, 0.20, 0.10, 0.11).is_none(), "20c is above the band");
         assert!(reversal_entry(0.05, 0.06, 0.01, 0.02).is_none(), "6c is below the band");
-        assert!(reversal_entry(0.27, 0.31, 0.20, 0.21).is_none(), "4c spread");
+        assert!(reversal_entry(0.11, 0.15, 0.06, 0.07).is_none(), "4c spread");
     }
 
     #[test]

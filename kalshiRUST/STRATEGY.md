@@ -1510,3 +1510,4 @@ Owner: "add the timing of the last 45 seconds rule". Re-applied the Dec 12 rule 
 the settlement engine projects when it asks 90c or less, the projection is $2+ past the strike and the engine's chance beats the
 ask and fee by 5c, once a window, paper only. Dec 10-12 evidence: in 21 windows settling within $10 of the strike its side won
 90% at 30-45 s and 100% at 10 s against the market favourite's 81% (thin; it never traded Dec 12-13). Real money needs the owner's OK.
+- Dec 21 18:46 UTC, owner card "Buy only under 20c": paper reversal REVERSAL_MAX_PRICE 0.40 -> 0.19 (10-19c only). Since Dec 20: under 20c 3 of 9 +$1,085; 20-39c 3 of 28 -$1,884. Paper only; needs a restart.
