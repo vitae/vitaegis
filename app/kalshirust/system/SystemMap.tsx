@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import s from './system.module.css';
+import { NODE_INFO, TASKS_SOURCE, TASKS_UPDATED } from './tasks';
 
 type Node = {
   id: string;
@@ -168,6 +169,27 @@ export default function SystemMap() {
           <p>The live chart is your own HUD at vitaegis.com/kalshirust, built on Supabase Realtime. It is not TradingView.</p>
         </div>
       </div>
+
+      <section className={s.detail} aria-label="What each part does">
+        <h2 className={s.detailTitle}>WHAT EACH PART DOES, AND WHAT WOULD MAKE IT MORE PROFITABLE</h2>
+        <p className={s.sub}>
+          Profit tasks updated {TASKS_UPDATED}. {TASKS_SOURCE}
+        </p>
+        <div className={s.detailGrid}>
+          {NODE_INFO.map((n) => (
+            <article key={n.id} className={s.card} style={{ borderColor: n.color }}>
+              <h3 style={{ color: n.color }}>{n.name}</h3>
+              <p>{n.does}</p>
+              <h4 className={s.tasksHead}>PROFIT TASKS</h4>
+              <ul className={s.tasks}>
+                {n.tasks.map((x) => (
+                  <li key={x}>{x}</li>
+                ))}
+              </ul>
+            </article>
+          ))}
+        </div>
+      </section>
     </main>
   );
 }
