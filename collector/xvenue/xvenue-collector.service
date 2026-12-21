@@ -1,0 +1,15 @@
+[Unit]
+Description=xvenue collector (Binance, Bybit, OKX, Polymarket to Supabase)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/etc/xvenue.env
+WorkingDirectory=/home/ubuntu/vitaegis/collector/xvenue
+ExecStart=/usr/bin/python3 collector.py
+Restart=always
+RestartSec=5
+User=ubuntu
+
+[Install]
+WantedBy=multi-user.target
