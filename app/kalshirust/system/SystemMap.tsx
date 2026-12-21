@@ -1,4 +1,6 @@
 import Link from 'next/link';
+import { supabaseAdmin } from '@/lib/supabase';
+import { cleanSystemTasks } from '@/lib/kalshirust-system-tasks';
 import s from './system.module.css';
 import { NODE_INFO, TASKS_SOURCE, TASKS_UPDATED } from './tasks';
 
@@ -75,7 +77,19 @@ function Dots({ f }: { f: Flow }) {
   return <>{dots}</>;
 }
 
-export default function SystemMap() {
+async function hermesTasks(): Promise<{ tasks: Record<string, string[]>; updatedAt: string | null }> {
+  try {
+    const db = supabaseAdmin();
+    if (!db) return { tasks: {}, updatedAt: null };
+    const { data } = await db.from('kalshirust_system_tasks').select('tasks, updated_at').eq('id', 1).maybeSingle();
+    return { tasks: cleanSystemTasks(data?.tasks), updatedAt: data?.updated_at ?? null };
+  } catch {
+    return { tasks: {}, updatedAt: null };
+  }
+}
+
+export default async function SystemMap() {
+  const hermes = await hermesTasks();
   return (
     <main className={s.page}>
       <div className={s.head}>
@@ -173,7 +187,7 @@ export default function SystemMap() {
       <section className={s.detail} aria-label="What each part does">
         <h2 className={s.detailTitle}>WHAT EACH PART DOES, AND WHAT WOULD MAKE IT MORE PROFITABLE</h2>
         <p className={s.sub}>
-          Profit tasks updated {TASKS_UPDATED}. {TASKS_SOURCE}
+          {hermes.updatedAt ? `Tasks refreshed by Hermes on ${new Date(hermes.updatedAt).toLocaleDateString('en-US', { timeZone: 'Pacific/Honolulu', dateStyle: 'medium' })}. Nodes Hermes has not covered show the starter list.` : `Starter tasks, ${TASKS_UPDATED}. ${TASKS_SOURCE}`}
         </p>
         <div className={s.detailGrid}>
           {NODE_INFO.map((n) => (
@@ -182,7 +196,7 @@ export default function SystemMap() {
               <p>{n.does}</p>
               <h4 className={s.tasksHead}>PROFIT TASKS</h4>
               <ul className={s.tasks}>
-                {n.tasks.map((x) => (
+                {(hermes.tasks[n.id] ?? n.tasks).map((x) => (
                   <li key={x}>{x}</li>
                 ))}
               </ul>
