@@ -1501,3 +1501,5 @@ fitted on the same data. Paper only, one buy a window, same paper skips as every
 - Dec 20 21:36 UTC, owner: "restart bot" + "clear hud and restart": restart 21:45 UTC with the paper-only forecast rule (644e341) and the other merged paper trials; SIM_START_TS / PAPER_START / shown_since 21:45 UTC. Real stakes and rules unchanged.
 - Dec 21 01:48 UTC, owner: "remove the final 60 seconds rule and remove early reversal rule" + "restart it and go live and reset the HUD": settle back to logging only (no real or paper trades), early_rev removed; restart 02:00 UTC; SIM_START_TS / PAPER_START / shown_since 02:00 UTC. Other real rules unchanged.
 - Dec 21 02:03 UTC, owner: two paper-only rules added: "squeeze" (quiet market at the strike breaking out, assumed edge 8c) and "analog" (k-NN over past windows, needs 25 windows, fills analogs.jsonl). View kalshirust_margin_gaps ranks both sides by price band and flow. Real rules unchanged.
+
+- Dec 21 02:18 UTC, owner: "keep the bot on paper at $100 bets", "reset the hud", "restart the bot". LIVE_TRADING=false by systemd drop-in kalshi-bot.service.d/paper.conf; paper account and HUD count from 02:30 UTC.
