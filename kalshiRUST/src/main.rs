@@ -1190,9 +1190,9 @@ const SIM_STAKE_DOLLARS: f64 = 100.0;
 /// Analog matcher paper record Dec 21 (42 bets, one day): under 40c 9 of 18 +32%, 40-59c -15%, 60-79c -3%. Only the cheap band is kept; paper only until 100 bets at 70%.
 const ANALOG_MAX_PRICE: f64 = 0.40;
 /// Double Down (owner Dec 21 23:33 UTC): paper only. After the window's first paper buy, buy the held side again whenever its price is 4c or more
-/// under the lowest buy so far, at most 3 times a window, 30 s apart, 60 s or more before the close. Replay (151 windows Dec 10-21, held side at 22c
+/// under the lowest buy so far, no cap on the count (owner Dec 21 23:50 UTC; each buy must be 4c under the last low), 30 s apart, 60 s or more before the close. Replay (151 windows Dec 10-21, held side at 22c
 /// or less): 26 won (17%) at 20.5c, -7.6c a contract Dec 10-15 and -0.7c Dec 16-21, so it is a paper trial to prove itself over about 50 bets.
-const DOUBLE_DOWN_MAX_BUYS: u32 = 3;
+const DOUBLE_DOWN_MAX_BUYS: u32 = u32::MAX;
 const DOUBLE_DOWN_GAP_SECS: i64 = 30;
 const DOUBLE_DOWN_MIN_SECS: f64 = 60.0;
 const DOUBLE_DOWN_MIN_DROP: f64 = 0.04;
