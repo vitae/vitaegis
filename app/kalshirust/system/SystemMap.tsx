@@ -17,7 +17,7 @@ const NODES: Node[] = [
   { id: 'gemini', x: 40, y: 40, w: 300, h: 150, color: '#ff8000', title: 'GEMINI', sub: 'Strategy and prompt drafting', lines: ['Rule ideas and research prompts', 'Handed to Claude Code by you'] },
   { id: 'claude', x: 40, y: 290, w: 300, h: 150, color: '#ff00ff', title: 'CLAUDE CODE', sub: 'Builds and edits the code', lines: ['MCP: Supabase, Vercel, GitHub', 'Reads and writes the repo'] },
   { id: 'pc', x: 40, y: 530, w: 300, h: 220, color: '#ffffff', title: 'YOUR WINDOWS PC', sub: 'C:\\VITAEGIS\\kalshiRUST', lines: ['git, PowerShell, Rust toolchain', 'CLAUDE.md project rules', 'Runs deploys and restarts over SSH', 'Source of truth for the bot code'] },
-  { id: 'github', x: 470, y: 40, w: 260, h: 130, color: '#ffffff', title: 'GITHUB', sub: 'vitae/vitaegis', lines: ['main branch is the code of record', 'VPS deploy job: not running'] },
+  { id: 'github', x: 470, y: 40, w: 260, h: 130, color: '#ffffff', title: 'GITHUB', sub: 'vitae/vitaegis', lines: ['main branch is the code of record', 'VPS deploy job: on (tests, then restart)'] },
   { id: 'tailscale', x: 470, y: 470, w: 260, h: 150, color: '#0080ff', title: 'TAILSCALE MESH', sub: 'Private encrypted tunnel', lines: ['PC to both servers over SSH', 'No public ports needed'] },
   { id: 'vercel', x: 470, y: 760, w: 260, h: 150, color: '#ffffff', title: 'VERCEL', sub: 'vitaegis.com, Next.js', lines: ['/kalshirust is your HUD', 'Deploys from main on every merge'] },
   { id: 'bot', x: 850, y: 40, w: 340, h: 345, color: '#00ff00', title: 'BOT SERVER', sub: 'AWS Lightsail, kalshi_btc_bot', lines: ['1  Ingest exchange feeds, every tick', '2  100 ms loop in Rust checks every rule', '3  Models the strike, stake and edge', '4  Places and manages Kalshi orders', '5  Logs 1 s ticks and every trade', 'Live and paper accounts side by side'] },
@@ -45,7 +45,7 @@ const FLOWS: Flow[] = [
   { id: 'f14', d: 'M1020 705 L1020 750', color: '#ffff00', label: 'Reports', lx: 1032, ly: 733 },
   { id: 'f15', d: 'M1020 490 L1020 385', color: '#ffff00', bi: true, label: 'ssh: losses, skips', lx: 1032, ly: 445 },
   { id: 'f12', d: 'M1425 690 L1425 860 L730 860', color: '#00ff00', label: 'Realtime to the HUD', lx: 1000, ly: 850 },
-  { id: 'f13', d: 'M730 135 L765 135 L765 240 L850 240', color: '#808080', dead: true, label: 'Deploy job: off', lx: 772, ly: 262 },
+  { id: 'f13', d: 'M730 135 L765 135 L765 240 L850 240', color: '#00ff00', label: 'Deploy job: on', lx: 772, ly: 262 },
 ];
 
 function Dots({ f }: { f: Flow }) {
@@ -157,7 +157,7 @@ export default function SystemMap() {
         </div>
         <div className={s.card}>
           <h3 style={{ color: '#0080ff' }}>HOW CODE SHIPS</h3>
-          <p>You and Claude Code edit on the PC. Merging to main on GitHub deploys the HUD on Vercel. Bot and Hermes updates go from the PC over SSH on Tailscale, because the GitHub deploy job is not running.</p>
+          <p>You and Claude Code edit on the PC. Merging to main on GitHub deploys the HUD on Vercel. Bot and Hermes updates go from the PC over SSH on Tailscale, and the GitHub deploy job (tests, build, restart outside a window's last 2 minutes) also pushes kalshiRUST changes from main.</p>
         </div>
         <div className={s.card}>
           <h3 style={{ color: '#ffff00' }}>HERMES IS SEPARATE</h3>

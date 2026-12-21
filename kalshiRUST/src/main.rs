@@ -14,7 +14,7 @@ use tokio_tungstenite::{connect_async, tungstenite::protocol::Message};
 use analytics::{ExecutionSignal, KalshiBookTop, KxBtc15mEngine};
 use models::{best_edge, clamp_binding, clamp_prob, prob_above, taker_fee, tradable_price, v2_fill_cost, v2_order_terms, Side};
 use paper::{Trade, TradeBook};
-use kalshi_btc_bot::{analog, combo, ext, gold, learn, maker_loop, online, reconcile, topup, ufc, watch};
+use kalshi_btc_bot::{analog, breaker, combo, ext, fairvalue, replay, gold, learn, maker_loop, online, reconcile, topup, ufc, watch};
 use scanner::ScanConfig;
 use std::collections::VecDeque;
 use supa::Supa;
@@ -1747,11 +1747,16 @@ fn real_stake(trades: &[paper::Trade], tag: &str, balance: f64, p_side: f64, pri
     let rec = live_results(trades, tag);
     let prior = REAL_PRIOR_RECORD.iter().find(|(r, _)| *r == tag).map_or((0, 0), |(_, p)| *p);
     let p = guard::sizing_p(p_side, (rec.iter().filter(|w| **w).count(), rec.len()), prior);
-    guard::stake(balance, p, price, &guard::DEFAULT_SIZING)
+    let mult = env::var("KELLY_MULT").ok().and_then(|v| v.parse::<f64>().ok()).map_or(guard::DEFAULT_SIZING.kelly_mult, |m| m.clamp(0.1, 0.25));
+    guard::stake(balance, p, price, &guard::Sizing { kelly_mult: mult, ..guard::DEFAULT_SIZING })
 }
 
 /// Unix ms of the newest Coinbase price, for the feed check.
 static SPOT_AT_MS: AtomicI64 = AtomicI64::new(0);
+/// Receipt times (unix ms) of the newest Kalshi WebSocket message and the newest good BRTI history poll, for the
+/// stale-feed breaker.
+static KALSHI_WS_RX_MS: AtomicI64 = AtomicI64::new(0);
+static BRTI_RX_MS: AtomicI64 = AtomicI64::new(0);
 
 /// Cross-venue order flow pointing against `side`: the reason a buy should wait, or None. Missing fields never block.
 fn microstructure_hostile(f: &serde_json::Value, side: Side) -> Option<String> {
@@ -1804,8 +1809,58 @@ fn squeeze_breakout_signal(yes_bid: f64, yes_ask: f64, secs_left: f64, z: Option
 }
 
 /// Every check a real order must pass before it is sent, or the reason it may not go.
+/// Stale-feed breaker: every 250 ms reads how old the Coinbase/BRTI proxy, the Kalshi WebSocket and the BRTI history
+/// poll are, trips on any lag over BREAKER_MAX_STALE_MS (default 1500) or fewer than 2 healthy spot exchanges, and
+/// clears after 3 clean seconds. A trip is always logged and shown in the status features; it blocks real entries only
+/// when BREAKER_ENFORCE=true. The Kalshi book is only judged while a window is open.
+fn spawn_breaker_monitor(ctx: Arc<Ctx>) {
+    tokio::spawn(async move {
+        let cfg = breaker::config_from_env();
+        let mut tick = tokio::time::interval(Duration::from_millis(250));
+        loop {
+            tick.tick().await;
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            let age = |at: i64| (at > 0).then(|| now_ms - at);
+            let proxy = kalshi_btc_bot::spotfeeds::board().proxy(now_ms, &fairvalue::ProxyLimits { max_age_ms: cfg.max_stale_ms, ..fairvalue::DEFAULT_PROXY_LIMITS });
+            let proxy_age = kalshi_btc_bot::spotfeeds::board().snapshots(now_ms).iter().filter(|e| proxy.as_ref().map_or(false, |p| p.used.contains(&e.name))).map(|e| e.age_ms).min();
+            let window_open = ctx.quote.lock().unwrap().as_ref().map_or(false, |q| q.close_ts > now_ms / 1000);
+            let readings = breaker::Readings {
+                proxy_age_ms: proxy_age,
+                kalshi_book_age_ms: if window_open { age(KALSHI_WS_RX_MS.load(Ordering::Relaxed)) } else { Some(0) },
+                brti_age_ms: age(BRTI_RX_MS.load(Ordering::Relaxed)),
+                healthy_exchanges: proxy.as_ref().map_or(0, |p| p.used.len()),
+            };
+            let change = breaker::global().lock().unwrap().check(now_ms, &readings, &cfg);
+            match change {
+                breaker::Change::Tripped(why) => {
+                    println!("[BREAKER] tripped: {} ({})", why, if breaker::enforcing() { "real entries paused" } else { "shadow: BREAKER_ENFORCE is off, nothing paused" });
+                    if let Some(s) = &ctx.supa {
+                        s.event(json!({ "kind": "status", "source": "bot", "mode": ctx.mode_label(), "live": ctx.is_live(), "message": format!("breaker tripped: {}", why) }));
+                    }
+                }
+                breaker::Change::Cleared => println!("[BREAKER] cleared after {} ms of healthy feeds", cfg.recovery_ms),
+                breaker::Change::None => {}
+            }
+        }
+    });
+}
+
 fn real_entry_problem(ctx: &Ctx, ticker: &str, tag: &str, strike: f64, close_ts: i64, spot: f64, side: Side, _trades: &[paper::Trade]) -> Option<String> {
     let now = chrono::Utc::now().timestamp();
+    if breaker::enforcing() {
+        if let Some(why) = breaker::tripped_reason() {
+            return Some(format!("stale-feed breaker: {}", why));
+        }
+    }
+    let bcfg = breaker::config_from_env();
+    if bcfg.max_window_loss_usd > 0.0 || bcfg.max_daily_loss_usd > 0.0 {
+        let day_start = now - now.rem_euclid(86_400);
+        let at_risk: f64 = _trades.iter().filter(|t| t.live() && t.ticker == ticker).map(|t| t.cost + t.fee).sum();
+        let daily: f64 = _trades.iter().filter(|t| t.live() && t.placed_ts >= day_start).filter_map(|t| t.pnl).sum();
+        if let Some(why) = breaker::loss_cap_problem(at_risk, 0.0, daily, &bcfg) {
+            return Some(why);
+        }
+    }
     if let Some((_, title)) = ext::high_news_between(close_ts - 900 - NEWS_SKIP_BEFORE_SECS, close_ts) {
         return Some(format!("high-impact US news in window: {}", title));
     }
@@ -3007,6 +3062,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("[LEARN] up/down model: {}", ctx.learner.lock().unwrap().summary());
     ext::spawn();
+    spawn_breaker_monitor(ctx.clone());
 
     // One row per second of every feed into kalshirust_ticks_1s, sent in 30 s batches, kept TICKS_KEEP_DAYS; no rule
     // reads it.
@@ -3116,6 +3172,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 tick.tick().await;
                 match settle::poll(&c.client, &c.brti).await {
                     Ok(()) => {
+                        BRTI_RX_MS.store(chrono::Utc::now().timestamp_millis(), Ordering::Relaxed);
                         if !announced {
                             let b = c.brti.lock().unwrap();
                             println!("[BRTI] feed live: index {:.2} | 60s avg {:.2} | as of {}s ago", b.raw.last().copied().unwrap_or(0.0), b.rolling.last().copied().unwrap_or(0.0),
@@ -3774,6 +3831,8 @@ async fn run_window(
     let mut learn_buys = 0u32;
     let mut final_done = false;
     let mut brti_tracker = FinalMinuteBrtiTracker::new();
+    let mut replay_ewma = fairvalue::Ewma::new(0.97);
+    let mut replay_last = 0i64;
     let mut cushion_told = false;
     let mut learn_best = 0.0_f64;
     let mut learn_side: Option<Side> = None;
@@ -3871,6 +3930,7 @@ async fn run_window(
         let from_feed = tokio::select! {
             msg = read.next() => {
                 last_msg = Instant::now();
+                KALSHI_WS_RX_MS.store(chrono::Utc::now().timestamp_millis(), Ordering::Relaxed);
                 match msg {
                     None => break,
                     Some(Err(e)) => return Err(e.into()),
@@ -3950,6 +4010,32 @@ async fn run_window(
         let rem = (close_ts - now) as f64;
         if rem <= 0.0 {
             break;
+        }
+        if now > replay_last {
+            replay_last = now;
+            if let Some(rp) = replay::global() {
+                let now_ms = chrono::Utc::now().timestamp_millis();
+                let board = kalshi_btc_bot::spotfeeds::board();
+                let proxy = board.proxy(now_ms, &fairvalue::DEFAULT_PROXY_LIMITS);
+                if let Some(p) = &proxy {
+                    replay_ewma.update(now, p.median);
+                }
+                let (known, brti_print) = {
+                    let b = ctx.brti.lock().unwrap();
+                    let n = b.raw.len() as i64;
+                    let known: Vec<f64> = b.raw.iter().enumerate().filter(|(i, _)| { let ts = b.as_of - (n - 1 - *i as i64); ts > close_ts - 60 && ts <= close_ts }).map(|(_, p)| *p).collect();
+                    (known, b.raw.last().copied())
+                };
+                let p_fair = proxy.as_ref().zip(replay_ewma.sigma()).map(|(p, sg)| fairvalue::asian_fair_yes(&known, rem, p.median, sg, strike));
+                let mids: serde_json::Map<String, serde_json::Value> = board.snapshots(now_ms).iter().map(|e| (e.name.to_string(), json!(e.mid))).collect();
+                rp.record("tick", now_ms, json!({
+                    "ticker": ticker, "floor_strike": strike, "secs_left": rem, "exchange_mids": mids,
+                    "proxy": proxy.as_ref().map(|p| p.median), "proxy_n": proxy.as_ref().map(|p| p.used.len()), "brti": brti_print,
+                    "p_fair": p_fair, "p_market": yes_bid.zip(yes_ask).map(|(b, a)| (b + a) / 2.0),
+                    "yes_bid": yes_bid, "yes_ask": yes_ask, "no_bid": yes_ask.map(|a| 1.0 - a), "no_ask": yes_bid.map(|b| 1.0 - b),
+                    "breaker": breaker::tripped_reason(), "dropped": rp.dropped(),
+                }));
+            }
         }
         if let (Some(bid), Some(ask)) = (yes_bid, yes_ask) {
             let spot_now = *spot_rx.borrow();
@@ -4880,6 +4966,9 @@ async fn score_window(ctx: Arc<Ctx>, ticker: String, strike: f64, close_ts: i64,
         if let Some(s) = settled {
             let outcome = if s >= strike { "YES" } else { "NO" };
             println!("[SETTLE CHECK] {} settled {:.2} vs strike {:.2} -> {}", ticker, s, strike, outcome);
+            if let Some(rp) = replay::global() {
+                rp.record("outcome", chrono::Utc::now().timestamp_millis(), json!({ "ticker": ticker, "floor_strike": strike, "settled": s, "yes": s >= strike }));
+            }
             let mut lines = Vec::new();
             for (secs, mean, sd, p, a) in &calib {
                 let z = if *sd > 0.0 { (s - mean) / sd } else { 0.0 };
@@ -4986,7 +5075,13 @@ async fn enter(
             return false;
         }
         let p_side = match edge.side { Side::Yes => p_yes, Side::No => 1.0 - p_yes };
-        real_stake(&b.trades, tag, *ctx.balance.lock().unwrap(), p_side, edge.price)
+        let mut d = real_stake(&b.trades, tag, *ctx.balance.lock().unwrap(), p_side, edge.price);
+        let cap = breaker::config_from_env().max_window_loss_usd;
+        if cap > 0.0 {
+            let at_risk: f64 = b.trades.iter().filter(|t| t.live() && t.ticker == ticker).map(|t| t.cost + t.fee).sum();
+            d = d.min((cap - at_risk).max(0.0));
+        }
+        d
     } else {
         dollars
     };

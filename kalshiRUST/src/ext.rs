@@ -232,6 +232,7 @@ fn on_coinbase(v: &Value) {
                 v[k].as_array().into_iter().flatten().filter_map(|l| Some((cents(&l[0])?, num(&l[1])?))).filter(|(_, q)| *q > 0.0).collect()
             };
             let book = CbBook { bids: side("bids"), asks: side("asks"), at: now() };
+            publish_top("coinbase", &book);
             let mut s = state().lock().unwrap();
             s.book = book;
             s.top = None;
@@ -249,6 +250,7 @@ fn on_coinbase(v: &Value) {
                     }
                 }
             }
+            publish_top("coinbase", &s.book);
             let top = s.book.bids.iter().next_back().zip(s.book.asks.iter().next()).map(|((b, q), (a, aq))| (*b, *q, *a, *aq));
             if let (Some(prev), Some(cur)) = (s.top, top) {
                 let e = ofi_step(prev, cur);
@@ -307,6 +309,15 @@ fn cb_depth(b: &CbBook) -> Option<(f64, f64, [(f64, f64); 3])> {
     Some((mid / 100.0, (ask - bid) as f64 / 100.0, out))
 }
 
+/// Publishes a book's best bid and ask to the lock-free spot board the BRTI proxy reads.
+fn publish_top(name: &str, b: &CbBook) {
+    if let (Some((&bid, _)), Some((&ask, _))) = (b.bids.iter().next_back(), b.asks.iter().next()) {
+        if ask >= bid {
+            crate::spotfeeds::publish(name, bid as f64 / 100.0, ask as f64 / 100.0);
+        }
+    }
+}
+
 fn trim(book: &mut CbBook) {
     while book.bids.len() > OUTSIDE_LEVELS {
         let k = *book.bids.keys().next().unwrap();
@@ -342,6 +353,7 @@ fn on_kraken_book(v: &Value) {
         apply_levels(&side("asks"), &mut book.asks);
         trim(book);
         book.at = now();
+        publish_top("kraken", book);
     }
 }
 
@@ -351,6 +363,7 @@ fn on_bitstamp_book(v: &Value) {
     let side = |k: &str| -> BTreeMap<i64, f64> { d[k].as_array().into_iter().flatten().filter_map(|l| Some((cents(&l[0])?, num(&l[1])?))).filter(|(_, q)| *q > 0.0).collect() };
     let book = CbBook { bids: side("bids"), asks: side("asks"), at: now() };
     if !book.bids.is_empty() && !book.asks.is_empty() {
+        publish_top("bitstamp", &book);
         state().lock().unwrap().books.insert("bitstamp", book);
     }
 }
@@ -363,6 +376,9 @@ fn on_gemini(v: &Value) {
     for e in v["events"].as_array().into_iter().flatten() {
         if let (true, Some(q), Some(maker)) = (e["type"] == "trade", num(&e["amount"]), e["makerSide"].as_str()) {
             push_trade("gemini", now(), maker == "ask", q, num(&e["price"]));
+            if let Some(px) = num(&e["price"]) {
+                crate::spotfeeds::publish("gemini", px, px);
+            }
         }
     }
 }
@@ -516,6 +532,18 @@ pub fn add_features(out: &mut serde_json::Map<String, Value>) {
             out.insert(format!("{}_px", name), json!(v.last_px));
         }
     }
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let snaps = crate::spotfeeds::board().snapshots(now_ms);
+    for e in &snaps {
+        out.insert(format!("{}_mid", e.name), json!(e.mid));
+        out.insert(format!("{}_rx_age_ms", e.name), json!(e.age_ms));
+    }
+    if let Some(p) = crate::spotfeeds::board().proxy(now_ms, &crate::fairvalue::DEFAULT_PROXY_LIMITS) {
+        out.insert("proxy_px".into(), json!(p.median));
+        out.insert("proxy_wpx".into(), json!(p.weighted));
+        out.insert("proxy_n".into(), json!(p.used.len()));
+    }
+    out.insert("breaker_tripped".into(), json!(crate::breaker::tripped_reason()));
     if let Some((_, spread, d)) = cb_depth(&s.book) {
         out.insert("cb_spread".into(), json!(spread));
         for (i, bps) in DEPTH_BPS.iter().enumerate() {

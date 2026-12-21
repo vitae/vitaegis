@@ -32,10 +32,21 @@ jobs:
             echo "Add the LIGHTSAIL_HOST, LIGHTSAIL_USER and LIGHTSAIL_SSH_KEY repository secrets first."
             exit 1
           fi
+          # Secrets pasted into the GitHub form often carry a trailing newline, a scheme, a user@ prefix or a port.
+          HOST="$(printf '%s' "$HOST" | tr -d '[:space:]')"
+          HOST="${HOST#ssh://}"; HOST="${HOST#*@}"; HOST="${HOST%%/*}"; HOST="${HOST%%:*}"
+          REMOTE_USER="$(printf '%s' "$REMOTE_USER" | tr -d '[:space:]')"
+          if ! getent hosts "$HOST" >/dev/null; then
+            echo "::error::LIGHTSAIL_HOST does not resolve (value is hidden). Set it to the bare IP or DNS name only, e.g. 203.0.113.7, with no user@, scheme, port or spaces."
+            exit 1
+          fi
           mkdir -p ~/.ssh
           printf '%s\n' "$SSH_KEY" > ~/.ssh/id_rsa
           chmod 600 ~/.ssh/id_rsa
-          ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts
+          ssh-keyscan -T 10 -H "$HOST" >> ~/.ssh/known_hosts
+          test -s ~/.ssh/known_hosts || { echo "::error::ssh-keyscan found no SSH server at LIGHTSAIL_HOST (port 22 closed or firewall)."; exit 1; }
+          echo "HOST=$HOST" >> "$GITHUB_ENV"
+          echo "REMOTE_USER=$REMOTE_USER" >> "$GITHUB_ENV"
 
       - name: Package the source
         run: |
