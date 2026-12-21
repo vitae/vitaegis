@@ -17,3 +17,4 @@ pub mod supa;
 pub mod topup;
 pub mod ufc;
 pub mod vol;
+pub mod watch;

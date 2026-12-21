@@ -144,6 +144,11 @@ impl Supa {
         });
     }
 
+    /// Listens for open HUD tabs until the process ends.
+    pub fn watch(&self, viewers: std::sync::Arc<crate::watch::Viewers>) -> impl std::future::Future<Output = ()> {
+        crate::watch::run(viewers, self.url.clone(), self.key.clone())
+    }
+
     /// Rows from a PostgREST path, or None on any failure.
     pub async fn get_json(&self, path: &str) -> Option<Value> {
         let resp = self.req(reqwest::Method::GET, path).send().await.ok()?;

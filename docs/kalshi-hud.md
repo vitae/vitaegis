@@ -144,13 +144,25 @@ Nothing reads that table to place an order. The body is JSON containing `"secret
 
 ## Projected strike (`/kalshirust` chart)
 
-Kalshi's 15-minute strike is the last BRTI print of the previous window (measured on 719
-windows: within $0.10 on average; the 60 s average was $4.70 off, the first print of the new
-window $23 off). `lib/kalshirust-strike.ts` projects it: the chart's live index estimate
-(last official print from `/api/kalshirust/index`, carried forward by Coinbase's moves since)
-at the boundary, band = ±1.645 × sqrt(vol² × secs left + $1.5²), vol = rms 1 s index move over
-the last 120 prints. `LiveChart.tsx` draws it as a violet dotted line with a band and a header
-line with the countdown; after the boundary it stands in for the strike until Kalshi posts, then
-slides to the official value and fades. `POST /api/kalshirust/strike-forecast` re-reads the
-official `floor_strike` from Kalshi and stores projected vs official in
-`kalshirust_strike_forecasts`; the header shows the last 50 as average miss and band coverage.
+Kalshi's 15-minute strike is the 60-second BRTI average that settles the window before it: sixty prints
+ending one second before the boundary. In that minute the feed's `timeseries_adjusted` is not raw prints;
+print n is `(sum of the first n + (60 - n) x the nth) / 60`, so its last value is the strike and averaging
+the values is wrong. `settle.rs` decodes them (`index_prints`), projects the average inside the final minute
+and locks on the feed's `timeseries` value for the second before the close, one to three seconds after it.
+Kalshi posts `floor_strike` 7 to 40 s after the close.
+
+- Before the final minute, `lib/kalshirust-strike.ts` projects the next strike from the live index estimate:
+  band = ±1.645 x sqrt(vol² x secs left + $1.5²). Violet dotted line. In the final minute it takes the bot's number.
+- From the close until Kalshi posts, the bot's prediction is the dashed yellow `Est. strike` line, then the
+  official strike is the solid one. Without the bot's push the violet projection stands in.
+- `POST /api/kalshirust/strike-forecast` re-reads the official `floor_strike` from Kalshi and stores projected
+  vs official in `kalshirust_strike_forecasts`; the header shows the last 50.
+- No rule trades on a prediction: `strike` stays null with `strike_source: "predicted"`, and `run_window`
+  starts only on Kalshi's `floor_strike`.
+
+## Quote pushes (`/kalshirust`)
+
+The bot broadcasts its quote on the Realtime topic `kalshirust` every 200 ms while a visible HUD tab pings
+`kalshirust-watch` (every 10 s), every 5 s when none does, and every second if it cannot hear the topic
+(`watch.rs`). The database copy (`live_status` and the history row) is written every 5 s. The HUD polls
+`/api/kalshirust` every 15 s (5 s while the channel is down) and `/book` only when pushes are over 2 s old.

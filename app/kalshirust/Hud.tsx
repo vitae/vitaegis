@@ -11,7 +11,6 @@ import Combos from './Combos';
 import Nfl from './Nfl';
 import {
   dollars,
-  LIVE_TOPIC,
   PAPER_BANKROLL_CENTS,
   PAPER_START,
   signedDollars,
@@ -46,7 +45,6 @@ import {
 } from '@/lib/kalshirust-scoreboard';
 import { ledgerRows, type LedgerRow } from '@/lib/kalshirust-patterns';
 import type { ChopLabel } from '@/lib/kalshirust-chop';
-import { supabaseBrowser } from '@/lib/supabase-browser';
 import kalshiStyles from '../kalshi/kalshi.module.css';
 import {
   ClassicSections,
@@ -58,8 +56,8 @@ import {
   type Config,
   type Payload,
 } from './Board';
-import { recordLatency } from '@/lib/latency-probe';
 import LiveChart from './LiveChart';
+import { liveQuote, useLiveChannel, useLiveJoined } from './liveQuote';
 import {
   clock,
   hst,
@@ -75,7 +73,10 @@ import {
   usd,
 } from './ui';
 
-const POLL_MS = 1_000;
+/** The bot pushes its quotes and a refresh on every trade, so the summary is only polled as a fallback. */
+const POLL_MS = 15_000;
+const POLL_DISCONNECTED_MS = 5_000;
+const RESULT_AFTER_CLOSE_MS = 10_000;
 const REFRESH_EVENT = 'kalshirust-refresh';
 const CALLS_MS = 30_000;
 const DAY_MS = 86_400_000;
@@ -121,7 +122,7 @@ export default function Hud() {
   const [error, setError] = useState('');
   const [now, setNow] = useState(() => Date.now());
   const appTrades = useAppTrades();
-  const pushed = useRef<KalshirustEvent | null>(null);
+  const joined = useLiveJoined();
   const refreshTimer = useRef<number | undefined>(undefined);
 
   const load = useCallback(async (fresh = false) => {
@@ -131,7 +132,7 @@ export default function Hud() {
       });
       const body = (await res.json()) as Payload & { error?: string };
       if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
-      setData(withLiveQuote(body, pushed.current));
+      setData(withLiveQuote(body, liveQuote()?.quote ?? null));
       setError('');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not load the bot log.');
@@ -139,64 +140,66 @@ export default function Hud() {
   }, []);
 
   useEffect(() => {
-    void load();
-    const poll = window.setInterval(() => void load(), POLL_MS);
-    const tick = window.setInterval(() => setNow(Date.now()), 1000);
+    const tick = window.setInterval(() => {
+      setNow(Date.now());
+      const quote = liveQuote()?.quote ?? null;
+      setData((d) => (d ? withLiveQuote(d, quote) : d));
+    }, 1000);
     const onVisible = () => document.visibilityState === 'visible' && void load();
     document.addEventListener('visibilitychange', onVisible);
     return () => {
-      window.clearInterval(poll);
       window.clearInterval(tick);
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [load]);
 
   useEffect(() => {
-    const sb = supabaseBrowser();
-    if (!sb) return;
-    const channel = sb
-      .channel(LIVE_TOPIC)
-      .on('broadcast', { event: 'status' }, ({ payload }) => {
-        const quote = payload as KalshirustEvent;
-        if (quote.created_at) recordLatency('quote', Date.now() - Date.parse(quote.created_at));
-        pushed.current = quote;
-        setData((d) => (d ? withLiveQuote(d, quote) : d));
-      })
-      .on('broadcast', { event: 'refresh' }, () => {
-        window.clearTimeout(refreshTimer.current);
-        refreshTimer.current = window.setTimeout(() => {
-          void load(true);
-          window.dispatchEvent(new Event(REFRESH_EVENT));
-        }, 120);
-      })
-      .subscribe();
-    return () => {
-      void sb.removeChannel(channel);
-    };
+    void load();
+    const poll = window.setInterval(
+      () => document.visibilityState === 'visible' && void load(),
+      joined ? POLL_MS : POLL_DISCONNECTED_MS,
+    );
+    return () => window.clearInterval(poll);
+  }, [load, joined]);
+
+  // The bot logs a window's result a few seconds after its close, without a refresh push.
+  const closed = Math.floor((now - RESULT_AFTER_CLOSE_MS) / (WINDOW_SECS * 1000));
+  const closedSeen = useRef(closed);
+  useEffect(() => {
+    if (closedSeen.current === closed) return;
+    closedSeen.current = closed;
+    void load(true);
+  }, [closed, load]);
+
+  const onRefresh = useCallback(() => {
+    window.clearTimeout(refreshTimer.current);
+    refreshTimer.current = window.setTimeout(() => {
+      void load(true);
+      window.dispatchEvent(new Event(REFRESH_EVENT));
+    }, 120);
   }, [load]);
+  useLiveChannel(onRefresh);
 
   const onChanged = useCallback(
     async (patch: Partial<Config>) => {
       setData((d) => (d ? { ...d, config: { ...d.config, ...patch } } : d));
-      await load();
+      await load(true);
     },
     [load],
   );
 
   const config = data?.config ?? EMPTY_CONFIG;
   const status = data?.online ? data.status : null;
-  const paperTrades = useMemo(() => data?.paper?.trades ?? [], [data]);
-  const liveTrades = useMemo(
-    () => (data?.trades ?? []).filter((t) => t.live && t.source !== 'manual'),
-    [data],
-  );
-  const handTrades = useMemo(
-    () => (data?.trades ?? []).filter((t) => t.source === 'manual'),
-    [data],
-  );
+  const paper = data?.paper;
+  const paperTrades = useMemo(() => paper?.trades ?? [], [paper]);
+  const trades = data?.trades;
+  const realTrades = useMemo(() => (trades ?? []).filter((t) => t.live), [trades]);
+  const liveTrades = useMemo(() => realTrades.filter((t) => t.source !== 'manual'), [realTrades]);
+  const handTrades = useMemo(() => (trades ?? []).filter((t) => t.source === 'manual'), [trades]);
+  const windowRows = data?.windows.rows;
   const ledger = useMemo(
-    () => (data ? ledgerRows(data.windows.rows, [...liveTrades, ...paperTrades]) : []),
-    [data, liveTrades, paperTrades],
+    () => (windowRows ? ledgerRows(windowRows, [...liveTrades, ...paperTrades]) : []),
+    [windowRows, liveTrades, paperTrades],
   );
   const calls = usePredictionWindows();
 
@@ -306,7 +309,7 @@ export default function Hud() {
                 <LiveChart
                   status={status}
                   ledger={ledger}
-                  trades={(data.trades ?? []).filter((t) => t.live)}
+                  trades={realTrades}
                   paperTrades={paperTrades}
                   appBets={appTrades ?? []}
                   now={now}

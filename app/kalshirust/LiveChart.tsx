@@ -3,7 +3,7 @@
 // Bitcoin from Coinbase, tick by tick, laid over Kalshi's 15-minute windows: each window's strike,
 // its result, the market's UP price beneath, and a marker at every buy: bot real money green, paper cyan, hand bets magenta.
 
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   chartCall,
   dollars,
@@ -11,6 +11,7 @@ import {
   shortTicker,
   sideLabel,
   signedDollars,
+  strikeEstimate,
   WINDOW_SECS,
   type Summary,
   type Trade,
@@ -18,6 +19,7 @@ import {
 } from '@/lib/kalshirust';
 import { windowCloseMs, type LedgerRow } from '@/lib/kalshirust-patterns';
 import {
+  botProjection,
   indexVolPerSec,
   projectStrike,
   strikeSummary,
@@ -31,7 +33,8 @@ const CYAN = '#00ffff';
 const GREEN = '#00ff00';
 const GHOST = '#c084fc';
 import BuyPanel from './BuyPanel';
-import { useKalshiBook } from './useKalshiBook';
+import { liveQuote, useLiveQuote } from './liveQuote';
+import { PUSH_STALE_MS, useKalshiBook } from './useKalshiBook';
 import {
   cents,
   clock,
@@ -50,6 +53,12 @@ interface Sample {
 }
 
 const Q = WINDOW_SECS * 1000;
+const INDEX_KEEP = 11_000;
+const INDEX_MS = 1_000;
+/** While the bot pushes each print, the feed is only read this often, to fill any the pushes missed. */
+const INDEX_BACKFILL_MS = 10_000;
+/** The bot's last push is not drawn once it is this old. */
+const QUOTE_MAX_AGE_MS = 90_000;
 const TICKS = 1500;
 const RANGES = [
   { label: 'LIVE', minutes: 1 },
@@ -102,13 +111,69 @@ function nearest<T extends { t: number }>(rows: T[], t: number): T | null {
   return Math.abs(rows[lo].t - t) <= Math.abs(rows[hi].t - t) ? rows[lo] : rows[hi];
 }
 
+const estimateLabel = (e: { strike: number; sd: number | null }) => {
+  const strike = `$${Math.round(e.strike).toLocaleString('en-US')}`;
+  if (e.sd == null) return strike;
+  return `${strike} (±${e.sd < 1 ? '<$1' : `$${Math.round(e.sd)}`})`;
+};
+
+const secondsLeft = (closeMs: number) => Math.max(0, Math.round((closeMs - Date.now()) / 1000));
+
+const Countdown = memo(function Countdown({ closeMs }: { closeMs: number }) {
+  const [left, setLeft] = useState(() => secondsLeft(closeMs));
+  useEffect(() => {
+    let timer: number | undefined;
+    const tick = () => {
+      setLeft(secondsLeft(closeMs));
+      timer = window.setTimeout(tick, 1000 - ((Date.now() + 500) % 1000) + 5);
+    };
+    tick();
+    return () => window.clearTimeout(timer);
+  }, [closeMs]);
+  return (
+    <p className={`text-3xl font-semibold tabular-nums ${left <= 90 ? 'text-vitae-yellow' : ''}`}>
+      {mmss(left)}
+    </p>
+  );
+});
+
+const Buys = memo(BuyPanel);
+
+/** Everything on the plot that only changes with the scale or once a second. */
+const History = memo(function History({
+  id,
+  line,
+  area,
+  color,
+}: {
+  id: string;
+  line: string;
+  area: string;
+  color: string;
+}) {
+  return (
+    <>
+      {area && <path d={area} fill={`url(#${id}-wash)`} />}
+      <path
+        d={line}
+        fill="none"
+        stroke={color}
+        strokeWidth="2"
+        strokeLinejoin="round"
+        strokeLinecap="round"
+        vectorEffect="non-scaling-stroke"
+      />
+    </>
+  );
+});
+
 export default function LiveChart({
-  status,
+  status: polledStatus,
   ledger,
   trades,
   paperTrades = [],
   appBets = [],
-  now: secondNow,
+  now,
 }: {
   status: Summary['status'];
   ledger: LedgerRow[];
@@ -125,12 +190,13 @@ export default function LiveChart({
   now: number;
 }) {
   const id = useId();
-  const [fastNow, setFastNow] = useState(secondNow);
-  useEffect(() => {
-    const timer = window.setInterval(() => setFastNow(Date.now()), 100);
-    return () => window.clearInterval(timer);
-  }, []);
-  const now = Math.max(fastNow, secondNow);
+  const pushed = useLiveQuote();
+  const status =
+    pushed &&
+    now - pushed.at <= QUOTE_MAX_AGE_MS &&
+    !(Date.parse(polledStatus?.created_at ?? '') > Date.parse(pushed.quote.created_at))
+      ? pushed.quote
+      : polledStatus;
   const svgRef = useRef<SVGSVGElement>(null);
   const feed = useCoinbaseTicker('BTC-USD', TICKS);
   const [minutes, setMinutes] = useState(60);
@@ -164,34 +230,60 @@ export default function LiveChart({
 
   useEffect(() => {
     let alive = true;
+    let busy = false;
+    let readAt = 0;
     const poll = async () => {
+      if (busy || document.visibilityState !== 'visible') return;
+      const live = liveQuote();
+      const pushing = live?.quote.brti_as_of_ms != null && Date.now() - live.at <= PUSH_STALE_MS;
+      if (pushing && Date.now() - readAt < INDEX_BACKFILL_MS) return;
+      busy = true;
       try {
-        const res = await fetch('/api/kalshirust/index', { cache: 'no-store' });
+        const res = await fetch('/api/kalshirust/index', {
+          cache: 'no-store',
+          signal: AbortSignal.timeout(5_000),
+        });
         const body = (await res.json()) as {
           asOf?: number;
           prints?: number[];
           avg?: number | null;
         };
         if (!alive || !res.ok || !body.prints || body.asOf == null) return;
+        readAt = Date.now();
         const { asOf, prints } = body;
+        if (asOf >= (liveQuote()?.quote.brti_as_of_ms ?? 0)) setIndexAvg(body.avg ?? null);
         const fresh = prints.map((p, i) => ({ t: asOf - (prints.length - 1 - i) * 1000, p }));
-        setIndexAvg(body.avg ?? null);
         setIndex((rows) => {
           const byT = new Map(rows.map((r) => [r.t, r]));
           for (const s of fresh) byT.set(s.t, s);
-          return [...byT.values()].sort((a, b) => a.t - b.t).slice(-11_000);
+          return [...byT.values()].sort((a, b) => a.t - b.t).slice(-INDEX_KEEP);
         });
       } catch {
         /* keep the last prints */
+      } finally {
+        busy = false;
       }
     };
     void poll();
-    const timer = window.setInterval(() => void poll(), 500);
+    const timer = window.setInterval(() => void poll(), INDEX_MS);
     return () => {
       alive = false;
       window.clearInterval(timer);
     };
   }, []);
+
+  const printAt = pushed?.quote.brti_as_of_ms ?? null;
+  const print = pushed?.quote.brti_last ?? null;
+  const printAvg = pushed?.quote.brti_avg_60s ?? null;
+  useEffect(() => {
+    if (printAt == null || print == null) return;
+    setIndex((rows) =>
+      printAt > (rows[rows.length - 1]?.t ?? 0)
+        ? [...rows, { t: printAt, p: print }].slice(-INDEX_KEEP)
+        : rows,
+    );
+    setIndexAvg(printAvg);
+  }, [printAt, print, printAvg]);
 
   useEffect(() => {
     let cancelled = false;
@@ -224,12 +316,12 @@ export default function LiveChart({
     // One sample a second for the older part of the line; the newest stretch is drawn from every
     // Coinbase trade, in `feed.history`. `price` is read, not watched.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [secondNow]);
+  }, [now]);
 
   const windowClose = Math.ceil((now + 1) / Q) * Q;
   const span = minutes * 60_000;
   // Ranges shorter than a window follow the live price; longer ones end at the window close.
-  const x1 = span < Q ? now : windowClose;
+  const x1 = span < Q ? Math.max(now, feed.history[feed.history.length - 1]?.t ?? 0) : windowClose;
   const x0 = x1 - span;
   const statusClose = status?.close_time ? windowCloseMs(Date.parse(status.close_time)) : null;
   const liveStatus = statusClose === windowClose ? status : null;
@@ -293,25 +385,26 @@ export default function LiveChart({
     [windows, quotes, currentTicker],
   );
 
-  const series = useMemo(() => {
+  const ticks = index.length > 1 ? index : feed.history;
+  const held = useMemo(() => {
     const base = candles.length
       ? candles
       : quoteRows
           .flat()
           .filter((p) => p.spot != null)
           .map((p) => ({ t: p.t, p: p.spot as number }));
-    const ticks = index.length > 1 ? index : feed.history;
     const firstTick = ticks[0]?.t ?? Infinity;
     const firstLive = Math.min(live[0]?.t ?? Infinity, firstTick);
     const merged = [
       ...base.filter((s) => s.t < firstLive),
       ...live.filter((s) => s.t < firstTick),
       ...ticks,
-    ].filter((s) => s.t >= x0 && s.t <= x1);
+    ].filter((s) => s.t >= now - span - 2_000);
     const thin = new Map<number, Sample>();
     for (const s of merged) thin.set(s.t < now - Q ? Math.floor(s.t / 15_000) * 15_000 : s.t, s);
     return [...thin.values()].sort((a, b) => a.t - b.t);
-  }, [candles, live, index, feed.history, quoteRows, x0, x1, now]);
+  }, [candles, live, ticks, quoteRows, now, span]);
+  const series = useMemo(() => held.filter((s) => s.t >= x0 && s.t <= x1), [held, x0, x1]);
 
   const coinbaseSeries = useMemo(
     () =>
@@ -367,9 +460,12 @@ export default function LiveChart({
         ? null
         : feed.dir;
   const strike = liveStatus?.strike ?? null;
+  const estStrike = strike == null ? strikeEstimate(status, windowClose) : null;
+  const target = strike ?? estStrike?.strike ?? null;
+  const gap = shown != null && target ? shown - target : null;
 
-  // Pre-listing strike: Kalshi's strike is the last index print before the boundary, so the
-  // projection is the live index estimate carried to the boundary with a random-walk band.
+  // Pre-listing strike: the live index estimate carried to the boundary with a random-walk band, and
+  // in the final minute the bot's own projection of the 60-second average that sets it.
   // Nothing here touches the tick path: it reads state already held and posts after the fact.
   const projections = useRef(new Map<number, StrikeProjection>());
   const loggedTickers = useRef(new Set<string>());
@@ -378,19 +474,23 @@ export default function LiveChart({
   );
   const [lockShown, setLockShown] = useState(false);
   const [forecasts, setForecasts] = useState<ReturnType<typeof strikeSummary>>(null);
-  const nextProj = projectStrike({
-    anchor: estimate?.price ?? indexPrice,
-    volPerSec: indexVolPerSec(index),
-    boundaryMs: windowClose,
-    nowMs: now,
-  });
+  const botNext = strikeEstimate(status, windowClose + Q);
+  const nextProj = botNext
+    ? botProjection(botNext, windowClose, now)
+    : projectStrike({
+        anchor: estimate?.price ?? indexPrice,
+        volPerSec: indexVolPerSec(index),
+        boundaryMs: windowClose,
+        nowMs: now,
+      });
   if (nextProj) {
     projections.current.set(windowClose, nextProj);
     for (const k of projections.current.keys())
       if (k < windowClose - 3 * Q) projections.current.delete(k);
   }
   const frozenProj = projections.current.get(windowClose - Q) ?? null;
-  const pendingProj = strike == null && frozenProj && frozenProj.secsLeft <= 5 ? frozenProj : null;
+  const pendingProj =
+    strike == null && !estStrike && frozenProj && frozenProj.secsLeft <= 5 ? frozenProj : null;
 
   const loadForecasts = () =>
     fetch('/api/kalshirust/strike-forecast', { cache: 'no-store' })
@@ -436,7 +536,6 @@ export default function LiveChart({
   const lockLive = lock != null && Date.now() - lock.at < 6000;
   const ghost = pendingProj ?? nextProj;
   const ghostMid = ghost?.mid ?? null;
-  const gap = shown != null && strike ? shown - strike : null;
   const up = gap == null ? null : gap >= 0;
   const left = Math.max(0, Math.round((windowClose - now) / 1000));
   const upCents = book?.yesAsk ?? liveStatus?.yes_ask_cents ?? null;
@@ -486,6 +585,14 @@ export default function LiveChart({
     };
   }, [trades, appBets, currentTicker, upBid, downBid, upCents, downCents]);
 
+  const bought = useMemo(
+    () =>
+      trades.filter(
+        (t) => t.live && t.result == null && t.ticker != null && t.ticker === currentTicker,
+      ),
+    [trades, currentTicker],
+  );
+
   const volTick = Math.floor(now / 5000);
   const vol = useMemo(() => {
     const firstLive = live[0]?.t ?? Infinity;
@@ -513,38 +620,62 @@ export default function LiveChart({
     ];
   }, [trades, paperTrades, x0, x1]);
 
-  const view = useMemo(() => {
+  const bounds = useMemo(() => {
     const strikes = windows
-      .map((w) => (w.current ? strike : (w.row?.strike ?? null)))
+      .map((w) => (w.current ? target : (w.row?.strike ?? null)))
       .filter((s): s is number => s != null);
-    const ys = [
-      ...series.map((s) => s.p),
-      ...(estimate?.line.map((s) => s.p) ?? []),
-      ...coinbaseSeries.map((s) => s.p),
-      ...strikes,
-      ...(ghostMid == null ? [] : [ghostMid]),
-    ];
-    if (ys.length === 0) return null;
-    let lo = Math.min(...ys);
-    let hi = Math.max(...ys);
+    let lo = Infinity;
+    let hi = -Infinity;
+    const see = (p: number) => {
+      if (p < lo) lo = p;
+      if (p > hi) hi = p;
+    };
+    for (const s of series) see(s.p);
+    for (const s of estimate?.line ?? []) see(s.p);
+    for (const s of coinbaseSeries) see(s.p);
+    strikes.forEach(see);
+    if (ghostMid != null) see(ghostMid);
+    if (lo > hi) return null;
     const pad = (hi - lo) * 0.1 || hi * 0.0005 || 1;
-    lo -= pad;
-    hi += pad;
+    // Whole steps, so that the scale and every path drawn on it hold still while the price moves inside them.
+    const step = Math.max(1, 10 ** Math.floor(Math.log10(hi - lo + 2 * pad)) / 10);
+    return {
+      lo: Math.floor((lo - pad) / step) * step,
+      hi: Math.ceil((hi + pad) / step) * step,
+    };
+  }, [series, coinbaseSeries, estimate, windows, target, ghostMid]);
+  const lo = bounds?.lo ?? null;
+  const hi = bounds?.hi ?? null;
+
+  const scale = useMemo(() => {
+    if (lo == null || hi == null) return null;
     const x = (t: number) => LEFT + ((t - x0) / (x1 - x0)) * (RIGHT - LEFT);
     const y = (p: number) => TOP + (1 - (p - lo) / (hi - lo)) * (MAIN_BOTTOM - TOP);
     const yq = (c: number) => QUOTE_BOTTOM - (c / 100) * (QUOTE_BOTTOM - QUOTE_TOP);
-    const pts = series.map((s) => ({ x: x(s.t), y: y(s.p) }));
+    return { x, y, yq, ticks: niceTicks(lo, hi), lo, hi };
+  }, [lo, hi, x0, x1]);
+
+  const past = useMemo(() => {
+    if (!scale) return null;
+    const pts = series.map((s) => ({ x: scale.x(s.t), y: scale.y(s.p) }));
     const line = path(pts);
-    const estimateLine = estimate
-      ? path(estimate.line.filter((s) => s.t <= x1).map((s) => ({ x: x(s.t), y: y(s.p) })))
-      : '';
-    const coinbaseLine = path(coinbaseSeries.map((s) => ({ x: x(s.t), y: y(s.p) })));
     const area =
       pts.length > 1
         ? `${line}L${pts[pts.length - 1].x.toFixed(1)},${MAIN_BOTTOM}L${pts[0].x.toFixed(1)},${MAIN_BOTTOM}Z`
         : '';
-    return { x, y, yq, line, estimateLine, coinbaseLine, area, ticks: niceTicks(lo, hi), lo, hi };
-  }, [series, coinbaseSeries, estimate, windows, strike, ghostMid, x0, x1]);
+    return { line, area };
+  }, [scale, series]);
+
+  const view = useMemo(() => {
+    if (!scale || !past) return null;
+    const draw = (rows: Sample[]) => path(rows.map((s) => ({ x: scale.x(s.t), y: scale.y(s.p) })));
+    return {
+      ...scale,
+      ...past,
+      estimateLine: estimate ? draw(estimate.line.filter((s) => s.t <= x1)) : '',
+      coinbaseLine: draw(coinbaseSeries),
+    };
+  }, [scale, past, estimate, coinbaseSeries, x1]);
 
   const pick = (clientX: number) => {
     if (!svgRef.current) return;
@@ -569,6 +700,324 @@ export default function LiveChart({
         .sort((a, b) => a.d - b.d)[0]?.t ?? null;
     return { sample, win, quote, winStrike, trade };
   }, [hover, view, series, windows, quoteRows, strike, marks, x0, x1]);
+
+  // The price beside the open window's strike, sampled once a second to keep the backdrop still between ticks.
+  const shownRef = useRef(shown);
+  shownRef.current = shown;
+  const nowPrice = useMemo(() => (Number.isFinite(now) ? shownRef.current : null), [now]);
+  const estText = estStrike ? estimateLabel(estStrike) : null;
+  const backdrop = useMemo(
+    () =>
+      scale && (
+        <>
+          {windows.map((w, i) => {
+            const bx = scale.x(w.fromMs);
+            const bandWidth = scale.x(w.toMs) - bx;
+            const traded = (w.row?.trades.length ?? 0) > 0;
+            const outcome = w.row?.outcome ?? null;
+            const label = w.current ? 'LIVE' : (outcome ?? (w.row ? '—' : ''));
+            const wide = bandWidth >= 170;
+            const winStrike = w.current ? strike : (w.row?.strike ?? null);
+            const winPrice = w.current ? nowPrice : (w.row?.settled ?? null);
+            const realSides = [...new Set((w.row?.trades ?? []).map((t) => t.side))].filter(
+              (x): x is 'yes' | 'no' => x != null,
+            );
+            const paperSides = [...new Set((w.row?.paper ?? []).map((t) => t.side))].filter(
+              (x): x is 'yes' | 'no' => x != null,
+            );
+            const betSides = realSides.length ? realSides : paperSides;
+            const betText = betSides.length
+              ? betSides
+                  .map((x) => `${arrow(x)}${wide ? (x === 'yes' ? ' UP' : ' DOWN') : ''}`)
+                  .join(' ')
+              : wide
+                ? 'No bet'
+                : '—';
+            const tagColor = w.current
+              ? '#ffffff'
+              : outcome === 'UP'
+                ? '#00ff00'
+                : outcome === 'DOWN'
+                  ? '#ff3b3b'
+                  : '#ffffff';
+            return (
+              <g key={w.closeMs}>
+                <rect
+                  x={bx}
+                  y={TOP}
+                  width={bandWidth}
+                  height={QUOTE_BOTTOM - TOP}
+                  fill={w.current ? '#00ff00' : '#ffffff'}
+                  fillOpacity={w.current ? 0.045 : i % 2 ? 0.02 : 0}
+                />
+                <line
+                  x1={bx}
+                  x2={bx}
+                  y1={TOP - 64}
+                  y2={QUOTE_BOTTOM}
+                  stroke="#ffffff"
+                  strokeOpacity="0.14"
+                  vectorEffect="non-scaling-stroke"
+                />
+                {traded && (
+                  <rect x={bx + 1} y={TOP - 2} width={bandWidth - 2} height={3} fill={MAGENTA} />
+                )}
+                {bandWidth >= 70 && winStrike != null && (
+                  <text x={bx + 6} y={TOP - 50} fontSize={wide ? 11 : 10} fontWeight="600">
+                    <tspan fill={TARGET_YELLOW}>{btcLabel(winStrike, wide)}</tspan>
+                    {winPrice != null && (
+                      <>
+                        <tspan fill="#ffffff" fillOpacity="0.5">
+                          {wide ? ' → ' : '→'}
+                        </tspan>
+                        <tspan fill={winPrice > winStrike ? '#00ff00' : '#ff3b3b'}>
+                          {btcLabel(winPrice, wide)}
+                          {w.current && wide ? ' now' : ''}
+                        </tspan>
+                      </>
+                    )}
+                  </text>
+                )}
+                {bandWidth >= 70 && (w.row != null || w.current) ? (
+                  <text x={bx + 6} y={TOP - 32} fontSize={wide ? 11 : 10} fontWeight="600">
+                    <tspan fill="#ffffff" fillOpacity="0.5">
+                      {wide && betSides.length ? 'Bet ' : ''}
+                    </tspan>
+                    <tspan
+                      fill={
+                        realSides.length ? '#00ff00' : paperSides.length ? '#00ffff' : '#ffffff'
+                      }
+                      fillOpacity={betSides.length ? 1 : 0.5}
+                    >
+                      {betText}
+                    </tspan>
+                    <tspan fill="#ffffff" fillOpacity="0.5">
+                      {wide ? ' · Was ' : ' → '}
+                    </tspan>
+                    <tspan
+                      fill={
+                        outcome === 'UP' ? '#00ff00' : outcome === 'DOWN' ? '#ff3b3b' : '#ffffff'
+                      }
+                      fillOpacity={outcome ? 1 : 0.5}
+                    >
+                      {outcome
+                        ? `${outcome === 'UP' ? '▲' : '▼'}${wide ? ` ${outcome}` : ''}`
+                        : '…'}
+                    </tspan>
+                  </text>
+                ) : null}
+                <text x={bx + 6} y={TOP - 10} fontSize="12" fill="#ffffff" fillOpacity="0.6">
+                  {bandWidth >= 130 ? clock(w.openMs) : ''}
+                </text>
+                <text
+                  x={bx + bandWidth - 6}
+                  y={TOP - 10}
+                  fontSize="12"
+                  fontWeight="600"
+                  textAnchor="end"
+                  fill={tagColor}
+                >
+                  {label}
+                  {traded && bandWidth > 150 && w.row?.pnlCents != null
+                    ? ` ${signedDollars(w.row.pnlCents)}`
+                    : ''}
+                </text>
+              </g>
+            );
+          })}
+          <line
+            x1={RIGHT}
+            x2={RIGHT}
+            y1={TOP - 20}
+            y2={QUOTE_BOTTOM}
+            stroke="#00ff00"
+            strokeOpacity="0.5"
+            vectorEffect="non-scaling-stroke"
+          />
+
+          {scale.ticks.map((t) => (
+            <g key={t}>
+              <line
+                x1={LEFT}
+                x2={RIGHT}
+                y1={scale.y(t)}
+                y2={scale.y(t)}
+                stroke="#ffffff"
+                strokeOpacity="0.06"
+                vectorEffect="non-scaling-stroke"
+              />
+              <text
+                x={RIGHT + 8}
+                y={scale.y(t) + 4}
+                fontSize="11"
+                fill="#ffffff"
+                fillOpacity="0.45"
+              >
+                {Math.round(t).toLocaleString('en-US')}
+              </text>
+            </g>
+          ))}
+
+          {windows.map((w) => {
+            const s = w.current ? target : (w.row?.strike ?? null);
+            if (s == null) return null;
+            const estimated = w.current && estText != null;
+            return (
+              <g key={w.closeMs}>
+                <line
+                  x1={scale.x(w.fromMs)}
+                  x2={scale.x(w.toMs)}
+                  y1={scale.y(s)}
+                  y2={scale.y(s)}
+                  stroke={TARGET_YELLOW}
+                  strokeOpacity={w.current ? 1 : 0.55}
+                  strokeWidth={w.current ? 1.5 : 1}
+                  strokeDasharray={w.current && !estimated ? undefined : estimated ? '8 5' : '5 4'}
+                  vectorEffect="non-scaling-stroke"
+                />
+                {estimated && (
+                  <text
+                    x={scale.x(w.fromMs) + 6}
+                    y={scale.y(s) - 6}
+                    fontSize="12"
+                    fontWeight="600"
+                    fill={TARGET_YELLOW}
+                  >
+                    Est. strike {estText}
+                  </text>
+                )}
+              </g>
+            );
+          })}
+        </>
+      ),
+    [scale, windows, strike, target, estText, nowPrice],
+  );
+  const overlay = useMemo(
+    () =>
+      scale && (
+        <>
+          <line
+            x1={LEFT}
+            x2={RIGHT}
+            y1={scale.yq(50)}
+            y2={scale.yq(50)}
+            stroke="#ffffff"
+            strokeOpacity="0.15"
+            strokeDasharray="3 4"
+            vectorEffect="non-scaling-stroke"
+          />
+          <line
+            x1={LEFT}
+            x2={RIGHT}
+            y1={QUOTE_TOP - 14}
+            y2={QUOTE_TOP - 14}
+            stroke="#ffffff"
+            strokeOpacity="0.14"
+            vectorEffect="non-scaling-stroke"
+          />
+          <text x={RIGHT + 8} y={QUOTE_TOP + 4} fontSize="11" fill="#ffffff" fillOpacity="0.45">
+            100¢
+          </text>
+          <text x={RIGHT + 8} y={scale.yq(50) + 4} fontSize="11" fill="#ffffff" fillOpacity="0.45">
+            UP 50¢
+          </text>
+          <text x={RIGHT + 8} y={QUOTE_BOTTOM + 2} fontSize="11" fill="#ffffff" fillOpacity="0.45">
+            0¢
+          </text>
+          <g clipPath={`url(#${id}-plot)`}>
+            {quoteRows.map((rows, i) => {
+              const pts = rows
+                .filter((p) => p.yesAskCents != null)
+                .map((p) => ({
+                  x: scale.x(Math.min(p.t, windows[i].closeMs)),
+                  y: scale.yq(p.yesAskCents as number),
+                }));
+              return pts.length > 1 ? (
+                <path
+                  key={windows[i].closeMs}
+                  d={path(pts)}
+                  fill="none"
+                  stroke="#ffffff"
+                  strokeOpacity="0.85"
+                  strokeWidth="1.5"
+                  strokeLinejoin="round"
+                  vectorEffect="non-scaling-stroke"
+                />
+              ) : null;
+            })}
+          </g>
+
+          {windows.map((w) => (
+            <text
+              key={w.closeMs}
+              x={scale.x(w.toMs)}
+              y={H - 8}
+              fontSize="11"
+              textAnchor={w.toMs === x1 ? 'end' : 'middle'}
+              fill="#ffffff"
+              fillOpacity="0.45"
+            >
+              {clock(w.toMs)}
+            </text>
+          ))}
+
+          {marks.map((t) => {
+            const at = Date.parse(t.at);
+            const mx = scale.x(at);
+            const my = scale.y(t.spot ?? nearest(series, at)?.p ?? scale.lo);
+            const upSide = t.side === 'yes';
+            const tip = upSide ? my - 16 : my + 16;
+            const base = upSide ? my - 4 : my + 4;
+            const paid = t.priceCents == null ? null : upSide ? t.priceCents : 100 - t.priceCents;
+            const color = t.source === 'manual' ? MAGENTA : t.live ? GREEN : CYAN;
+            return (
+              <g key={t.id}>
+                <line
+                  x1={mx}
+                  x2={mx}
+                  y1={TOP}
+                  y2={QUOTE_BOTTOM}
+                  stroke={color}
+                  strokeOpacity="0.45"
+                  strokeDasharray="2 3"
+                  vectorEffect="non-scaling-stroke"
+                />
+                <path
+                  d={`M${mx},${tip}L${mx - 8},${base}L${mx + 8},${base}Z`}
+                  fill={color}
+                  stroke="#000"
+                  strokeWidth="1.5"
+                  vectorEffect="non-scaling-stroke"
+                />
+                <circle cx={mx} cy={my} r="3.5" fill="#000" stroke={color} strokeWidth="2" />
+                <text
+                  x={mx}
+                  y={upSide ? tip - 4 : tip + 12}
+                  fontSize="10"
+                  fontWeight="600"
+                  textAnchor="middle"
+                  fill={color}
+                >
+                  {clock(at)}
+                </text>
+                {paid != null && (
+                  <circle
+                    cx={mx}
+                    cy={scale.yq(paid)}
+                    r="4"
+                    fill={color}
+                    stroke="#000"
+                    strokeWidth="1.5"
+                  />
+                )}
+              </g>
+            );
+          })}
+        </>
+      ),
+    [scale, windows, quoteRows, marks, series, x1, id],
+  );
 
   const last = series[series.length - 1] ?? null;
   const lineColor = up === false ? '#ff3b3b' : '#00ff00';
@@ -602,15 +1051,19 @@ export default function LiveChart({
             {usd(shown)}
           </p>
           <p className="mt-1 text-sm">
-            {gap == null || !strike ? (
+            {gap == null || !target ? (
               <span className="text-white/60">Waiting for the window&apos;s strike</span>
             ) : (
               <>
                 <span className={up ? 'text-vitae-green' : 'text-vitae-red'}>
                   {gap >= 0 ? '+' : '−'}
-                  {usd(Math.abs(gap))} ({signedPct(gap / strike, 3)})
+                  {usd(Math.abs(gap))} ({signedPct(gap / target, 3)})
                 </span>{' '}
-                <span className="text-white/60">vs strike {usd(strike)} ·</span>{' '}
+                <span className="text-white/60">
+                  vs{' '}
+                  {estStrike ? `est. strike ${estimateLabel(estStrike)}` : `strike ${usd(strike)}`}{' '}
+                  ·
+                </span>{' '}
                 <span className={up ? 'text-vitae-green' : 'text-vitae-red'}>
                   {up ? 'UP' : 'DOWN'}
                 </span>{' '}
@@ -677,11 +1130,7 @@ export default function LiveChart({
         <div className="flex flex-wrap items-end justify-between gap-x-5 gap-y-3 lg:flex-col lg:items-end lg:gap-2">
           <div className="lg:text-right">
             <p className="text-[11px] uppercase tracking-[0.2em] text-white/60">Closes in</p>
-            <p
-              className={`text-3xl font-semibold tabular-nums ${left <= 90 ? 'text-vitae-yellow' : ''}`}
-            >
-              {mmss(left)}
-            </p>
+            <Countdown closeMs={windowClose} />
             <p className="mt-1 text-[11px] uppercase tracking-[0.2em] text-vitae-magenta/90">
               Live bet
             </p>
@@ -728,15 +1177,13 @@ export default function LiveChart({
         </div>
       </div>
 
-      <BuyPanel
+      <Buys
         ticker={currentTicker}
         upCents={upCents}
         downCents={downCents}
         upBidCents={upBid}
         downBidCents={downBid}
-        bought={trades.filter(
-          (t) => t.live && t.result == null && t.ticker != null && t.ticker === currentTicker,
-        )}
+        bought={bought}
         left={left}
       />
 
@@ -764,172 +1211,7 @@ export default function LiveChart({
               </clipPath>
             </defs>
 
-            {windows.map((w, i) => {
-              const bx = view.x(w.fromMs);
-              const bandWidth = view.x(w.toMs) - bx;
-              const traded = (w.row?.trades.length ?? 0) > 0;
-              const outcome = w.row?.outcome ?? null;
-              const label = w.current ? 'LIVE' : (outcome ?? (w.row ? '—' : ''));
-              const wide = bandWidth >= 170;
-              const winStrike = w.current ? strike : (w.row?.strike ?? null);
-              const winPrice = w.current ? shown : (w.row?.settled ?? null);
-              const realSides = [...new Set((w.row?.trades ?? []).map((t) => t.side))].filter(
-                (x): x is 'yes' | 'no' => x != null,
-              );
-              const paperSides = [...new Set((w.row?.paper ?? []).map((t) => t.side))].filter(
-                (x): x is 'yes' | 'no' => x != null,
-              );
-              const betSides = realSides.length ? realSides : paperSides;
-              const betText = betSides.length
-                ? betSides
-                    .map((x) => `${arrow(x)}${wide ? (x === 'yes' ? ' UP' : ' DOWN') : ''}`)
-                    .join(' ')
-                : wide
-                  ? 'No bet'
-                  : '—';
-              const tagColor = w.current
-                ? '#ffffff'
-                : outcome === 'UP'
-                  ? '#00ff00'
-                  : outcome === 'DOWN'
-                    ? '#ff3b3b'
-                    : '#ffffff';
-              return (
-                <g key={w.closeMs}>
-                  <rect
-                    x={bx}
-                    y={TOP}
-                    width={bandWidth}
-                    height={QUOTE_BOTTOM - TOP}
-                    fill={w.current ? '#00ff00' : '#ffffff'}
-                    fillOpacity={w.current ? 0.045 : i % 2 ? 0.02 : 0}
-                  />
-                  <line
-                    x1={bx}
-                    x2={bx}
-                    y1={TOP - 64}
-                    y2={QUOTE_BOTTOM}
-                    stroke="#ffffff"
-                    strokeOpacity="0.14"
-                    vectorEffect="non-scaling-stroke"
-                  />
-                  {traded && (
-                    <rect x={bx + 1} y={TOP - 2} width={bandWidth - 2} height={3} fill={MAGENTA} />
-                  )}
-                  {bandWidth >= 70 && winStrike != null && (
-                    <text x={bx + 6} y={TOP - 50} fontSize={wide ? 11 : 10} fontWeight="600">
-                      <tspan fill={TARGET_YELLOW}>{btcLabel(winStrike, wide)}</tspan>
-                      {winPrice != null && (
-                        <>
-                          <tspan fill="#ffffff" fillOpacity="0.5">
-                            {wide ? ' → ' : '→'}
-                          </tspan>
-                          <tspan fill={winPrice > winStrike ? '#00ff00' : '#ff3b3b'}>
-                            {btcLabel(winPrice, wide)}
-                            {w.current && wide ? ' now' : ''}
-                          </tspan>
-                        </>
-                      )}
-                    </text>
-                  )}
-                  {bandWidth >= 70 && (w.row != null || w.current) ? (
-                    <text x={bx + 6} y={TOP - 32} fontSize={wide ? 11 : 10} fontWeight="600">
-                      <tspan fill="#ffffff" fillOpacity="0.5">
-                        {wide && betSides.length ? 'Bet ' : ''}
-                      </tspan>
-                      <tspan
-                        fill={
-                          realSides.length ? '#00ff00' : paperSides.length ? '#00ffff' : '#ffffff'
-                        }
-                        fillOpacity={betSides.length ? 1 : 0.5}
-                      >
-                        {betText}
-                      </tspan>
-                      <tspan fill="#ffffff" fillOpacity="0.5">
-                        {wide ? ' · Was ' : ' → '}
-                      </tspan>
-                      <tspan
-                        fill={
-                          outcome === 'UP' ? '#00ff00' : outcome === 'DOWN' ? '#ff3b3b' : '#ffffff'
-                        }
-                        fillOpacity={outcome ? 1 : 0.5}
-                      >
-                        {outcome
-                          ? `${outcome === 'UP' ? '▲' : '▼'}${wide ? ` ${outcome}` : ''}`
-                          : '…'}
-                      </tspan>
-                    </text>
-                  ) : null}
-                  <text x={bx + 6} y={TOP - 10} fontSize="12" fill="#ffffff" fillOpacity="0.6">
-                    {bandWidth >= 130 ? clock(w.openMs) : ''}
-                  </text>
-                  <text
-                    x={bx + bandWidth - 6}
-                    y={TOP - 10}
-                    fontSize="12"
-                    fontWeight="600"
-                    textAnchor="end"
-                    fill={tagColor}
-                  >
-                    {label}
-                    {traded && bandWidth > 150 && w.row?.pnlCents != null
-                      ? ` ${signedDollars(w.row.pnlCents)}`
-                      : ''}
-                  </text>
-                </g>
-              );
-            })}
-            <line
-              x1={RIGHT}
-              x2={RIGHT}
-              y1={TOP - 20}
-              y2={QUOTE_BOTTOM}
-              stroke="#00ff00"
-              strokeOpacity="0.5"
-              vectorEffect="non-scaling-stroke"
-            />
-
-            {view.ticks.map((t) => (
-              <g key={t}>
-                <line
-                  x1={LEFT}
-                  x2={RIGHT}
-                  y1={view.y(t)}
-                  y2={view.y(t)}
-                  stroke="#ffffff"
-                  strokeOpacity="0.06"
-                  vectorEffect="non-scaling-stroke"
-                />
-                <text
-                  x={RIGHT + 8}
-                  y={view.y(t) + 4}
-                  fontSize="11"
-                  fill="#ffffff"
-                  fillOpacity="0.45"
-                >
-                  {Math.round(t).toLocaleString('en-US')}
-                </text>
-              </g>
-            ))}
-
-            {windows.map((w) => {
-              const s = w.current ? strike : (w.row?.strike ?? null);
-              if (s == null) return null;
-              return (
-                <line
-                  key={w.closeMs}
-                  x1={view.x(w.fromMs)}
-                  x2={view.x(w.toMs)}
-                  y1={view.y(s)}
-                  y2={view.y(s)}
-                  stroke={TARGET_YELLOW}
-                  strokeOpacity={w.current ? 1 : 0.55}
-                  strokeWidth={w.current ? 1.5 : 1}
-                  strokeDasharray={w.current ? undefined : '5 4'}
-                  vectorEffect="non-scaling-stroke"
-                />
-              );
-            })}
+            {backdrop}
 
             {ghost &&
               (() => {
@@ -995,7 +1277,7 @@ export default function LiveChart({
             )}
 
             <g clipPath={`url(#${id}-plot)`}>
-              {view.area && <path d={view.area} fill={`url(#${id}-wash)`} />}
+              <History id={id} line={view.line} area={view.area} color={lineColor} />
               {estimate && estimate.line.length > 1 && (
                 <path
                   d={view.estimateLine}
@@ -1017,140 +1299,9 @@ export default function LiveChart({
                   vectorEffect="non-scaling-stroke"
                 />
               )}
-              <path
-                d={view.line}
-                fill="none"
-                stroke={lineColor}
-                strokeWidth="2"
-                strokeLinejoin="round"
-                strokeLinecap="round"
-                vectorEffect="non-scaling-stroke"
-              />
             </g>
 
-            <line
-              x1={LEFT}
-              x2={RIGHT}
-              y1={view.yq(50)}
-              y2={view.yq(50)}
-              stroke="#ffffff"
-              strokeOpacity="0.15"
-              strokeDasharray="3 4"
-              vectorEffect="non-scaling-stroke"
-            />
-            <line
-              x1={LEFT}
-              x2={RIGHT}
-              y1={QUOTE_TOP - 14}
-              y2={QUOTE_TOP - 14}
-              stroke="#ffffff"
-              strokeOpacity="0.14"
-              vectorEffect="non-scaling-stroke"
-            />
-            <text x={RIGHT + 8} y={QUOTE_TOP + 4} fontSize="11" fill="#ffffff" fillOpacity="0.45">
-              100¢
-            </text>
-            <text x={RIGHT + 8} y={view.yq(50) + 4} fontSize="11" fill="#ffffff" fillOpacity="0.45">
-              UP 50¢
-            </text>
-            <text
-              x={RIGHT + 8}
-              y={QUOTE_BOTTOM + 2}
-              fontSize="11"
-              fill="#ffffff"
-              fillOpacity="0.45"
-            >
-              0¢
-            </text>
-            <g clipPath={`url(#${id}-plot)`}>
-              {quoteRows.map((rows, i) => {
-                const pts = rows
-                  .filter((p) => p.yesAskCents != null)
-                  .map((p) => ({
-                    x: view.x(Math.min(p.t, windows[i].closeMs)),
-                    y: view.yq(p.yesAskCents as number),
-                  }));
-                return pts.length > 1 ? (
-                  <path
-                    key={windows[i].closeMs}
-                    d={path(pts)}
-                    fill="none"
-                    stroke="#ffffff"
-                    strokeOpacity="0.85"
-                    strokeWidth="1.5"
-                    strokeLinejoin="round"
-                    vectorEffect="non-scaling-stroke"
-                  />
-                ) : null;
-              })}
-            </g>
-
-            {windows.map((w) => (
-              <text
-                key={w.closeMs}
-                x={view.x(w.toMs)}
-                y={H - 8}
-                fontSize="11"
-                textAnchor={w.toMs === x1 ? 'end' : 'middle'}
-                fill="#ffffff"
-                fillOpacity="0.45"
-              >
-                {clock(w.toMs)}
-              </text>
-            ))}
-
-            {marks.map((t) => {
-              const at = Date.parse(t.at);
-              const mx = view.x(at);
-              const my = view.y(t.spot ?? nearest(series, at)?.p ?? view.lo);
-              const upSide = t.side === 'yes';
-              const tip = upSide ? my - 16 : my + 16;
-              const base = upSide ? my - 4 : my + 4;
-              const paid = t.priceCents == null ? null : upSide ? t.priceCents : 100 - t.priceCents;
-              const color = t.source === 'manual' ? MAGENTA : t.live ? GREEN : CYAN;
-              return (
-                <g key={t.id}>
-                  <line
-                    x1={mx}
-                    x2={mx}
-                    y1={TOP}
-                    y2={QUOTE_BOTTOM}
-                    stroke={color}
-                    strokeOpacity="0.45"
-                    strokeDasharray="2 3"
-                    vectorEffect="non-scaling-stroke"
-                  />
-                  <path
-                    d={`M${mx},${tip}L${mx - 8},${base}L${mx + 8},${base}Z`}
-                    fill={color}
-                    stroke="#000"
-                    strokeWidth="1.5"
-                    vectorEffect="non-scaling-stroke"
-                  />
-                  <circle cx={mx} cy={my} r="3.5" fill="#000" stroke={color} strokeWidth="2" />
-                  <text
-                    x={mx}
-                    y={upSide ? tip - 4 : tip + 12}
-                    fontSize="10"
-                    fontWeight="600"
-                    textAnchor="middle"
-                    fill={color}
-                  >
-                    {clock(at)}
-                  </text>
-                  {paid != null && (
-                    <circle
-                      cx={mx}
-                      cy={view.yq(paid)}
-                      r="4"
-                      fill={color}
-                      stroke="#000"
-                      strokeWidth="1.5"
-                    />
-                  )}
-                </g>
-              );
-            })}
+            {overlay}
 
             {last && (
               <g>
@@ -1309,7 +1460,7 @@ export default function LiveChart({
             className="mr-1.5 inline-block h-0.5 w-4 bg-vitae-yellow align-middle"
             aria-hidden
           />
-          Strike of each window: above it UP wins
+          Strike of each window: above it UP wins. Dashed in the open window until Kalshi posts it
         </li>
         <li>
           <span className="mr-1.5 text-vitae-green" aria-hidden>

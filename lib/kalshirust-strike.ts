@@ -1,11 +1,12 @@
 /**
  * Pre-listing strike projection for Kalshi's 15-minute BTC markets.
  *
- * Measured on 719 windows (Supabase kalshirust_ticks_1s): a window's strike is the last BRTI
- * print of the window before it, to within about $0.10. It is not the 60-second average (that
- * settles the window and sits $4.70 away on average) and not the first print after the open.
- * So the projected strike is the BRTI value at the next quarter-hour boundary: today's
- * estimate of the index plus a random-walk band for the seconds left.
+ * A window's strike is the 60-second average of the index over the minute before it opens (sixty
+ * prints ending one second before the boundary), which is also what settles the window before it.
+ * Kalshi's feed hides this: in that minute each published print is already "the average if the
+ * price held here", so the last one equals the strike and an average of them does not. Up to the
+ * final minute the projection is the live index estimate plus a random-walk band for the seconds
+ * left; inside it the bot decodes the prints and pushes its own projection (settle.rs).
  */
 
 export interface Print {
@@ -61,6 +62,25 @@ export function projectStrike(input: {
   const mid = Math.round(anchor * 100) / 100;
   const half = STRIKE_Z * sigma;
   return { boundaryMs, mid, sigma, lo: mid - half, hi: mid + half, secsLeft };
+}
+
+/** The bot's pushed projection, in the shape the chart draws. */
+export function botProjection(
+  bot: { strike: number; sd: number | null },
+  boundaryMs: number,
+  nowMs: number,
+): StrikeProjection {
+  const sigma = bot.sd ?? STRIKE_FLOOR;
+  const half = STRIKE_Z * sigma;
+  const secsLeft = Math.max(0, (boundaryMs - nowMs) / 1000);
+  return {
+    boundaryMs,
+    mid: bot.strike,
+    sigma,
+    lo: bot.strike - half,
+    hi: bot.strike + half,
+    secsLeft,
+  };
 }
 
 export interface StrikeForecastRow {

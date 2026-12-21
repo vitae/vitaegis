@@ -15,6 +15,7 @@ import {
   type HostConfig,
   type KalshirustEvent,
   type Summary,
+  strikeEstimate,
   withLiveQuote,
   exchangeCheck,
   expectedProfitCents,
@@ -1170,6 +1171,30 @@ describe('chartCall', () => {
   it('is null without a strike or volatility', () => {
     expect(call({ strike: null })).toBeNull();
     expect(call({ vol: null })).toBeNull();
+  });
+});
+
+describe('strikeEstimate', () => {
+  const CLOSE = Date.parse('2026-12-21T23:15:00Z');
+  const quote = {
+    close_time: '2026-12-21T23:15:00+00:00',
+    strike: null,
+    predicted_strike: 45064.27,
+    predicted_strike_sd: 0.01,
+    predicted_close_time: '2026-12-21T23:15:00+00:00',
+  } as KalshirustEvent;
+
+  it('stands in until the official strike is posted', () => {
+    expect(strikeEstimate(quote, CLOSE)).toEqual({ strike: 45064.27, sd: 0.01 });
+    expect(strikeEstimate({ ...quote, strike: 45064.27 }, CLOSE)).toBeNull();
+  });
+
+  it('carries over from the last minute of the window before, and only to its own window', () => {
+    const before = { ...quote, close_time: '2026-12-21T23:00:00+00:00', strike: 45069.48 };
+    expect(strikeEstimate(before, CLOSE)?.strike).toBe(45064.27);
+    expect(strikeEstimate(before, CLOSE - 900_000)).toBeNull();
+    expect(strikeEstimate(quote, CLOSE + 900_000)).toBeNull();
+    expect(strikeEstimate(null, CLOSE)).toBeNull();
   });
 });
 

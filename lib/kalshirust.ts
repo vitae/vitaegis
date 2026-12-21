@@ -68,6 +68,17 @@ export interface KalshirustEvent {
   message: string | null;
   /** The gap rule's chart-only chance of UP, on heartbeats from Dec 9; null outside 14..5 minutes left. */
   chart_prob?: number | null;
+  /** On the bot's pushed quotes only: the NO bid and Kalshi's settlement index. */
+  no_bid_cents?: number | null;
+  brti_last?: number | null;
+  brti_avg_60s?: number | null;
+  brti_as_of_ms?: number | null;
+  /** The next strike before Kalshi posts it, its one-sigma error, and the close of the window it is for. */
+  predicted_strike?: number | null;
+  predicted_strike_sd?: number | null;
+  predicted_close_time?: string | null;
+  /** Whether `strike` is Kalshi's or still only predicted; `strike` is null while predicted. */
+  strike_source?: 'official' | 'predicted' | null;
 }
 
 export interface Prediction {
@@ -378,6 +389,8 @@ export function exchangeCheck(e: KalshirustEvent | undefined): ExchangeCheck | n
 
 /** Realtime Broadcast topic the bot pushes each second's quote on. */
 export const LIVE_TOPIC = 'kalshirust';
+/** Realtime Broadcast topic open HUDs ping while visible; the bot pushes fast only while someone does. */
+export const WATCH_TOPIC = 'kalshirust-watch';
 
 /** The newer of the summary's status and a pushed quote; a pushed quote also marks the bot online. */
 export function withLiveQuote<T extends Pick<Summary, 'status' | 'online'>>(
@@ -392,6 +405,23 @@ export function withLiveQuote<T extends Pick<Summary, 'status' | 'online'>>(
     status: { ...quote, id: 'live', kind: 'status', source: 'bot' },
     online: true,
   };
+}
+
+export interface StrikeEstimate {
+  strike: number;
+  sd: number | null;
+}
+
+/** The bot's predicted strike for the window closing at `closeMs`; null once the official strike is in the quote. */
+export function strikeEstimate(
+  quote: KalshirustEvent | null | undefined,
+  closeMs: number,
+): StrikeEstimate | null {
+  if (!quote?.predicted_strike || !quote.predicted_close_time) return null;
+  if (Date.parse(quote.predicted_close_time) !== closeMs) return null;
+  const sameWindow = quote.close_time != null && Date.parse(quote.close_time) === closeMs;
+  if (sameWindow && quote.strike != null) return null;
+  return { strike: quote.predicted_strike, sd: quote.predicted_strike_sd ?? null };
 }
 
 export interface Summary {

@@ -14,7 +14,7 @@ use tokio_tungstenite::{connect_async, tungstenite::protocol::Message};
 use analytics::{ExecutionSignal, KalshiBookTop, KxBtc15mEngine};
 use models::{best_edge, clamp_binding, clamp_prob, prob_above, taker_fee, tradable_price, v2_fill_cost, v2_order_terms, Side};
 use paper::{Trade, TradeBook};
-use kalshi_btc_bot::{analog, combo, ext, gold, learn, maker_loop, online, reconcile, topup, ufc};
+use kalshi_btc_bot::{analog, combo, ext, gold, learn, maker_loop, online, reconcile, topup, ufc, watch};
 use scanner::ScanConfig;
 use std::collections::VecDeque;
 use supa::Supa;
@@ -839,6 +839,8 @@ struct Ctx {
     maker: Option<maker_loop::MakerConfig>,
     /// The open window's feeds for the maker loop.
     maker_feeds: std::sync::Mutex<Option<MakerFeeds>>,
+    /// Whether a HUD tab is open, which sets how often quotes are pushed.
+    viewers: Arc<watch::Viewers>,
 }
 
 /// What run_window shares with a maker loop it did not start: the latest tick and book, and a fill channel per loop.
@@ -2962,6 +2964,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         learn: Default::default(),
         maker: maker_loop::MakerConfig::from_env(),
         maker_feeds: std::sync::Mutex::new(None),
+        viewers: Default::default(),
     });
     match &ctx.maker {
         Some(m) => println!("[MAKER] On: real-money entries rest post-only bids up to {}c, {}c under the ask, cushion max(${:.0}, {:.1} x 1-min sigma x sqrt(min left)), lockout {:.0}s, feed age {} ms, requote debounce {} ms", m.max_entry_cents, m.bid_offset_cents, m.min_cushion_dollars, m.vol_multiplier, m.final_lockout_secs, m.max_feed_age_ms, m.requote_debounce_ms),
@@ -3153,6 +3156,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
+    if let Some(s) = &ctx.supa {
+        tokio::spawn(s.watch(ctx.viewers.clone()));
+    }
+
     if let Some(s) = ctx.supa.clone().filter(|_| SITE_ORDERS_ON || CASHOUT_ORDERS_ON) {
         tokio::spawn(manual_orders_loop(ctx.clone(), s, spot_rx.clone()));
     }
@@ -3251,10 +3258,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut last_settled = usize::MAX;
     let mut balance_read_for: Option<String> = None;
     let mut balance_tried: Option<Instant> = None;
+    let mut settle_tried: Option<Instant> = None;
+    let mut told_no_strike: Option<i64> = None;
+    let mut preview = Preview::default();
     loop {
         {
             let mut b = ctx.book.lock().await;
-            b.settle(&ctx.client, ctx.rest_base, ctx.supa.as_ref()).await;
+            // Not in a window's first seconds, when no result is out and the lookups would hold up finding the next market.
+            if chrono::Utc::now().timestamp().rem_euclid(WINDOW_SECS) >= SETTLE_AFTER_SECS && settle_tried.map_or(true, |t: Instant| t.elapsed() >= DISCOVERY_WAIT) {
+                b.settle(&ctx.client, ctx.rest_base, ctx.supa.as_ref()).await;
+                settle_tried = Some(Instant::now());
+            }
             if !windows_seen.is_empty() && b.settled_bot_count() != last_settled {
                 last_settled = b.settled_bot_count();
                 let mut traded = 0usize;
@@ -3292,7 +3306,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
 
         match discover_active_kxbtc15m(&ctx.client, ctx.rest_base).await {
-            Ok(Some((ticker, strike, close_ts))) => {
+            Ok(Some(ActiveMarket { ticker, strike: Some(strike), close_ts })) => {
                 println!("[+] Active 15m contract: {} | strike ${:.2} | closes in {}s", ticker, strike, close_ts - chrono::Utc::now().timestamp());
                 if !windows_seen.contains(&ticker) && close_ts > chrono::Utc::now().timestamp() {
                     windows_seen.push(ticker.clone());
@@ -3352,31 +3366,146 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if let Some(s) = &ctx.supa {
                         s.event(json!({ "kind": "error", "mode": ctx.mode_label(), "live": ctx.is_live(), "message": format!("ws: {}", e) }));
                     }
+                    sleep(DISCOVERY_WAIT).await;
+                }
+                continue;
+            }
+            Ok(found) => {
+                let now = chrono::Utc::now().timestamp();
+                let into = now.rem_euclid(WINDOW_SECS);
+                let close_ts = found.as_ref().map_or(now - into + WINDOW_SECS, |m| m.close_ts);
+                if told_no_strike != Some(close_ts) {
+                    told_no_strike = Some(close_ts);
+                    println!("[*] No official strike yet for the window closing {}. Retrying...", clock_utc(close_ts));
+                }
+                if found.is_some() || into < PREVIEW_SECS {
+                    preview.run(&ctx, found.as_ref().map(|m| m.ticker.as_str()), close_ts, &spot_rx, discovery_wait(now)).await;
+                    continue;
                 }
             }
-            Ok(None) => println!("[*] No active KXBTC15M contract found. Retrying..."),
             Err(e) => eprintln!("[!] REST discovery error: {}", e),
         }
-        sleep(Duration::from_secs(3)).await;
+        sleep(discovery_wait(chrono::Utc::now().timestamp())).await;
     }
+}
+
+const WINDOW_SECS: i64 = 900;
+const DISCOVERY_WAIT: Duration = Duration::from_secs(3);
+const SETTLE_AFTER_SECS: i64 = 8;
+/// With no market listed, the next strike's prediction is pushed this far into the window and no further.
+const PREVIEW_SECS: i64 = 180;
+/// Seconds between database writes of the live status, and of the status history.
+const STATUS_DB_SECS: i64 = 5;
+
+/// Kalshi lists the next market 10 to 40 s after the last one closes.
+fn discovery_wait(now: i64) -> Duration {
+    match now.rem_euclid(WINDOW_SECS) {
+        0..=14 => Duration::from_millis(500),
+        15..=59 => Duration::from_secs(1),
+        _ => DISCOVERY_WAIT,
+    }
+}
+
+fn clock_utc(ts: i64) -> String {
+    chrono::DateTime::from_timestamp(ts, 0).map_or(String::new(), |d| d.format("%H:%M UTC").to_string())
+}
+
+/// The strike Kalshi will post for the window opening at `open_ts`. For the HUD only: no rule reads it.
+fn predicted_strike(ctx: &Ctx, now_ms: i64, open_ts: i64) -> Option<settle::StrikePrediction> {
+    let candle = ctx.vol.lock().unwrap().sigma_15m().map_or(0.0, |s| s / 30.0);
+    let b = ctx.brti.lock().unwrap();
+    b.predict_strike(now_ms, open_ts, b.sigma_1s().unwrap_or(0.00005).max(candle))
+}
+
+/// A status row as the HUD gets it: stamped, with the settlement index, and the strike predicted for the window opening
+/// at `open_ts`. The events table has none of these columns.
+fn live_quote(ctx: &Ctx, st: &serde_json::Value, open_ts: i64) -> serde_json::Value {
+    let now = chrono::Utc::now();
+    let mut q = st.clone();
+    q["created_at"] = json!(now.to_rfc3339());
+    q["no_bid_cents"] = json!(q["yes_ask_cents"].as_i64().map(|a| 100 - a));
+    {
+        let b = ctx.brti.lock().unwrap();
+        if b.fresh(now.timestamp()) {
+            q["brti_last"] = json!(b.raw.last());
+            q["brti_avg_60s"] = json!(b.rolling.last());
+            q["brti_as_of_ms"] = json!(b.as_of * 1000);
+        }
+    }
+    let predicted = predicted_strike(ctx, now.timestamp_millis(), open_ts);
+    if let Some(p) = predicted {
+        q["predicted_strike"] = json!((p.strike * 100.0).round() / 100.0);
+        q["predicted_strike_sd"] = json!((p.sd * 100.0).round() / 100.0);
+        q["predicted_close_time"] = json!(chrono::DateTime::from_timestamp(open_ts + WINDOW_SECS, 0).map(|d| d.to_rfc3339()));
+    }
+    q["strike_source"] = if q["strike"].is_number() { json!("official") } else { json!(predicted.map(|_| "predicted")) };
+    q
+}
+
+/// Pushes the window that has no official strike yet to the HUD, with `strike` null.
+#[derive(Default)]
+struct Preview {
+    pushed_ms: i64,
+    saved: i64,
+}
+
+impl Preview {
+    async fn run(&mut self, ctx: &Ctx, ticker: Option<&str>, close_ts: i64, spot_rx: &tokio::sync::watch::Receiver<f64>, wait: Duration) {
+        let until = Instant::now() + wait;
+        loop {
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            if let Some(s) = ctx.supa.as_ref().filter(|_| now_ms - self.pushed_ms >= ctx.viewers.push_gap_ms(now_ms)) {
+                let now = now_ms / 1000;
+                let spot = *spot_rx.borrow();
+                let st = json!({
+                    "kind": "status", "source": "bot", "mode": ctx.mode_label(), "live": ctx.is_live(),
+                    "ticker": ticker, "close_time": chrono::DateTime::from_timestamp(close_ts, 0).map(|d| d.to_rfc3339()),
+                    "seconds_to_close": close_ts - now, "spot": (spot > 0.0).then_some(spot), "strike": null,
+                    "message": "waiting for Kalshi's official strike",
+                });
+                let quote = live_quote(ctx, &st, close_ts - WINDOW_SECS);
+                if quote["predicted_strike"].is_number() {
+                    self.pushed_ms = now_ms;
+                    s.broadcast("kalshirust", "status", &quote);
+                    if now - self.saved >= STATUS_DB_SECS {
+                        s.patch_config(json!({ "live_status": quote }));
+                        self.saved = now;
+                    }
+                }
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return;
+            }
+            sleep(left.min(Duration::from_millis(100))).await;
+        }
+    }
+}
+
+/// An open KXBTC15M market; `strike` is Kalshi's `floor_strike`, None until it is posted.
+#[derive(Debug, Clone, PartialEq)]
+struct ActiveMarket {
+    ticker: String,
+    strike: Option<f64>,
+    close_ts: i64,
 }
 
 /// The window to trade from Kalshi's list of open KXBTC15M markets: the one closing soonest that has not closed yet.
 /// Dec 17 08:00 UTC: Kalshi kept the 03:00 market listed as open past its close, and taking the first row made the bot
 /// re-read that dead window for 1.5 hours (no signals, no results) until it was restarted.
-fn pick_active_market(markets: &[serde_json::Value], now: i64) -> Option<(String, f64, i64)> {
+fn pick_active_market(markets: &[serde_json::Value], now: i64) -> Option<ActiveMarket> {
     markets
         .iter()
         .filter_map(|m| {
             let ticker = m["ticker"].as_str().filter(|t| !t.is_empty())?.to_string();
-            let strike = m["floor_strike"].as_f64()?;
+            let strike = m["floor_strike"].as_f64().filter(|s| *s > 0.0);
             let close_ts = m["close_time"].as_str().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()).map(|d| d.timestamp())?;
-            (close_ts > now).then_some((ticker, strike, close_ts))
+            (close_ts > now).then_some(ActiveMarket { ticker, strike, close_ts })
         })
-        .min_by_key(|(_, _, close_ts)| *close_ts)
+        .min_by_key(|m| m.close_ts)
 }
 
-async fn discover_active_kxbtc15m(client: &reqwest::Client, rest_base: &str) -> Result<Option<(String, f64, i64)>, Box<dyn std::error::Error>> {
+async fn discover_active_kxbtc15m(client: &reqwest::Client, rest_base: &str) -> Result<Option<ActiveMarket>, Box<dyn std::error::Error>> {
     let url = format!("{}/markets?series_ticker=KXBTC15M&status=open&limit=10", rest_base);
     let resp: serde_json::Value = client.get(&url).send().await?.json().await?;
     Ok(resp["markets"].as_array().and_then(|a| pick_active_market(a, chrono::Utc::now().timestamp())))
@@ -3613,7 +3742,7 @@ async fn run_window(
     let mut sim_comeback_spent = 0.0_f64;
     let mut last_early_attempt = 0i64;
     let mut last_status = 0i64;
-    let mut last_live = 0i64;
+    let mut last_live_ms = 0i64;
     let mut last_print = 0i64;
     let mut calib: Vec<(i64, f64, f64, f64, Option<f64>)> = Vec::new();
     let mut engine = KxBtc15mEngine::new(strike, ctx.settle_noise_dollars);
@@ -4524,8 +4653,9 @@ async fn run_window(
                     );
                     last_print = now;
                 }
-                if now != last_live {
-                    if let Some(s) = &ctx.supa {
+                if let Some(s) = &ctx.supa {
+                    let (push, save) = (now_ms - last_live_ms >= ctx.viewers.push_gap_ms(now_ms), now - last_status >= STATUS_DB_SECS);
+                    if push || save {
                         let st = json!({
                             "kind": "status", "source": "bot", "mode": ctx.mode_label(), "live": ctx.is_live(),
                             "ticker": ticker, "close_time": chrono::DateTime::from_timestamp(close_ts, 0).map(|d| d.to_rfc3339()),
@@ -4536,16 +4666,15 @@ async fn run_window(
                             "model_prob": est.p_yes, "edge_cents": edge.map(|e| e.cents),
                             "side": edge.map(|e| e.side.as_str()), "price_cents": edge.map(|e| (e.price * 100.0).round() as i64),
                             "message": format!("settlement engine | {}/60 prints known | est {:.2} ± {:.2} | strike {:.2} | {}", est.known_prints, est.mean, est.sd, strike, a_label),                        });
-                        let mut quote = st.clone();
-                        quote["created_at"] = json!(chrono::Utc::now().to_rfc3339());
+                        let quote = live_quote(ctx, &st, close_ts);
                         s.broadcast("kalshirust", "status", &quote);
-                        s.patch_config(json!({ "live_status": quote }));
-                        if now - last_status >= 5 {
+                        last_live_ms = now_ms;
+                        if save {
+                            s.patch_config(json!({ "live_status": quote }));
                             s.event(st);
                             last_status = now;
                         }
                     }
-                    last_live = now;
                 }
                 if let Some(edge) = edge {
                     let settle_p_win = match edge.side { Side::Yes => est.p_yes, Side::No => 1.0 - est.p_yes };
@@ -4653,9 +4782,11 @@ async fn run_window(
             );
             last_print = now;
         }
-        if now != last_live {
-            if let Some(s) = &ctx.supa {
-                let st = json!({
+        if let Some(s) = &ctx.supa {
+            let now_ms = chrono::Utc::now().timestamp_millis();
+            let (push, save) = (now_ms - last_live_ms >= ctx.viewers.push_gap_ms(now_ms), now - last_status >= STATUS_DB_SECS);
+            if push || save {
+                let mut st = json!({
                     "kind": "status", "source": "bot", "mode": ctx.mode_label(), "live": ctx.is_live(),
                     "ticker": ticker, "close_time": chrono::DateTime::from_timestamp(close_ts, 0).map(|d| d.to_rfc3339()),
                     "seconds_to_close": rem as i64, "spot": spot, "strike": strike, "vol_window": sigma,
@@ -4664,21 +4795,20 @@ async fn run_window(
                     "no_ask_cents": no_ask.map(|a| (a * 100.0).round() as i64),
                     "model_prob": p_yes,
                     "chart_prob": gap_p,
-                    "features": with_learn_p(market_features(&ctx.vol.lock().unwrap(), book.depth(FEATURE_DEPTH_CENTS), now), learn_p),
                     "edge_cents": edge.map(|e| e.cents),
                     "side": edge.map(|e| e.side.as_str()),
                     "price_cents": edge.map(|e| (e.price * 100.0).round() as i64),
                     "message": format!("gbm {:.1}% | 2m momentum {:+.3}% | momentum weight {:.2} | model weight {:.2}", p_gbm * 100.0, mom * 100.0, ctx.momentum_weight, ctx.model_weight),                });
-                let mut quote = st.clone();
-                quote["created_at"] = json!(chrono::Utc::now().to_rfc3339());
+                let quote = live_quote(ctx, &st, close_ts);
                 s.broadcast("kalshirust", "status", &quote);
-                s.patch_config(json!({ "live_status": quote }));
-                if now - last_status >= 5 {
+                last_live_ms = now_ms;
+                if save {
+                    st["features"] = with_learn_p(market_features(&ctx.vol.lock().unwrap(), book.depth(FEATURE_DEPTH_CENTS), now), learn_p);
+                    s.patch_config(json!({ "live_status": quote }));
                     s.event(st);
                     last_status = now;
                 }
             }
-            last_live = now;
         }
 
         let Some(edge) = edge else { continue };
@@ -4700,7 +4830,15 @@ async fn run_window(
         }
     }
 
-    // The window closed: read the settlement value off the feed and score the estimates.
+    // Scored on its own task, so the search for the next window starts at the close.
+    if !calib.is_empty() || !learn_samples.is_empty() {
+        tokio::spawn(score_window(ctx.clone(), ticker, strike, close_ts, calib, learn_samples, analog_vecs));
+    }
+    Ok(())
+}
+
+/// Reads the closed window's settlement value off the feed, scores the estimates against it and learns the window.
+async fn score_window(ctx: Arc<Ctx>, ticker: String, strike: f64, close_ts: i64, calib: Vec<(i64, f64, f64, f64, Option<f64>)>, learn_samples: Vec<online::Sample>, analog_vecs: Vec<[f64; 7]>) {
     if !calib.is_empty() {
         sleep(Duration::from_secs(5)).await;
         let settled = {
@@ -4755,7 +4893,6 @@ async fn run_window(
             }
         }
     }
-    Ok(())
 }
 
 /// Record a trade, placing it first when live. True when a position now exists.
@@ -6524,8 +6661,17 @@ mod tests {
         let now = chrono::DateTime::parse_from_rfc3339("2026-12-17T09:27:00Z").unwrap().timestamp();
         assert_eq!(pick_active_market(&list, now), None);
         let now = chrono::DateTime::parse_from_rfc3339("2026-12-17T08:05:00Z").unwrap().timestamp();
-        assert_eq!(pick_active_market(&list, now).map(|x| x.0), Some("NEXT".to_string()));
+        assert_eq!(pick_active_market(&list, now).map(|x| x.ticker), Some("NEXT".to_string()));
         assert_eq!(pick_active_market(&[], now), None);
+        let mut waiting = list.clone();
+        waiting[1]["floor_strike"] = json!(null);
+        assert_eq!(pick_active_market(&waiting, now).map(|x| (x.ticker, x.strike)), Some(("NEXT".to_string(), None)), "listed without a strike it is found, but has none to trade on");
+    }
+
+    #[test]
+    fn discovery_is_fast_only_right_after_a_close() {
+        let close = 1_797_894_000;
+        assert_eq!([0, 14, 15, 59, 60, 899].map(|s| discovery_wait(close + s).as_millis()), [500, 500, 1000, 1000, 3000, 3000]);
     }
 
     #[test]

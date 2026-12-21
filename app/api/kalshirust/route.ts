@@ -23,7 +23,7 @@ const PAPER_ROWS = 2000;
 const MISSING = 'kalshirust tables missing: run supabase/migrations/20261101130000_kalshirust.sql';
 
 /** How long one read of the tables serves every open HUD: the live quote between reads comes from the bot's push. */
-const TTL_MS = 2_000;
+const TTL_MS = 5_000;
 const FRESH_FLOOR_MS = 300;
 /** A read that takes longer than this is answered with an error instead of hanging the page. */
 const READ_TIMEOUT_MS = 10_000;
