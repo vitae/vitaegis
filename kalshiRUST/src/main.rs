@@ -273,7 +273,7 @@ const GAP_LIVE: bool = true;
 /// asking to hone in on fitted and chart. Research records since Dec 6-8 ($5 each): fitted 91 of 105 won (+29% on stake; first
 /// buy a window 81%, repeat buys 33 of 33); chart under 65c 56 of 73 (+28%), 65c and up lost. Both added, chart capped at
 /// CHART_REAL_MAX_PRICE.
-const REAL_RULES: &[&str] = &["learn", "fitted", "chart", "sharp", "late", "settle"];
+const REAL_RULES: &[&str] = &["learn", "fitted", "chart", "sharp", "late"];
 /// Dec 16 23:19 UTC, the owner: "Fitted and chart should be live and real money", after a review of the rules since Dec 12
 /// (research: fitted 87 buys 93% +30% of the stake, chart 74 buys 84% +23%). Every chart and fitted paper signal now also
 /// goes to real money: chart's real cap went from 64c to CHART_MAX_PRICE and fitted's 55c-64c real skip is off
@@ -693,14 +693,14 @@ fn mode_params(name: &str) -> ModeParams {
             bets_per_window: f("BETS_PER_WINDOW", 1.0) as usize,
             min_secs_left: f("MIN_SECS_LEFT", 90.0),
             max_secs_left: f("MAX_SECS_LEFT", 300.0),
-            settle_min_pwin: f("SETTLE_MIN_PWIN", 0.88),
-            settle_min_known: f("SETTLE_MIN_KNOWN", 25.0) as usize,
+            settle_min_pwin: f("SETTLE_MIN_PWIN", 0.75),
+            settle_min_known: f("SETTLE_MIN_KNOWN", 0.0) as usize,
             settle_min_edge_cents: f("SETTLE_MIN_EDGE_CENTS", 2.0),
             settle_second_min_pwin: f("SETTLE_SECOND_MIN_PWIN", 0.95),
             settle_second_min_known: SETTLE_SECOND_MIN_KNOWN,
             kelly_mult: 0.0,
             sure_mult: f("SURE_BET_MULT", 1.0),
-            settle_trades: 1,
+            settle_trades: 0,
             early_engine: env::var("EARLY_ENGINE").map(|v| v.eq_ignore_ascii_case("true")).unwrap_or(false),
             max_price: f("SETTLE_MAX_PRICE", 0.97),
             min_ev_dollars: f("MIN_EV_DOLLARS", 0.15),
@@ -1109,7 +1109,7 @@ const SIM_DAILY_LOSS_LIMIT_DEFAULT: f64 = 3_000.0;
 const SIM_STAKE_DOLLARS: f64 = 100.0;
 /// The simulated account restarts at $10,000 from here (Dec 15 03:00 UTC; owner 02:44: "restart the bot and the hud and clear tables").
 /// Older sim trades stay in the records but no longer count toward its balance, stop or form.
-const SIM_START_TS: i64 = 1797803100;
+const SIM_START_TS: i64 = 1797818400;
 
 fn is_sim(t: &paper::Trade) -> bool {
     t.client_order_id.starts_with("sim-") && t.placed_ts >= SIM_START_TS
@@ -1669,26 +1669,6 @@ fn microstructure_hostile(f: &serde_json::Value, side: Side) -> Option<String> {
         }
     }
     None
-}
-
-/// Paper-only early reversal: a cheap trailing side (15c to 28c ask) with 2 to 9 minutes left, BTC 0.25 to 0.85 engine
-/// sigmas from the strike, when Hyperliquid already trades toward the strike and Coinbase flow and book agree.
-fn early_reversal_signal(yes_bid: f64, yes_ask: f64, eval_spot: f64, strike: f64, secs_left: f64, z: Option<f64>, f: &serde_json::Value) -> Option<models::Edge> {
-    if !(120.0..=540.0).contains(&secs_left) || !z.map_or(false, |z| (0.25..=0.85).contains(&z)) {
-        return None;
-    }
-    let (side, ask, sign) = if eval_spot < strike { (Side::Yes, yes_ask, 1.0) } else { (Side::No, 1.0 - yes_bid, -1.0) };
-    if !(0.15..=0.28).contains(&ask) {
-        return None;
-    }
-    let (hl, cb) = (f["hl_px"].as_f64().filter(|p| *p > 0.0)?, f["cbm_px"].as_f64().filter(|p| *p > 0.0)?);
-    if sign * ((hl - cb) / cb * 10_000.0) < 3.0 || sign * f["cb_ofi10"].as_f64()? < 2.5 || sign * f["cb_imb10"].as_f64()? < 0.20 {
-        return None;
-    }
-    let p_rev = (ask + 0.12).min(0.45);
-    let p_yes = if side == Side::Yes { p_rev } else { 1.0 - p_rev };
-    let cents = models::ev_cents(p_yes, side, ask);
-    (cents > 0.0).then_some(models::Edge { side, price: ask, cents, p_yes })
 }
 
 /// Every check a real order must pass before it is sent, or the reason it may not go.
@@ -3508,7 +3488,6 @@ async fn run_window(
     let mut reversal_done = false;
     let mut chart_done = false;
     let mut gap_done = false;
-    let mut early_rev_done = false;
     let mut learn_samples: Vec<online::Sample> = Vec::new();
     let mut learn_last = 0i64;
     let mut learn_buys = 0u32;
@@ -4071,16 +4050,6 @@ async fn run_window(
                     let learn_z = engine_z(eval_spot, strike, rem, ctx.vol.lock().unwrap().sigma_15m());
                     if learn_tick && (LEARN_MIN_SECS_LEFT..=LEARN_MAX_SECS_LEFT).contains(&rem) {
                         learn_samples.push(smp);
-                    }
-                    if !early_rev_done && leg_on(ctx, true) {
-                        if let Some(edge) = early_reversal_signal(bid, ask, eval_spot, strike, rem, learn_z, &f) {
-                            early_rev_done = true;
-                            let (balance, allowed) = sim_state(ctx).await;
-                            let note = format!("early reversal | {:.0}s left | {} @ {:.0}c, Hyperliquid and Coinbase flow turning toward the strike | BTC {:+.0} from the strike | sim balance ${:.2}", rem, edge.side.as_str().to_uppercase(), edge.price * 100.0, spot - strike, balance);
-                            if allowed {
-                                sim_record(ctx, &ticker, strike, close_ts, spot, edge, LEARN_STAKE_DOLLARS.min(balance), "early_rev", &note).await;
-                            }
-                        }
                     }
                     let calm_trend = {
                         let v = ctx.vol.lock().unwrap();
@@ -6098,7 +6067,7 @@ mod tests {
     fn normal_checks_the_sharp_rise_at_five_four_three_and_one_minutes() {
         std::env::remove_var("BETS_PER_WINDOW");
         let m = mode_params("NORMAL");
-        assert_eq!((m.bets_per_window, m.settle_trades), (1, 1));
+        assert_eq!((m.bets_per_window, m.settle_trades), (1, 0));
         assert_eq!(SHARP_CHECKS_SECS_LEFT, &[300.0, 240.0, 180.0, 60.0]);
     }
 
@@ -6356,34 +6325,8 @@ mod tests {
     }
 
     #[test]
-    fn early_reversal_needs_a_cheap_trailing_side_and_flow_toward_the_strike() {
-        let f = json!({"hl_px": 50_020.0, "cbm_px": 50_000.0, "cb_ofi10": 3.0, "cb_imb10": 0.3});
-        // BTC under the strike, YES asks 20c: the trailing side is YES.
-        let e = early_reversal_signal(0.19, 0.20, 49_990.0, 50_000.0, 300.0, Some(0.5), &f).unwrap();
-        assert_eq!(e.side, Side::Yes);
-        assert!((e.price - 0.20).abs() < 1e-9 && e.cents > 0.0 && (e.p_yes - 0.32).abs() < 1e-9);
-        // BTC over the strike: NO trails; flow must point down.
-        let down = json!({"hl_px": 49_980.0, "cbm_px": 50_000.0, "cb_ofi10": -3.0, "cb_imb10": -0.3});
-        let n = early_reversal_signal(0.79, 0.80, 50_010.0, 50_000.0, 300.0, Some(0.5), &down).unwrap();
-        assert_eq!(n.side, Side::No);
-        assert!((n.price - 0.21).abs() < 1e-9 && (n.p_yes - 0.67).abs() < 1e-9);
-        assert!(early_reversal_signal(0.79, 0.80, 50_010.0, 50_000.0, 300.0, Some(0.5), &f).is_none(), "flow the wrong way");
-        let go = |bid, ask, secs, z, f: &serde_json::Value| early_reversal_signal(bid, ask, 49_990.0, 50_000.0, secs, z, f);
-        assert!(go(0.19, 0.20, 119.0, Some(0.5), &f).is_none() && go(0.19, 0.20, 541.0, Some(0.5), &f).is_none());
-        assert!(go(0.19, 0.20, 300.0, Some(0.24), &f).is_none() && go(0.19, 0.20, 300.0, Some(0.86), &f).is_none() && go(0.19, 0.20, 300.0, None, &f).is_none());
-        assert!(go(0.13, 0.14, 300.0, Some(0.5), &f).is_none() && go(0.28, 0.29, 300.0, Some(0.5), &f).is_none());
-        let weak = |k: &str, v: f64| { let mut g = f.clone(); g[k] = json!(v); g };
-        assert!(go(0.19, 0.20, 300.0, Some(0.5), &weak("hl_px", 50_014.0)).is_none(), "2.8 bps lead");
-        assert!(go(0.19, 0.20, 300.0, Some(0.5), &weak("cb_ofi10", 2.4)).is_none());
-        assert!(go(0.19, 0.20, 300.0, Some(0.5), &weak("cb_imb10", 0.19)).is_none());
-        assert!(go(0.19, 0.20, 300.0, Some(0.5), &json!({})).is_none());
-        // The assumed win chance is capped at 45%.
-        assert!(early_reversal_signal(0.26, 0.27, 49_990.0, 50_000.0, 300.0, Some(0.5), &f).unwrap().p_yes <= 0.45);
-    }
-
-    #[test]
     fn only_the_learning_model_trades_real_money() {
-        assert_eq!(REAL_RULES, &["learn", "fitted", "chart", "sharp", "late", "settle"]);
+        assert_eq!(REAL_RULES, &["learn", "fitted", "chart", "sharp", "late"]);
     }
 
     #[test]
@@ -6434,11 +6377,9 @@ mod tests {
     }
 
     #[test]
-    fn normal_last_90_floor_defaults_to_the_88_percent_target() {
+    fn normal_last_90_floor_defaults_to_the_75_percent_target() {
         std::env::remove_var("SETTLE_MIN_PWIN");
-        std::env::remove_var("SETTLE_MIN_KNOWN");
-        assert_eq!(mode_params("NORMAL").settle_min_pwin, 0.88);
-        assert_eq!(mode_params("NORMAL").settle_min_known, 25);
+        assert_eq!(mode_params("NORMAL").settle_min_pwin, 0.75);
     }
 
     #[test]
