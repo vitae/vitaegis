@@ -58,7 +58,7 @@ const SHARP_RISE_LIVE: bool = false;
 /// also places a real $20 order (LIVE_STAKE_DOLLARS) on the same side, if the real account's window side allows it. On
 /// from the 04:15 UTC restart; Late and Hermes stay paper, never live (owner 03:52 UTC).
 /// Dec 17 15:46 UTC (owner: "yes i want it live, restart"): sharp rise real again at the flat stake, one slot per window (paper 2 of 8, +$229.58 since the Dec 10 reset).
-const SHARP_REAL: bool = true;
+const SHARP_REAL: bool = false;
 /// Dec 8, the owner: "only keep rules above 65%". Of the rules with real trades, dip (0 of 1), chart (0 of 1), comeback
 /// (0 of 3) and comeback8 (1 of 3) are under it. The other three were already paper; this takes the dip rule out of
 /// real money too, whatever the tuner's switch says.
@@ -344,7 +344,8 @@ const GAP_LIVE: bool = true;
 /// asking to hone in on fitted and chart. Research records since Dec 6-8 ($5 each): fitted 91 of 105 won (+29% on stake; first
 /// buy a window 81%, repeat buys 33 of 33); chart under 65c 56 of 73 (+28%), 65c and up lost. Both added, chart capped at
 /// CHART_REAL_MAX_PRICE.
-const REAL_RULES: &[&str] = &["learn", "fitted", "chart", "sharp", "late"];
+/// Dec 21 20:40 UTC, owner: "remove any rule that isn't profitable": sharp rise and late leave real money (see SIM_DROPPED_RULES).
+const REAL_RULES: &[&str] = &["learn", "fitted", "chart"];
 /// Dec 16 23:19 UTC, the owner: "Fitted and chart should be live and real money", after a review of the rules since Dec 12
 /// (research: fitted 87 buys 93% +30% of the stake, chart 74 buys 84% +23%). Every chart and fitted paper signal now also
 /// goes to real money: chart's real cap went from 64c to CHART_MAX_PRICE and fitted's 55c-64c real skip is off
@@ -457,7 +458,10 @@ fn count_strike_cross(last: &mut Option<i8>, crosses: &mut u32, spot: f64, strik
 const PULLBACK_MAX_SECS_LEFT: f64 = 600.0;
 const COMEBACK8_MAX_SECS_LEFT: f64 = 300.0;
 /// Rules the simulated account does not trade (none at present; sure was dropped then tightened instead, Dec 9).
-const SIM_DROPPED_RULES: [&str; 0] = [];
+/// Dec 21 20:40 UTC, owner: "remove any rule that isn't profitable". Return per bet on the paper account since Dec 10: sure -5.6% (61 bets),
+/// late -9.6% (15), gap -8.5% (10), pullback -22.8% (15), hermes -18.6% (11), reversal -19% (46), sharp rise -66% (8, 2 won at 63c),
+/// squeeze -104% (1), comeback8 -105% (5). Kept: learn +6%, fitted +14%, analog matcher +17%, forecast +0.6%, final, chart.
+const SIM_DROPPED_RULES: [&str; 9] = ["sure", "late", "gap", "pullback", "hermes", "reversal", "sharp", "squeeze", "comeback8"];
 /// The comeback idea on paper: the trailing side asking 10c to 49c with 2 to 10 minutes left, when a random walk at
 /// BTC's realized volatility over the last 15 minutes gives it 10c or more above its ask. Backtested Dec 6 against
 /// the 1,591 windows the bot quoted Nov 2 to Dec 6 (Coinbase one-minute candles, $5 a trade, the taker fee):
@@ -1181,7 +1185,7 @@ const SIM_DAILY_LOSS_LIMIT_DEFAULT: f64 = 3_000.0;
 const SIM_STAKE_DOLLARS: f64 = 100.0;
 /// The simulated account restarts at $10,000 from here (Dec 15 03:00 UTC; owner 02:44: "restart the bot and the hud and clear tables").
 /// Older sim trades stay in the records but no longer count toward its balance, stop or form.
-const SIM_START_TS: i64 = 1797820200;
+const SIM_START_TS: i64 = 1797886800;
 
 fn is_sim(t: &paper::Trade) -> bool {
     t.client_order_id.starts_with("sim-") && t.placed_ts >= SIM_START_TS
@@ -1248,6 +1252,9 @@ fn near_strike_skip(spot: f64, strike: f64, secs_left: i64) -> bool {
 /// Record a simulated-account trade of `dollars` at the edge's price. True when one was recorded.
 #[allow(clippy::too_many_arguments)]
 async fn sim_record(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, spot: f64, edge: models::Edge, _rule_dollars: f64, rule: &str, note: &str) -> bool {
+    if SIM_DROPPED_RULES.contains(&rule) {
+        return false;
+    }
     let dollars = SIM_STAKE_DOLLARS;
     let count = (dollars / edge.price).floor() as u32;
     if count < 1 || !(0.01..=0.99).contains(&edge.price) {
@@ -1670,7 +1677,7 @@ const PULLBACK_MIN_ENGINE_Z: f64 = 1.0;
 /// trades the paper account only. Its Dec 12 22:56 UTC real buy read 99% on its walk sigma (2.5+ sigmas, stake x3) while
 /// Kalshi asked 73c; BTC fell $61 in the last 3 minutes and it lost $15.07. Its 15 real wins were all at 85c or more.
 /// Back to real money once its paper-account trades from the Dec 13 restart number 20+ with 75%+ won (owner's bar).
-const LATE_LIVE: bool = true;
+const LATE_LIVE: bool = false;
 
 /// Dec 13 03:06 UTC, the owner: "raise my bets to $20". Every real-money bot order is LIVE_STAKE_DOLLARS, whatever the rule
 /// or stake tier asked (no x2/x3, no balance share), and never more than the balance. Paper stays at SIM_STAKE_DOLLARS.
@@ -6599,7 +6606,7 @@ mod tests {
 
     #[test]
     fn only_the_learning_model_trades_real_money() {
-        assert_eq!(REAL_RULES, &["learn", "fitted", "chart", "sharp", "late"]);
+        assert_eq!(REAL_RULES, &["learn", "fitted", "chart"]);
     }
 
     #[test]
