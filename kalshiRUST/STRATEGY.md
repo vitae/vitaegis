@@ -1503,3 +1503,10 @@ fitted on the same data. Paper only, one buy a window, same paper skips as every
 - Dec 21 02:03 UTC, owner: two paper-only rules added: "squeeze" (quiet market at the strike breaking out, assumed edge 8c) and "analog" (k-NN over past windows, needs 25 windows, fills analogs.jsonl). View kalshirust_margin_gaps ranks both sides by price band and flow. Real rules unchanged.
 
 - Dec 21 02:18 UTC, owner: "keep the bot on paper at $100 bets", "reset the hud", "restart the bot". LIVE_TRADING=false by systemd drop-in kalshi-bot.service.d/paper.conf; paper account and HUD count from 02:30 UTC.
+
+## Dec 21: paper rule "final" restored (last 45 seconds)
+
+Owner: "add the timing of the last 45 seconds rule". Re-applied the Dec 12 rule unchanged (558ad8f): 10-45 s left, buys the side
+the settlement engine projects when it asks 90c or less, the projection is $2+ past the strike and the engine's chance beats the
+ask and fee by 5c, once a window, paper only. Dec 10-12 evidence: in 21 windows settling within $10 of the strike its side won
+90% at 30-45 s and 100% at 10 s against the market favourite's 81% (thin; it never traded Dec 12-13). Real money needs the owner's OK.
