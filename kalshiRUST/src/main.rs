@@ -209,7 +209,7 @@ const FORECAST_MAX_SECS_LEFT: f64 = 615.0;
 /// is a guard against obvious wrong-way bets, not a measured gain.
 const FORECAST_VETO_MIN: f64 = 0.35;
 fn forecast_veto(sim_rule: &str, p_side: Option<f64>) -> bool {
-    !matches!(sim_rule, "forecast" | "final") && p_side.map_or(false, |p| p < FORECAST_VETO_MIN)
+    !matches!(sim_rule, "forecast" | "final" | "doubledown") && p_side.map_or(false, |p| p < FORECAST_VETO_MIN)
 }
 fn forecast_p_up(spot: f64, strike: f64, secs_left: f64, sigma_short: f64, sigma_long: f64) -> Option<f64> {
     let sigma = (sigma_short + sigma_long) / 2.0 * FORECAST_VOL_SCALE;
@@ -1187,6 +1187,14 @@ const SIM_STAKE_DOLLARS: f64 = 100.0;
 /// Older sim trades stay in the records but no longer count toward its balance, stop or form.
 /// Analog matcher paper record Dec 21 (42 bets, one day): under 40c 9 of 18 +32%, 40-59c -15%, 60-79c -3%. Only the cheap band is kept; paper only until 100 bets at 70%.
 const ANALOG_MAX_PRICE: f64 = 0.40;
+/// Double Down (owner Dec 21 23:33 UTC): paper only. After the window's first paper buy, buy the held side again whenever its price is 4c or more
+/// under the lowest buy so far, at most 3 times a window, 30 s apart, 60 s or more before the close. Replay (151 windows Dec 10-21, held side at 22c
+/// or less): 26 won (17%) at 20.5c, -7.6c a contract Dec 10-15 and -0.7c Dec 16-21, so it is a paper trial to prove itself over about 50 bets.
+const DOUBLE_DOWN_MAX_BUYS: u32 = 3;
+const DOUBLE_DOWN_GAP_SECS: i64 = 30;
+const DOUBLE_DOWN_MIN_SECS: f64 = 60.0;
+const DOUBLE_DOWN_MIN_DROP: f64 = 0.04;
+const DOUBLE_DOWN_MIN_PRICE: f64 = 0.05;
 const SIM_START_TS: i64 = 1797893100;
 
 fn is_sim(t: &paper::Trade) -> bool {
@@ -3628,6 +3636,8 @@ async fn run_window(
     let mut gap_done = false;
     let mut squeeze_done = false;
     let mut analog_done = false;
+    let mut dd_buys = 0u32;
+    let mut dd_last = 0i64;
     let mut analog_last = 0i64;
     let mut analog_vecs: Vec<[f64; 7]> = Vec::new();
     let mut learn_samples: Vec<online::Sample> = Vec::new();
@@ -4245,6 +4255,28 @@ async fn run_window(
                                     if allowed {
                                         sim_record(ctx, &ticker, strike, close_ts, spot, edge, LEARN_STAKE_DOLLARS.min(balance), "analog", &note).await;
                                     }
+                                }
+                            }
+                        }
+                    }
+                    if dd_buys < DOUBLE_DOWN_MAX_BUYS && now - dd_last >= DOUBLE_DOWN_GAP_SECS && rem >= DOUBLE_DOWN_MIN_SECS && strike > 0.0 && leg_on(ctx, true) {
+                        let held = {
+                            let b = ctx.book.lock().await;
+                            b.window_side(&ticker, true).map(str::to_string).map(|side| {
+                                let low = b.trades.iter().filter(|t| t.ticker == ticker && t.client_order_id.starts_with("sim-") && t.side == side).map(|t| t.price).fold(f64::MAX, f64::min);
+                                (side, low)
+                            })
+                        };
+                        if let Some((side, low)) = held {
+                            let (s, price) = if side == "yes" { (Side::Yes, ask) } else { (Side::No, 1.0 - bid) };
+                            if price <= low - DOUBLE_DOWN_MIN_DROP + 1e-9 && (DOUBLE_DOWN_MIN_PRICE..=0.95).contains(&price) {
+                                dd_buys += 1;
+                                dd_last = now;
+                                let (balance, allowed) = sim_state(ctx).await;
+                                let note = format!("double down | {:.0}s left | {} again at {:.0}c, {:.0}c under the lowest buy so far | BTC {:+.0} from the strike | sim balance ${:.2}", rem, side.to_uppercase(), price * 100.0, (low - price) * 100.0, spot - strike, balance);
+                                if allowed {
+                                    let edge = models::Edge { side: s, price, cents: 0.0, p_yes: if s == Side::Yes { price } else { 1.0 - price } };
+                                    sim_record(ctx, &ticker, strike, close_ts, spot, edge, LEARN_STAKE_DOLLARS.min(balance), "doubledown", &note).await;
                                 }
                             }
                         }
