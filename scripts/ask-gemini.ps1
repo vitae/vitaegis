@@ -7,7 +7,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $envFile = Join-Path $env:USERPROFILE '.vitaegis\gemini.env'
 $key = ((Get-Content $envFile -Raw) -replace '^GEMINI_API_KEY=', '').Trim()
-if (-not $Model) { $Model = if ($Mode -eq 'image') { 'gemini-2.5-flash-image' } else { 'gemini-2.5-flash' } }
+if (-not $Model) { $Model = if ($Mode -eq 'image') { 'gemini-2.5-flash-image' } else { 'gemini-flash-latest' } }
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 $body = @{ contents = @(@{ parts = @(@{ text = $Prompt }) }) }
 if ($Mode -eq 'image') { $body.generationConfig = @{ responseModalities = @('TEXT','IMAGE') } }
