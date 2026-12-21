@@ -10,6 +10,8 @@ export const metadata: Metadata = {
   openGraph: { title: 'SYSTEM MAP | KALSHIRUST | VITAEGIS', description: DESCRIPTION, type: 'website' },
 };
 
+export const revalidate = 300;
+
 export default function SystemPage() {
   return <SystemMap />;
 }
