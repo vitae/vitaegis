@@ -1253,6 +1253,11 @@ fn near_strike_skip(spot: f64, strike: f64, secs_left: i64) -> bool {
 #[allow(clippy::too_many_arguments)]
 /// Dec 21 21:37 UTC, owner: "i dont want this rule to bet against the obvious, pause it to paper until it proves 70% or better on
 /// 100 bets". The analog matcher is paper only (not in REAL_RULES) and never buys the side BTC is currently against: no NO above the strike, no YES below it.
+/// Dec 21 22:11 UTC, owner: "restart so we block that" (a DOWN bought 9 s into the window at 37c with BTC $33 above the strike). The analog
+/// matcher waits until 10 minutes or less are left. Its 42 settled paper bets were almost all in the first 2 minutes (18 of 38 won, +8% a bet);
+/// only 4 came later, so the later window is untested.
+const ANALOG_MAX_SECS_LEFT: f64 = 600.0;
+
 fn against_the_obvious(rule: &str, side: Side, spot: f64, strike: f64) -> bool {
     rule == "analog" && match side { Side::Yes => spot < strike, Side::No => spot > strike }
 }
@@ -4242,7 +4247,7 @@ async fn run_window(
                                 analog_last = now;
                                 analog_vecs.push(cur);
                             }
-                            if !analog_done && leg_on(ctx, true) && !near_strike_skip(spot, strike, rem as i64) {
+                            if !analog_done && rem <= ANALOG_MAX_SECS_LEFT && leg_on(ctx, true) && !near_strike_skip(spot, strike, rem as i64) {
                                 let predicted = ctx.analog.lock().unwrap().predict(&ticker, cur);
                                 let edge = predicted.and_then(|(p_yes, _)| best_edge(p_yes, Some(ask), Some(1.0 - bid))).filter(|e| e.cents >= 10.0 && (0.20..=0.75).contains(&e.price));
                                 if let Some(edge) = edge {
