@@ -134,3 +134,10 @@ at 2. `[● ◯]` is one of two; `[● ●]` locks the panel magenta.
    `/status`. Open the VPS port to Vercel, or front it with a reverse proxy.
 3. Deploys are automatic: every push to `main` builds on Vercel and serves
    `vitaegis.com/kalshi` (the apex redirects to `www.vitaegis.com`).
+
+## TradingView alerts (paper signals only)
+
+`POST /api/kalshirust/tradingview` records a TradingView webhook alert in `kalshirust_tv_alerts`.
+Nothing reads that table to place an order. The body is JSON containing `"secret"` equal to the
+`TRADINGVIEW_WEBHOOK_SECRET` env var (TradingView cannot send headers), plus optional `signal`,
+`side` (`up`/`down`), `symbol`, `price`, `note`. Wrong or missing secret returns 401; no env var returns 503.
