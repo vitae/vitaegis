@@ -1251,7 +1251,17 @@ fn near_strike_skip(spot: f64, strike: f64, secs_left: i64) -> bool {
 
 /// Record a simulated-account trade of `dollars` at the edge's price. True when one was recorded.
 #[allow(clippy::too_many_arguments)]
+/// Dec 21 21:37 UTC, owner: "i dont want this rule to bet against the obvious, pause it to paper until it proves 70% or better on
+/// 100 bets". The analog matcher is paper only (not in REAL_RULES) and never buys the side BTC is currently against: no NO above the strike, no YES below it.
+fn against_the_obvious(rule: &str, side: Side, spot: f64, strike: f64) -> bool {
+    rule == "analog" && match side { Side::Yes => spot < strike, Side::No => spot > strike }
+}
+
 async fn sim_record(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, spot: f64, edge: models::Edge, _rule_dollars: f64, rule: &str, note: &str) -> bool {
+    if against_the_obvious(rule, edge.side, spot, strike) {
+        println!("[SIM] {} | {} {} @ {:.0}c skipped: BTC ${:+.0} from the strike is the other way", ticker, rule, edge.side.as_str().to_uppercase(), edge.price * 100.0, spot - strike);
+        return false;
+    }
     if SIM_DROPPED_RULES.contains(&rule) {
         return false;
     }
@@ -6558,6 +6568,13 @@ mod tests {
         assert!(!forecast_veto("learn", Some(0.35)) && !forecast_veto("learn", Some(0.80)));
         assert!(!forecast_veto("learn", None), "no volatility, no veto");
         assert!(!forecast_veto("forecast", Some(0.05)) && !forecast_veto("final", Some(0.05)));
+    }
+
+    #[test]
+    fn the_analog_matcher_never_bets_against_the_side_btc_is_on() {
+        assert!(against_the_obvious("analog", Side::No, 44_693.0, 44_653.0) && against_the_obvious("analog", Side::Yes, 44_600.0, 44_653.0));
+        assert!(!against_the_obvious("analog", Side::Yes, 44_693.0, 44_653.0) && !against_the_obvious("analog", Side::No, 44_600.0, 44_653.0));
+        assert!(!against_the_obvious("learn", Side::No, 44_693.0, 44_653.0));
     }
 
     #[test]
