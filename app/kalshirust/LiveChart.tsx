@@ -293,10 +293,44 @@ export default function LiveChart({
   );
 
   const indexPrice = index[index.length - 1]?.p ?? null;
-  const shown = indexPrice ?? price ?? liveStatus?.spot ?? series[series.length - 1]?.p ?? null;
+  const estimate = useMemo(() => {
+    const ticks = feed.history;
+    if (index.length < 2 || ticks.length < 2) return null;
+    const last = index[index.length - 1];
+    const cbAt = (t: number) => {
+      let found: number | null = null;
+      for (let i = ticks.length - 1; i >= 0; i--) {
+        if (ticks[i].t <= t) {
+          found = ticks[i].p;
+          break;
+        }
+      }
+      return found;
+    };
+    const gaps: number[] = [];
+    for (const s of index.slice(-12)) {
+      if (s.t < ticks[0].t) continue;
+      const c = cbAt(s.t);
+      if (c != null) gaps.push(s.p - c);
+    }
+    if (gaps.length === 0) return null;
+    gaps.sort((a, b) => a - b);
+    const offset = gaps[Math.floor(gaps.length / 2)];
+    const after = ticks.filter((t) => t.t > last.t).map((t) => ({ t: t.t, p: t.p + offset }));
+    const tip = after[after.length - 1] ?? { t: last.t, p: last.p };
+    return { offset, line: [{ t: last.t, p: last.p }, ...after], price: tip.p };
+  }, [index, feed.history]);
+  const shown =
+    estimate?.price ??
+    indexPrice ??
+    price ??
+    liveStatus?.spot ??
+    series[series.length - 1]?.p ??
+    null;
   const prevIndex = index[index.length - 2]?.p ?? null;
-  const shownDir =
-    indexPrice != null && prevIndex != null && indexPrice !== prevIndex
+  const shownDir = estimate
+    ? feed.dir
+    : indexPrice != null && prevIndex != null && indexPrice !== prevIndex
       ? indexPrice > prevIndex
         ? 'up'
         : 'down'
@@ -385,7 +419,12 @@ export default function LiveChart({
     const strikes = windows
       .map((w) => (w.current ? strike : (w.row?.strike ?? null)))
       .filter((s): s is number => s != null);
-    const ys = [...series.map((s) => s.p), ...coinbaseSeries.map((s) => s.p), ...strikes];
+    const ys = [
+      ...series.map((s) => s.p),
+      ...(estimate?.line.map((s) => s.p) ?? []),
+      ...coinbaseSeries.map((s) => s.p),
+      ...strikes,
+    ];
     if (ys.length === 0) return null;
     let lo = Math.min(...ys);
     let hi = Math.max(...ys);
@@ -397,13 +436,16 @@ export default function LiveChart({
     const yq = (c: number) => QUOTE_BOTTOM - (c / 100) * (QUOTE_BOTTOM - QUOTE_TOP);
     const pts = series.map((s) => ({ x: x(s.t), y: y(s.p) }));
     const line = path(pts);
+    const estimateLine = estimate
+      ? path(estimate.line.filter((s) => s.t <= x1).map((s) => ({ x: x(s.t), y: y(s.p) })))
+      : '';
     const coinbaseLine = path(coinbaseSeries.map((s) => ({ x: x(s.t), y: y(s.p) })));
     const area =
       pts.length > 1
         ? `${line}L${pts[pts.length - 1].x.toFixed(1)},${MAIN_BOTTOM}L${pts[0].x.toFixed(1)},${MAIN_BOTTOM}Z`
         : '';
-    return { x, y, yq, line, coinbaseLine, area, ticks: niceTicks(lo, hi), lo, hi };
-  }, [series, coinbaseSeries, windows, strike, x0, x1]);
+    return { x, y, yq, line, estimateLine, coinbaseLine, area, ticks: niceTicks(lo, hi), lo, hi };
+  }, [series, coinbaseSeries, estimate, windows, strike, x0, x1]);
 
   const pick = (clientX: number) => {
     if (!svgRef.current) return;
@@ -441,13 +483,15 @@ export default function LiveChart({
               className={`inline-block h-2 w-2 rounded-full ${feed.connected ? `bg-vitae-green ${kalshiStyles.pulse}` : 'bg-vitae-red'}`}
               aria-hidden
             />
-            {indexPrice != null
-              ? 'BTC · Kalshi index (BRTI)'
-              : `BTC-USD · Coinbase ${feed.connected ? 'live' : 'reconnecting'}`}
+            {estimate
+              ? 'BTC · Kalshi index, live estimate'
+              : indexPrice != null
+                ? 'BTC · Kalshi index (BRTI)'
+                : `BTC-USD · Coinbase ${feed.connected ? 'live' : 'reconnecting'}`}
             {indexPrice != null && (
               <span className="normal-case tracking-normal text-white/50">
-                {indexAvg != null ? `· 60 s avg ${usd(indexAvg)} ` : ''}
-                {price != null ? `· Coinbase ${usd(price)}` : ''}
+                {`· last official ${usd(indexPrice)} `}
+                {indexAvg != null ? `· 60 s avg ${usd(indexAvg)}` : ''}
               </span>
             )}
           </p>
@@ -766,6 +810,17 @@ export default function LiveChart({
 
             <g clipPath={`url(#${id}-plot)`}>
               {view.area && <path d={view.area} fill={`url(#${id}-wash)`} />}
+              {estimate && estimate.line.length > 1 && (
+                <path
+                  d={view.estimateLine}
+                  fill="none"
+                  stroke={lineColor}
+                  strokeWidth="2"
+                  strokeDasharray="4 3"
+                  strokeLinecap="round"
+                  vectorEffect="non-scaling-stroke"
+                />
+              )}
               {coinbaseSeries.length > 1 && (
                 <path
                   d={view.coinbaseLine}
