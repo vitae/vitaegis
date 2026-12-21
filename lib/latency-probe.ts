@@ -4,7 +4,7 @@ const KEEP = 600;
 const rings: Record<LatencyKey, number[]> = { exchange: [], render: [], book: [], quote: [] };
 
 export function recordLatency(key: LatencyKey, ms: number): void {
-  if (!Number.isFinite(ms) || ms < 0 || ms > 60_000) return;
+  if (!Number.isFinite(ms) || Math.abs(ms) > 60_000) return;
   const ring = rings[key];
   ring.push(ms);
   if (ring.length > KEEP) ring.shift();
