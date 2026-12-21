@@ -20,6 +20,8 @@ use std::collections::VecDeque;
 use supa::Supa;
 use vol::SharedVol;
 
+/// How often the live quote is pushed to the HUD; the database write and event stay once a second.
+const QUOTE_PUSH_MS: i64 = 200;
 /// KXBTC15M settles on the 60-second BRTI average before close; its midpoint is ~30 s out.
 const SETTLEMENT_LEAD_SECS: f64 = 30.0;
 /// Lookback for the late-window momentum term.
@@ -3622,6 +3624,7 @@ async fn run_window(
     let mut last_early_attempt = 0i64;
     let mut last_status = 0i64;
     let mut last_live = 0i64;
+    let mut last_push_ms = 0i64;
     let mut last_print = 0i64;
     let mut calib: Vec<(i64, f64, f64, f64, Option<f64>)> = Vec::new();
     let mut engine = KxBtc15mEngine::new(strike, ctx.settle_noise_dollars);
@@ -4556,7 +4559,10 @@ async fn run_window(
                     );
                     last_print = now;
                 }
-                if now != last_live {
+                let push_ms = chrono::Utc::now().timestamp_millis();
+                let full_beat = now != last_live;
+                if full_beat || push_ms - last_push_ms >= QUOTE_PUSH_MS {
+                    last_push_ms = push_ms;
                     if let Some(s) = &ctx.supa {
                         let st = json!({
                             "kind": "status", "source": "bot", "mode": ctx.mode_label(), "live": ctx.is_live(),
@@ -4571,10 +4577,12 @@ async fn run_window(
                         let mut quote = st.clone();
                         quote["created_at"] = json!(chrono::Utc::now().to_rfc3339());
                         s.broadcast("kalshirust", "status", &quote);
-                        s.patch_config(json!({ "live_status": quote }));
-                        if now - last_status >= 5 {
-                            s.event(st);
-                            last_status = now;
+                        if full_beat {
+                            s.patch_config(json!({ "live_status": quote }));
+                            if now - last_status >= 5 {
+                                s.event(st);
+                                last_status = now;
+                            }
                         }
                     }
                     last_live = now;
@@ -4685,7 +4693,10 @@ async fn run_window(
             );
             last_print = now;
         }
-        if now != last_live {
+        let push_ms = chrono::Utc::now().timestamp_millis();
+        let full_beat = now != last_live;
+        if full_beat || push_ms - last_push_ms >= QUOTE_PUSH_MS {
+            last_push_ms = push_ms;
             if let Some(s) = &ctx.supa {
                 let st = json!({
                     "kind": "status", "source": "bot", "mode": ctx.mode_label(), "live": ctx.is_live(),
@@ -4704,10 +4715,12 @@ async fn run_window(
                 let mut quote = st.clone();
                 quote["created_at"] = json!(chrono::Utc::now().to_rfc3339());
                 s.broadcast("kalshirust", "status", &quote);
-                s.patch_config(json!({ "live_status": quote }));
-                if now - last_status >= 5 {
-                    s.event(st);
-                    last_status = now;
+                if full_beat {
+                    s.patch_config(json!({ "live_status": quote }));
+                    if now - last_status >= 5 {
+                        s.event(st);
+                        last_status = now;
+                    }
                 }
             }
             last_live = now;
