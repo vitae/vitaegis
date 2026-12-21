@@ -7,7 +7,7 @@ export type NodeInfo = {
 };
 
 export const TASKS_UPDATED = 'Dec 21, 2026';
-export const TASKS_SOURCE = 'Drafted from the project’s own test results. Hermes refresh is proposed, not running yet.';
+export const TASKS_SOURCE = 'Drafted from the project’s own test results; Hermes’s daily report will replace them.';
 
 export const NODE_INFO: NodeInfo[] = [
   {
