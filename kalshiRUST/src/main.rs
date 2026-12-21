@@ -207,6 +207,52 @@ fn forecast_p_up(spot: f64, strike: f64, secs_left: f64, sigma_short: f64, sigma
     let sigma = (sigma_short + sigma_long) / 2.0 * FORECAST_VOL_SCALE;
     (spot > 0.0 && strike > 0.0 && secs_left > 0.0 && sigma > 0.0).then(|| models::norm_cdf((spot / strike).ln() / (sigma * secs_left.sqrt())))
 }
+/// Dec 21, owner: the final minute settles on the average of 60 one-second BRTI prints, so a late spike moves it only 1/60 a
+/// second. The tracker keeps the first print of each of the last 60 seconds and projects the settlement as those prints plus the
+/// current price for the seconds still to come; a late entry must sit MIN_STRIKE_CUSHION_USD or more on its side of the strike
+/// on that projection (inside the last 90 s). The paper rule "final" is exempt: it buys exactly when the projection is near the strike.
+const MIN_STRIKE_CUSHION_USD: f64 = 10.0;
+#[derive(Debug)]
+struct FinalMinuteBrtiTracker {
+    samples: [Option<f64>; 60],
+    count: usize,
+    sum: f64,
+}
+impl Default for FinalMinuteBrtiTracker {
+    fn default() -> Self {
+        Self { samples: [None; 60], count: 0, sum: 0.0 }
+    }
+}
+impl FinalMinuteBrtiTracker {
+    fn new() -> Self {
+        Self::default()
+    }
+    fn update(&mut self, secs_left: f64, composite_spot: f64) {
+        if !(0.0..=60.0).contains(&secs_left) || !(composite_spot > 0.0) {
+            return;
+        }
+        let sec_bucket = (secs_left.ceil() as usize).clamp(1, 60);
+        let idx = 60 - sec_bucket;
+        if self.samples[idx].is_none() {
+            self.samples[idx] = Some(composite_spot);
+            self.count += 1;
+            self.sum += composite_spot;
+        }
+    }
+    fn projected_settlement(&self, current_spot: f64) -> f64 {
+        if self.count == 0 {
+            return current_spot;
+        }
+        (self.sum + (60 - self.count) as f64 * current_spot) / 60.0
+    }
+    fn passes_cushion_guard(&self, side: Side, current_spot: f64, strike: f64, secs_left: f64, min_cushion_usd: f64) -> bool {
+        let eval_px = if secs_left <= 60.0 { self.projected_settlement(current_spot) } else { current_spot };
+        match side {
+            Side::Yes => eval_px - strike >= min_cushion_usd,
+            Side::No => strike - eval_px >= min_cushion_usd,
+        }
+    }
+}
 fn learn_bet_secs_ok(rem: f64) -> bool {
     (LEARN_BET_MIN_SECS_LEFT..=LEARN_BET_MAX_SECS_LEFT).contains(&rem) && !(LEARN_SKIP_FROM_SECS_LEFT..LEARN_SKIP_TO_SECS_LEFT).contains(&rem)
 }
@@ -3550,6 +3596,8 @@ async fn run_window(
     let mut learn_last = 0i64;
     let mut learn_buys = 0u32;
     let mut final_done = false;
+    let mut brti_tracker = FinalMinuteBrtiTracker::new();
+    let mut cushion_told = false;
     let mut learn_best = 0.0_f64;
     let mut learn_side: Option<Side> = None;
     let mut learn_last_buy = 0i64;
@@ -3748,6 +3796,7 @@ async fn run_window(
             let now_ms = chrono::Utc::now().timestamp_millis();
             ctx.brti.lock().unwrap().anchor(now_ms).map(|a| a.price).unwrap_or(spot)
         };
+        brti_tracker.update(rem, eval_spot);
         count_strike_cross(&mut strike_side, &mut strike_crosses, spot, strike);
         if chop_told != Some(strike_crosses) {
             chop_told = Some(strike_crosses);
@@ -3961,6 +4010,10 @@ async fn run_window(
             let sure = sure_hit.map(|(side, price, _)| (side, price, format!("BTC {:.1}+ sigmas past the strike{}", SURE_MIN_Z, if price >= SURE_TOP_MIN_PRICE - 1e-9 { " on the larger of the hour and 15-minute volatility" } else { "" })));
             for (rule, hit) in [("pullback", pullback), ("late", late), ("sure", sure)] {
                 let Some((side, price, why)) = hit else { continue };
+                if rem <= 90.0 && !brti_tracker.passes_cushion_guard(side, eval_spot, strike, rem, MIN_STRIKE_CUSHION_USD) {
+                    log::debug!("{} | {} {} @ {:.0}c skipped: under ${:.0} past the strike on the projected settlement with {:.0}s left", ticker, rule, side.as_str(), price * 100.0, MIN_STRIKE_CUSHION_USD, rem);
+                    continue;
+                }
                 let p_yes = match rule { "pullback" => p_pull, "sure" => p_sure, _ => p_yes };
                 let ev = p_yes.map(|p| models::ev_cents(p, side, price));
                 let st = ideas.entry(rule).or_insert((None, 0.0, 0));
@@ -4495,7 +4548,12 @@ async fn run_window(
                         println!("[FALLING] {} | {} @ {:.1}c has a falling price, no trade", ticker, edge.side.as_str().to_uppercase(), edge.price * 100.0);
                         falling_logged = true;
                     }
-                    if settle_ok && analytics_ok && !falling {
+                    let cushion_ok = rem > 90.0 || brti_tracker.passes_cushion_guard(edge.side, eval_spot, strike, rem, MIN_STRIKE_CUSHION_USD);
+                    if settle_ok && analytics_ok && !falling && !cushion_ok && !cushion_told {
+                        cushion_told = true;
+                        log::debug!("{} | settle {} @ {:.0}c skipped: under ${:.0} past the strike on the projected settlement with {:.0}s left", ticker, edge.side.as_str(), edge.price * 100.0, MIN_STRIKE_CUSHION_USD, rem);
+                    }
+                    if settle_ok && analytics_ok && !falling && cushion_ok {
                         let count = (dollars / edge.price).floor() as u32;
                         let allowed = { let b = ctx.book.lock().await; b.can_record("bot") && b.open_on(&ticker) < mode.bets_per_window && !(ctx.is_live() && b.daily_stopped(ctx.daily_loss_limit)) };
                         if count >= 1 && allowed {
@@ -6106,6 +6164,31 @@ mod tests {
         let pf = forecast_p_up(50_100.0, 50_000.0, 500.0, 0.0001, 0.0001).unwrap();
         assert!(pf > 0.5 && pf < 1.0 && forecast_p_up(50_000.0, 50_000.0, 500.0, 0.0001, 0.0001).map_or(false, |p| (p - 0.5).abs() < 1e-9));
         assert!(forecast_p_up(49_900.0, 50_000.0, 500.0, 0.0001, 0.0001).unwrap() < 0.5 && forecast_p_up(50_000.0, 50_000.0, 0.0, 0.0001, 0.0001).is_none());
+        let mut tr = FinalMinuteBrtiTracker::new();
+        for sl in [59.9, 59.5, 59.1] {
+            tr.update(sl, 100_000.0 + sl);
+        }
+        assert_eq!(tr.count, 1);
+        assert_eq!(tr.sum, 100_059.9);
+        tr.update(60.5, 100_000.0);
+        tr.update(0.0, 0.0);
+        assert_eq!(tr.count, 1, "outside 0-60 s or a zero price records nothing");
+        let mut tr = FinalMinuteBrtiTracker::new();
+        for sec in (16..=60).rev() {
+            tr.update(sec as f64 - 0.5, 100_000.0);
+        }
+        assert_eq!(tr.count, 45);
+        assert!((tr.projected_settlement(100_020.0) - 100_005.0).abs() < 1e-6, "a $20 spike over the last 15 s moves the settlement $5");
+        assert_eq!(FinalMinuteBrtiTracker::new().projected_settlement(99_000.0), 99_000.0);
+        let mut tr = FinalMinuteBrtiTracker::new();
+        for sec in (1..=60).rev() {
+            tr.update(sec as f64 - 0.5, 100_000.0);
+        }
+        assert!(!tr.passes_cushion_guard(Side::Yes, 100_000.0, 99_990.01, 30.0, 10.0), "+$9.99 is inside the dead zone");
+        assert!(tr.passes_cushion_guard(Side::Yes, 100_000.0, 99_990.0, 30.0, 10.0), "+$10.00 passes");
+        assert!(!tr.passes_cushion_guard(Side::No, 100_000.0, 100_009.99, 30.0, 10.0), "-$9.99 is inside the dead zone");
+        assert!(tr.passes_cushion_guard(Side::No, 100_000.0, 100_010.0, 30.0, 10.0), "-$10.00 passes");
+        assert!(tr.passes_cushion_guard(Side::Yes, 100_010.0, 100_000.0, 120.0, 10.0) && !tr.passes_cushion_guard(Side::Yes, 100_009.0, 100_000.0, 120.0, 10.0), "before the last minute the current price is used");
         assert!(learn_paper_dist_ok(50_099.0, 50_000.0) && learn_paper_dist_ok(49_901.0, 50_000.0) && !learn_paper_dist_ok(50_100.0, 50_000.0) && !learn_paper_dist_ok(49_850.0, 50_000.0));
         assert_eq!(learn_wait_step(0.65, 0.66, 60), LearnWait::Wait);
         assert_eq!(learn_wait_step(0.65, 0.63, 60), LearnWait::Dipped);
