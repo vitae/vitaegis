@@ -17,12 +17,19 @@ import {
   type WindowPoint,
 } from '@/lib/kalshirust';
 import { windowCloseMs, type LedgerRow } from '@/lib/kalshirust-patterns';
+import {
+  indexVolPerSec,
+  projectStrike,
+  strikeSummary,
+  type StrikeProjection,
+} from '@/lib/kalshirust-strike';
 import { useCoinbaseTicker } from '../kalshi/useFeeds';
 import { latencyStats, type LatencyKey } from '@/lib/latency-probe';
 import kalshiStyles from '../kalshi/kalshi.module.css';
 
 const CYAN = '#00ffff';
 const GREEN = '#00ff00';
+const GHOST = '#c084fc';
 import BuyPanel from './BuyPanel';
 import { useKalshiBook } from './useKalshiBook';
 import {
@@ -360,6 +367,75 @@ export default function LiveChart({
         ? null
         : feed.dir;
   const strike = liveStatus?.strike ?? null;
+
+  // Pre-listing strike: Kalshi's strike is the last index print before the boundary, so the
+  // projection is the live index estimate carried to the boundary with a random-walk band.
+  // Nothing here touches the tick path: it reads state already held and posts after the fact.
+  const projections = useRef(new Map<number, StrikeProjection>());
+  const loggedTickers = useRef(new Set<string>());
+  const [lock, setLock] = useState<{ proj: StrikeProjection; official: number; at: number } | null>(
+    null,
+  );
+  const [lockShown, setLockShown] = useState(false);
+  const [forecasts, setForecasts] = useState<ReturnType<typeof strikeSummary>>(null);
+  const nextProj = projectStrike({
+    anchor: estimate?.price ?? indexPrice,
+    volPerSec: indexVolPerSec(index),
+    boundaryMs: windowClose,
+    nowMs: now,
+  });
+  if (nextProj) {
+    projections.current.set(windowClose, nextProj);
+    for (const k of projections.current.keys())
+      if (k < windowClose - 3 * Q) projections.current.delete(k);
+  }
+  const frozenProj = projections.current.get(windowClose - Q) ?? null;
+  const pendingProj = strike == null && frozenProj && frozenProj.secsLeft <= 5 ? frozenProj : null;
+
+  const loadForecasts = () =>
+    fetch('/api/kalshirust/strike-forecast', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          body: { rows?: { projected: number; official: number; sigma: number | null }[] } | null,
+        ) => {
+          if (body?.rows) setForecasts(strikeSummary(body.rows));
+        },
+      )
+      .catch(() => undefined);
+  useEffect(() => {
+    void loadForecasts();
+  }, []);
+  useEffect(() => {
+    if (!currentTicker?.startsWith('KXBTC15M-') || strike == null) return;
+    const proj = projections.current.get(windowClose - Q);
+    if (!proj || proj.secsLeft > 5 || loggedTickers.current.has(currentTicker)) return;
+    loggedTickers.current.add(currentTicker);
+    setLock({ proj, official: strike, at: Date.now() });
+    setLockShown(false);
+    window.requestAnimationFrame(() => setLockShown(true));
+    fetch('/api/kalshirust/strike-forecast', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      keepalive: true,
+      body: JSON.stringify({
+        ticker: currentTicker,
+        projected: proj.mid,
+        sigma: proj.sigma,
+        lo: proj.lo,
+        hi: proj.hi,
+        boundaryMs: proj.boundaryMs,
+        secsToPost: (Date.now() - proj.boundaryMs) / 1000,
+      }),
+    })
+      .then(() => loadForecasts())
+      .catch(() => undefined);
+    // Runs once when a window's official strike first shows up.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentTicker, strike]);
+  const lockLive = lock != null && Date.now() - lock.at < 6000;
+  const ghost = pendingProj ?? nextProj;
+  const ghostMid = ghost?.mid ?? null;
   const gap = shown != null && strike ? shown - strike : null;
   const up = gap == null ? null : gap >= 0;
   const left = Math.max(0, Math.round((windowClose - now) / 1000));
@@ -446,6 +522,7 @@ export default function LiveChart({
       ...(estimate?.line.map((s) => s.p) ?? []),
       ...coinbaseSeries.map((s) => s.p),
       ...strikes,
+      ...(ghostMid == null ? [] : [ghostMid]),
     ];
     if (ys.length === 0) return null;
     let lo = Math.min(...ys);
@@ -467,7 +544,7 @@ export default function LiveChart({
         ? `${line}L${pts[pts.length - 1].x.toFixed(1)},${MAIN_BOTTOM}L${pts[0].x.toFixed(1)},${MAIN_BOTTOM}Z`
         : '';
     return { x, y, yq, line, estimateLine, coinbaseLine, area, ticks: niceTicks(lo, hi), lo, hi };
-  }, [series, coinbaseSeries, estimate, windows, strike, x0, x1]);
+  }, [series, coinbaseSeries, estimate, windows, strike, ghostMid, x0, x1]);
 
   const pick = (clientX: number) => {
     if (!svgRef.current) return;
@@ -539,6 +616,29 @@ export default function LiveChart({
                 </span>{' '}
                 <span className="text-white/60">wins if it closes here</span>
               </>
+            )}
+          </p>
+          <p className="mt-1 text-xs" style={{ color: GHOST }}>
+            {pendingProj ? (
+              <>
+                Awaiting Kalshi&apos;s official strike · projected {usd(pendingProj.mid)}
+                {` · +${Math.max(0, Math.round((now - windowClose + Q) / 1000))} s`}
+              </>
+            ) : lockLive && lock ? (
+              <>
+                Locked to official {usd(lock.official)} · projection {usd(lock.proj.mid)} missed by{' '}
+                {usd(Math.abs(lock.proj.mid - lock.official))}
+              </>
+            ) : nextProj ? (
+              <>
+                Next strike (projected) {usd(nextProj.mid)} ± {usd(nextProj.hi - nextProj.mid)} ·
+                official posts in {mmss(Math.round(nextProj.secsLeft))}
+              </>
+            ) : null}
+            {forecasts && (
+              <span className="text-white/50">
+                {` · last ${forecasts.n}: avg miss ${usd(forecasts.meanAbs)}, ${forecasts.coverage == null ? '' : `${Math.round(forecasts.coverage * 100)}% inside band`}`}
+              </span>
             )}
           </p>
         </div>
@@ -830,6 +930,69 @@ export default function LiveChart({
                 />
               );
             })}
+
+            {ghost &&
+              (() => {
+                const cur = windows.find((w) => w.current);
+                const gx0 = pendingProj && cur ? view.x(cur.fromMs) : LEFT + (RIGHT - LEFT) * 0.82;
+                const gx1 = pendingProj && cur ? view.x(cur.toMs) : RIGHT;
+                const top = Math.max(TOP, view.y(ghost.hi));
+                const bottom = Math.min(MAIN_BOTTOM, view.y(ghost.lo));
+                return (
+                  <g aria-label="Projected strike">
+                    <rect
+                      x={gx0}
+                      y={top}
+                      width={Math.max(0, gx1 - gx0)}
+                      height={Math.max(2, bottom - top)}
+                      fill={GHOST}
+                      fillOpacity="0.14"
+                    />
+                    <line
+                      x1={gx0}
+                      x2={gx1}
+                      y1={view.y(ghost.mid)}
+                      y2={view.y(ghost.mid)}
+                      stroke={GHOST}
+                      strokeWidth="1.5"
+                      strokeDasharray="2 4"
+                      strokeLinecap="round"
+                      vectorEffect="non-scaling-stroke"
+                    />
+                    <text
+                      x={gx1 - 4}
+                      y={Math.max(TOP + 12, view.y(ghost.mid) - 6)}
+                      fontSize="10"
+                      fontWeight="600"
+                      textAnchor="end"
+                      fill={GHOST}
+                    >
+                      {pendingProj ? 'PROJECTED STRIKE · awaiting official' : 'NEXT STRIKE ≈'}{' '}
+                      {btcLabel(ghost.mid, true)}
+                    </text>
+                  </g>
+                );
+              })()}
+            {lockLive && lock && (
+              <g
+                style={{
+                  transform: `translateY(${lockShown ? view.y(lock.official) - view.y(lock.proj.mid) : 0}px)`,
+                  opacity: lockShown ? 0 : 0.9,
+                  transition: 'transform 0.7s ease-out, opacity 1.2s ease-in 0.7s',
+                }}
+              >
+                <line
+                  x1={LEFT}
+                  x2={RIGHT}
+                  y1={view.y(lock.proj.mid)}
+                  y2={view.y(lock.proj.mid)}
+                  stroke={GHOST}
+                  strokeWidth="1.5"
+                  strokeDasharray="2 4"
+                  vectorEffect="non-scaling-stroke"
+                />
+              </g>
+            )}
 
             <g clipPath={`url(#${id}-plot)`}>
               {view.area && <path d={view.area} fill={`url(#${id}-wash)`} />}

@@ -141,3 +141,16 @@ at 2. `[● ◯]` is one of two; `[● ●]` locks the panel magenta.
 Nothing reads that table to place an order. The body is JSON containing `"secret"` equal to the
 `TRADINGVIEW_WEBHOOK_SECRET` env var (TradingView cannot send headers), plus optional `signal`,
 `side` (`up`/`down`), `symbol`, `price`, `note`. Wrong or missing secret returns 401; no env var returns 503.
+
+## Projected strike (`/kalshirust` chart)
+
+Kalshi's 15-minute strike is the last BRTI print of the previous window (measured on 719
+windows: within $0.10 on average; the 60 s average was $4.70 off, the first print of the new
+window $23 off). `lib/kalshirust-strike.ts` projects it: the chart's live index estimate
+(last official print from `/api/kalshirust/index`, carried forward by Coinbase's moves since)
+at the boundary, band = ±1.645 × sqrt(vol² × secs left + $1.5²), vol = rms 1 s index move over
+the last 120 prints. `LiveChart.tsx` draws it as a violet dotted line with a band and a header
+line with the countdown; after the boundary it stands in for the strike until Kalshi posts, then
+slides to the official value and fades. `POST /api/kalshirust/strike-forecast` re-reads the
+official `floor_strike` from Kalshi and stores projected vs official in
+`kalshirust_strike_forecasts`; the header shows the last 50 as average miss and band coverage.
