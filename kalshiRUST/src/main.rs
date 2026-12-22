@@ -1309,6 +1309,10 @@ async fn sim_record(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, sp
         let (s5, s60) = { let v = ctx.vol.lock().unwrap(); (v.sigma_per_sec_over(now_ts, 5, 3), v.sigma_per_sec(now_ts)) };
         let p_up = s5.zip(s60).and_then(|(a, b)| forecast_p_up(spot, strike, secs_left as f64, a, b));
         let p_side = p_up.map(|p| match edge.side { Side::Yes => p, Side::No => 1.0 - p });
+        if s5.zip(s60).is_none() && (rule == "doubledown" || one_sigma_gate_blocks(rule, f64::NEG_INFINITY)) {
+            println!("[SIM] {} | {} {} @ {:.0}c skipped: volatility not measured yet (after a restart), so the gate and the forecast cannot judge it", ticker, rule, edge.side.as_str().to_uppercase(), edge.price * 100.0);
+            return false;
+        }
         if let Some(z) = s5.zip(s60).and_then(|(a, b)| side_sigmas_ahead(spot, strike, secs_left as f64, a, b, edge.side)) {
             if one_sigma_gate_blocks(rule, z) {
                 println!("[SIM] {} | {} {} @ {:.0}c skipped: only {:.2} sigmas ahead of the strike, the gate wants {:.1}", ticker, rule, edge.side.as_str().to_uppercase(), edge.price * 100.0, z, ONE_SIGMA_GATE);
