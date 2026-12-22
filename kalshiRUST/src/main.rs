@@ -209,7 +209,8 @@ const FORECAST_MAX_SECS_LEFT: f64 = 615.0;
 /// is a guard against obvious wrong-way bets, not a measured gain.
 const FORECAST_VETO_MIN: f64 = 0.35;
 fn forecast_veto(sim_rule: &str, p_side: Option<f64>) -> bool {
-    !matches!(sim_rule, "forecast" | "final" | "doubledown") && p_side.map_or(false, |p| p < FORECAST_VETO_MIN)
+    let floor = if sim_rule == "doubledown" { DOUBLE_DOWN_FORECAST_MIN } else { FORECAST_VETO_MIN };
+    !matches!(sim_rule, "forecast" | "final") && p_side.map_or(false, |p| p < floor)
 }
 fn forecast_p_up(spot: f64, strike: f64, secs_left: f64, sigma_short: f64, sigma_long: f64) -> Option<f64> {
     let sigma = (sigma_short + sigma_long) / 2.0 * FORECAST_VOL_SCALE;
@@ -1197,6 +1198,9 @@ const DOUBLE_DOWN_GAP_SECS: i64 = 30;
 const DOUBLE_DOWN_MIN_SECS: f64 = 60.0;
 const DOUBLE_DOWN_MIN_DROP: f64 = 0.04;
 const DOUBLE_DOWN_MIN_PRICE: f64 = 0.05;
+/// Dec 22 02:17 UTC, after window 26DEC212115 (Analog NO at 40c with BTC $45 above the strike, then 7 Double Down NO buys down to 7c, about -$840):
+/// Double Down rebuys only while the close forecast still gives the side at least 25%.
+const DOUBLE_DOWN_FORECAST_MIN: f64 = 0.25;
 const SIM_START_TS: i64 = 1797899400;
 
 fn is_sim(t: &paper::Trade) -> bool {
