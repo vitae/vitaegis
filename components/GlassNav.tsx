@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   HiHome,
-  HiInformationCircle,
+  HiStatusOnline,
   HiShoppingBag,
   HiUserGroup,
   HiCollection,
@@ -21,7 +21,7 @@ interface NavItem {
 
 const navItems: NavItem[] = [
   { id: 'hero', label: 'HOME', icon: HiHome },
-  { id: 'about', label: 'ABOUT', icon: HiInformationCircle },
+  { id: 'live', label: 'LIVE', icon: HiStatusOnline },
   { id: 'token', label: 'STORE', icon: HiShoppingBag },
   { id: 'projects', label: 'PROJECTS', icon: HiCollection },
   { id: 'community', label: 'CONNECT', icon: HiUserGroup },
@@ -43,7 +43,13 @@ export default function GlassNav() {
 
   const onProjectPage =
     pathname === '/projects' || projects.some((p) => pathname.startsWith(p.href));
-  const currentSection = isHome ? activeSection : onProjectPage ? 'projects' : '';
+  const currentSection = isHome
+    ? activeSection
+    : pathname.startsWith('/live')
+      ? 'live'
+      : onProjectPage
+        ? 'projects'
+        : '';
 
   useEffect(() => {
     if (!isHome) return;
@@ -97,6 +103,10 @@ export default function GlassNav() {
       return;
     }
     setMenuOpen(false);
+    if (id === 'live') {
+      router.push('/live');
+      return;
+    }
     if (!isHome) {
       router.push(id === 'hero' ? '/' : `/#${id}`);
       return;
