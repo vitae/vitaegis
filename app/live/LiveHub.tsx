@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import Chat from './Chat';
-import { Board, PollPanel, TipAlert, TipPanel, useLiveState } from './Panels';
+import { BtcPanel, Board, PollPanel, TipAlert, TipPanel, useLiveState } from './Panels';
 import Player from './Player';
 import { useMe } from './useLive';
 import { supabaseBrowser } from '@/lib/supabase-browser';
@@ -60,6 +60,7 @@ export default function LiveHub({ themed = false }: { themed?: boolean }) {
             }}
           />
           <TipPanel me={me} />
+          <BtcPanel />
           <Board state={state} />
         </div>
         <div className={`${styles.col} ${styles.colMid}`}>

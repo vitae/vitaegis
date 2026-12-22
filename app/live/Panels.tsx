@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabaseBrowser } from '@/lib/supabase-browser';
 import { pct } from '@/lib/live/core';
+import { LIGHTNING_ADDRESS, ONCHAIN_ADDRESS } from '@/lib/donate';
 import { Icon } from './icons';
 import { api, dollars, type Me } from './useLive';
 import styles from './live.module.css';
@@ -322,6 +323,45 @@ export function TipPanel({ me }: { me: Me | null }) {
             {err && <div className={styles.err}>{err}</div>}
           </div>
         }
+      </div>
+    </div>
+  );
+}
+
+const BTC = '#f7931a';
+
+export function BtcPanel() {
+  const [copied, setCopied] = useState<string | null>(null);
+  const copy = (v: string) => {
+    void navigator.clipboard?.writeText(v);
+    setCopied(v);
+    setTimeout(() => setCopied(null), 1500);
+  };
+  return (
+    <div className={styles.panel} style={{ borderColor: BTC }}>
+      <div className={styles.panelHead} style={{ color: BTC }}>
+        donate bitcoin
+      </div>
+      <div className={styles.panelBody}>
+        <div className={styles.stack}>
+          {[
+            ['on-chain', ONCHAIN_ADDRESS],
+            ['lightning', LIGHTNING_ADDRESS],
+          ].map(([label, v]) => (
+            <div key={label}>
+              <div className={styles.note}>{label}</div>
+              <code style={{ color: BTC, wordBreak: 'break-all', fontSize: 12 }}>{v}</code>
+              <button
+                type="button"
+                className={styles.btn}
+                style={{ borderColor: BTC, color: BTC, marginTop: 6 }}
+                onClick={() => copy(v)}
+              >
+                {copied === v ? 'copied' : 'copy'}
+              </button>
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );
