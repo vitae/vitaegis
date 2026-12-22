@@ -516,9 +516,7 @@
 }
 .alch .panel {
   border-color: rgba(212, 175, 55, 0.35);
-  box-shadow:
-    inset 0 0 0 3px rgba(5, 8, 5, 1),
-    inset 0 0 0 4px rgba(0, 255, 102, 0.12);
+  box-shadow: none;
 }
 .alch .panelHead {
   color: var(--gold);
@@ -600,40 +598,32 @@
   --green-dim: rgba(0, 255, 0, 0.6);
   --blue: #00ff00;
   --orange: #f7931a;
-  --line: rgba(255, 247, 147, 26.16);
-  --glass: rgba(255, 247, 147, 26.06);
+  --line: rgba(255, 255, 255, 0.16);
+  --glass: rgba(255, 255, 255, 0.06);
   --text: #fff;
-  --mute: rgba(255, 247, 147, 26.62);
-  background:
-    radial-gradient(60% 50% at 8% 0%, rgba(0, 255, 0, 0.22), transparent 70%),
-    radial-gradient(50% 45% at 95% 12%, rgba(0, 255, 0, 0.22), transparent 70%),
-    radial-gradient(55% 45% at 70% 100%, rgba(247, 147, 26, 0.2), transparent 70%), #000;
-  background-attachment: fixed;
+  --mute: rgba(255, 255, 255, 0.62);
+  background: #000;
 }
 .panel {
-  border: 1px solid rgba(255, 247, 147, 26.18);
+  border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 24px;
-  background: linear-gradient(135deg, rgba(255, 247, 147, 26.11), rgba(255, 247, 147, 26.03));
-  -webkit-backdrop-filter: blur(26px) saturate(180%);
-  backdrop-filter: blur(26px) saturate(180%);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 247, 147, 26.4),
-    inset 0 -1px 0 rgba(255, 247, 147, 26.06),
-    0 10px 40px rgba(0, 0, 0, 0.55),
-    0 0 28px rgba(0, 255, 0, 0.08);
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
   overflow: hidden;
 }
 .alch .panel {
-  border-color: rgba(255, 247, 147, 26.18);
+  border-color: rgba(255, 255, 255, 0.18);
   box-shadow:
-    inset 0 1px 0 rgba(255, 247, 147, 26.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.4),
     0 10px 40px rgba(0, 0, 0, 0.55),
     0 0 28px rgba(0, 255, 0, 0.1);
 }
 .panelHead,
 .alch .panelHead {
   color: var(--green);
-  border-bottom: 1px solid rgba(255, 247, 147, 26.12);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
   text-shadow: 0 0 10px rgba(0, 255, 0, 0.55);
 }
 .alch .panelHead::before {
@@ -644,8 +634,8 @@
 }
 .chip {
   border-radius: 999px;
-  border-color: rgba(255, 247, 147, 26.22);
-  background: rgba(255, 247, 147, 26.07);
+  border-color: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.07);
   color: var(--mute);
 }
 .chipOn {
@@ -678,12 +668,12 @@
   box-shadow: 0 0 18px rgba(0, 255, 0, 0.5);
 }
 .btnSolid {
-  background: linear-gradient(135deg, #00ff00, #00ff00);
+  background: #00ff00;
   color: #00130a;
   border-color: transparent;
 }
 .btnSolid:hover:not(:disabled) {
-  background: linear-gradient(135deg, #5dff5d, #6cc4ff);
+  background: #5dff5d;
 }
 .btnDanger {
   color: #ff5d6c;
@@ -693,7 +683,7 @@
 .input {
   border-radius: 14px;
   background: rgba(0, 0, 0, 0.45);
-  border: 1px solid rgba(255, 247, 147, 26.2);
+  border: 1px solid rgba(255, 255, 255, 0.2);
   color: #fff;
 }
 .input:focus {
@@ -704,7 +694,7 @@
   border-radius: 10px;
 }
 .msg:hover {
-  background: rgba(255, 247, 147, 26.07);
+  background: rgba(255, 255, 255, 0.07);
 }
 .msgMention {
   background: rgba(0, 255, 0, 0.12);
@@ -729,17 +719,17 @@
 }
 .tiny {
   border-radius: 999px;
-  background: rgba(255, 247, 147, 26.08);
+  background: rgba(255, 255, 255, 0.08);
 }
 .picker {
   border-radius: 16px;
   background: rgba(0, 0, 0, 0.6);
-  border-color: rgba(255, 247, 147, 26.18);
+  border-color: rgba(255, 255, 255, 0.18);
 }
 .opt {
   border-radius: 16px;
-  border-color: rgba(255, 247, 147, 26.18);
-  background: rgba(255, 247, 147, 26.04);
+  border-color: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.04);
 }
 .opt:hover,
 .optSel {
@@ -760,7 +750,7 @@
 .alert {
   border-radius: 20px;
   border-color: var(--orange);
-  background: linear-gradient(135deg, rgba(247, 147, 26, 0.25), rgba(255, 247, 147, 26.05));
+  background: rgba(247, 147, 26, 0.18);
   box-shadow: 0 0 30px rgba(247, 147, 26, 0.45);
 }
 .alertAmt {
@@ -773,16 +763,14 @@
 }
 .offline {
   border-radius: 24px;
-  background:
-    radial-gradient(60% 60% at 50% 40%, rgba(0, 255, 0, 0.18), transparent 70%),
-    repeating-linear-gradient(0deg, rgba(255, 247, 147, 26.03) 0 1px, transparent 1px 3px), #000;
+  background: #000;
 }
 .offline strong {
   color: var(--green);
   text-shadow: 0 0 18px rgba(0, 255, 0, 0.8);
 }
 .composer {
-  border-top-color: rgba(255, 247, 147, 26.12);
+  border-top-color: rgba(255, 255, 255, 0.12);
 }
 .sigil {
   color: rgba(0, 255, 0, 0.28);
