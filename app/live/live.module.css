@@ -386,7 +386,7 @@
 }
 .tipGrid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 6px;
   margin-bottom: 8px;
 }
@@ -1123,7 +1123,7 @@
     top: 56.25vw;
     z-index: 29;
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(2, 1fr);
     background: rgba(0, 0, 0, 0.92);
     border-bottom: 1px solid rgba(0, 255, 0, 0.3);
   }

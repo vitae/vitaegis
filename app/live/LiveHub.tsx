@@ -25,7 +25,7 @@ export default function LiveHub({ themed = false }: { themed?: boolean }) {
   const { state, newTip } = useLiveState();
   const [mode, setMode] = useState('connecting');
   const [hidden, setHidden] = useState(false);
-  const [tab, setTab] = useState<'chat' | 'support' | 'chart'>('chat');
+  const [tab, setTab] = useState<'chat' | 'chart'>('chat');
   const on = mode === 'webrtc' || mode === 'hls';
 
   return (
@@ -75,7 +75,6 @@ export default function LiveHub({ themed = false }: { themed?: boolean }) {
           {(
             [
               ['chat', 'Chat'],
-              ['support', 'Support'],
               ['chart', 'BTC'],
             ] as const
           ).map(([k, label]) => (
