@@ -592,3 +592,204 @@
     order: -1;
   }
 }
+
+/* ───── Glass lens skin (final layer: later rules win). Liquid-glass panels on black, neon green + blue + orange. ───── */
+.root {
+  --bg: #000;
+  --green: #00ff00;
+  --green-dim: rgba(0, 255, 0, 0.6);
+  --blue: #2fa8ff;
+  --orange: #ff8a1f;
+  --line: rgba(255, 255, 255, 0.16);
+  --glass: rgba(255, 255, 255, 0.06);
+  --text: #fff;
+  --mute: rgba(255, 255, 255, 0.62);
+  background:
+    radial-gradient(60% 50% at 8% 0%, rgba(0, 255, 0, 0.22), transparent 70%),
+    radial-gradient(50% 45% at 95% 12%, rgba(47, 168, 255, 0.22), transparent 70%),
+    radial-gradient(55% 45% at 70% 100%, rgba(255, 138, 31, 0.2), transparent 70%), #000;
+  background-attachment: fixed;
+}
+.panel {
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 24px;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.11), rgba(255, 255, 255, 0.03));
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  backdrop-filter: blur(26px) saturate(180%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.4),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.06),
+    0 10px 40px rgba(0, 0, 0, 0.55),
+    0 0 28px rgba(0, 255, 0, 0.08);
+  overflow: hidden;
+}
+.alch .panel {
+  border-color: rgba(255, 255, 255, 0.18);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.4),
+    0 10px 40px rgba(0, 0, 0, 0.55),
+    0 0 28px rgba(47, 168, 255, 0.1);
+}
+.panelHead,
+.alch .panelHead {
+  color: var(--green);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  text-shadow: 0 0 10px rgba(0, 255, 0, 0.55);
+}
+.alch .panelHead::before {
+  color: var(--orange);
+}
+.player {
+  border-radius: 24px;
+}
+.chip {
+  border-radius: 999px;
+  border-color: rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--mute);
+}
+.chipOn {
+  border-color: var(--green);
+  color: var(--green);
+  box-shadow: 0 0 14px rgba(0, 255, 0, 0.45);
+}
+.chipWarn {
+  border-color: var(--orange);
+  color: var(--orange);
+}
+.alch .brand b,
+.brand b {
+  color: var(--green);
+  text-shadow: 0 0 14px rgba(0, 255, 0, 0.7);
+}
+.motto {
+  color: var(--orange);
+}
+.btn {
+  border-radius: 999px;
+  border: 1px solid rgba(0, 255, 0, 0.7);
+  background: rgba(0, 255, 0, 0.08);
+  color: var(--green);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+.btn:hover:not(:disabled) {
+  background: rgba(0, 255, 0, 0.2);
+  box-shadow: 0 0 18px rgba(0, 255, 0, 0.5);
+}
+.btnSolid {
+  background: linear-gradient(135deg, #00ff00, #2fa8ff);
+  color: #00130a;
+  border-color: transparent;
+}
+.btnSolid:hover:not(:disabled) {
+  background: linear-gradient(135deg, #5dff5d, #6cc4ff);
+}
+.btnDanger {
+  color: #ff5d6c;
+  border-color: rgba(255, 93, 108, 0.6);
+  background: rgba(255, 93, 108, 0.08);
+}
+.input {
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #fff;
+}
+.input:focus {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px rgba(47, 168, 255, 0.25);
+}
+.msg {
+  border-radius: 10px;
+}
+.msg:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+.msgMention {
+  background: rgba(0, 255, 0, 0.12);
+  border-left: 2px solid var(--green);
+}
+.msgBot {
+  border-left: 2px solid var(--blue);
+}
+.mention {
+  color: var(--orange);
+}
+.badge_BOT {
+  color: var(--blue);
+}
+.badge_SUPPORTER {
+  color: var(--orange);
+}
+.badge_OWNER {
+  background: var(--green);
+  border-color: var(--green);
+  color: #001a05;
+}
+.tiny {
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+}
+.picker {
+  border-radius: 16px;
+  background: rgba(0, 0, 0, 0.6);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+.opt {
+  border-radius: 16px;
+  border-color: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.04);
+}
+.opt:hover,
+.optSel {
+  border-color: var(--green);
+  box-shadow: 0 0 18px rgba(0, 255, 0, 0.35);
+}
+.bar {
+  background: linear-gradient(
+    90deg,
+    rgba(0, 255, 0, 0.5),
+    rgba(47, 168, 255, 0.35),
+    rgba(255, 138, 31, 0.2)
+  );
+}
+.optPct {
+  color: var(--green);
+}
+.alert {
+  border-radius: 20px;
+  border-color: var(--orange);
+  background: linear-gradient(135deg, rgba(255, 138, 31, 0.25), rgba(255, 255, 255, 0.05));
+  box-shadow: 0 0 30px rgba(255, 138, 31, 0.45);
+}
+.alertAmt {
+  color: var(--orange);
+}
+.testRibbon {
+  border-radius: 999px;
+  color: var(--orange);
+  border-color: var(--orange);
+}
+.offline {
+  border-radius: 24px;
+  background:
+    radial-gradient(60% 60% at 50% 40%, rgba(47, 168, 255, 0.18), transparent 70%),
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.03) 0 1px, transparent 1px 3px), #000;
+}
+.offline strong {
+  color: var(--green);
+  text-shadow: 0 0 18px rgba(0, 255, 0, 0.8);
+}
+.composer {
+  border-top-color: rgba(255, 255, 255, 0.12);
+}
+.sigil {
+  color: rgba(47, 168, 255, 0.28);
+}
+.sigilTurn {
+  color: rgba(255, 138, 31, 0.6);
+}
+.alch::after {
+  display: none;
+}

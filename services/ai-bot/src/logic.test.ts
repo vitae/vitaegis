@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { Cooldowns, cleanReply, mentionsBot, screen, stripMention, type ChatMsg } from './logic';
+import {
+  Cooldowns,
+  cleanReply,
+  mentionsBot,
+  screen,
+  shouldModerate,
+  stripMention,
+  systemPrompt,
+  type ChatMsg,
+} from './logic';
 
 const msg = (body: string, extra: Partial<ChatMsg> = {}): ChatMsg => ({
   id: 1,
@@ -45,5 +54,18 @@ describe('ai bot logic', () => {
     expect(c.ready('b', 109000)).toBe(true);
     expect(c.ready('A', 109000)).toBe(false);
     expect(c.ready('A', 131000)).toBe(true);
+  });
+
+  it('moderates spam and foul language but never mods or itself', () => {
+    expect(shouldModerate(msg('buy at http://x.io'))).toBe(true);
+    expect(shouldModerate(msg('what the f.u.c.k'))).toBe(true);
+    expect(shouldModerate(msg('nice poll'))).toBe(false);
+    expect(shouldModerate(msg('http://x.io', { badge: 'MOD' }))).toBe(false);
+  });
+
+  it('keeps the 10 percent ask optional in the persona', () => {
+    const p = systemPrompt('');
+    expect(p).toMatch(/strictly optional/);
+    expect(p).toMatch(/not financial advice/);
   });
 });

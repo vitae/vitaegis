@@ -239,6 +239,7 @@ const PRESETS = [500, 1000, 2500, 5000];
 export function TipPanel({ me }: { me: Me | null }) {
   const [cents, setCents] = useState(1000);
   const [msg, setMsg] = useState('');
+  const [won, setWon] = useState('');
   const [err, setErr] = useState<string | null>(null);
   if (!me?.tips.enabled) return null;
   const go = async () => {

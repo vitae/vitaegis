@@ -67,3 +67,28 @@ export function ownerEmails(): Set<string> {
 export function pct(votes: number, total: number): number {
   return total > 0 ? Math.round((votes / total) * 100) : 0;
 }
+
+const FOUL = ['fuck', 'shit', 'bitch', 'cunt', 'nigg', 'fag', 'retard', 'rape', 'kys'];
+
+/** Letters-only match so "f.u.c.k" and "sh1t" style dodges are caught. Server-side; the browser is never trusted. */
+export function hasFoulLanguage(text: string): boolean {
+  const flat = text
+    .toLowerCase()
+    .replace(/0/g, 'o')
+    .replace(/[1!|]/g, 'i')
+    .replace(/3/g, 'e')
+    .replace(/[4@]/g, 'a')
+    .replace(/[5$]/g, 's')
+    .replace(/[^a-z]/g, '');
+  return FOUL.some((w) => flat.includes(w));
+}
+
+export function clientIp(headers: { get(name: string): string | null }): string | null {
+  const fwd = headers.get('x-forwarded-for')?.split(',')[0]?.trim();
+  return fwd || headers.get('x-real-ip')?.trim() || null;
+}
+
+export function autoBanStrikes(): number {
+  const n = Number(process.env.LIVE_AUTO_IPBAN_STRIKES ?? 0);
+  return Number.isInteger(n) && n > 0 ? n : 0;
+}

@@ -41,6 +41,10 @@ export default function Admin() {
   const [free, setFree] = useState(1);
   const [slow, setSlow] = useState(0);
   const [who, setWho] = useState('');
+  const [ipBans, setIpBans] = useState<{
+    enabled: boolean;
+    bans: { id: string; until: string | null; reason: string | null }[];
+  } | null>(null);
   const [role, setRole] = useState('mod');
 
   useEffect(() => {
@@ -62,12 +66,21 @@ export default function Admin() {
     if (r.ok) setStatus(r.data);
   }, [adminKey]);
 
+  const loadIpBans = useCallback(async () => {
+    const r = await api<{
+      enabled: boolean;
+      bans: { id: string; until: string | null; reason: string | null }[];
+    }>('/api/live/admin/ipbans', {}, adminKey || undefined);
+    if (r.ok) setIpBans(r.data);
+  }, [adminKey]);
+
   useEffect(() => {
     if (!me?.owner) return;
+    void loadIpBans();
     void loadStatus();
     const t = setInterval(loadStatus, 5000);
     return () => clearInterval(t);
-  }, [me?.owner, loadStatus]);
+  }, [me?.owner, loadStatus, loadIpBans]);
 
   if (!ready) return <main className={styles.root} />;
 
@@ -251,6 +264,70 @@ export default function Admin() {
                   set role
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+
+        <div className={styles.panel}>
+          <div className={styles.panelHead}>ip bans</div>
+          <div className={styles.panelBody}>
+            <div className={styles.stack}>
+              {ipBans && !ipBans.enabled && (
+                <div className={styles.err}>Set LIVE_IP_SALT on the site to turn IP bans on.</div>
+              )}
+              <div className={styles.note}>
+                Ban from a chat message (hover it, then &quot;ip ban&quot;) or by name below. Only a
+                salted hash of the address is stored. Shared networks can catch innocent people, so
+                bans default to 24 hours.
+              </div>
+              <div className={styles.row}>
+                <input
+                  className={styles.input}
+                  placeholder="exact display name"
+                  value={who}
+                  onChange={(e) => setWho(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className={`${styles.btn} ${styles.btnDanger}`}
+                  onClick={async () => {
+                    await call('/api/live/mod', { action: 'ipban', name: who, hours: 24 });
+                    void loadIpBans();
+                  }}
+                >
+                  ip ban 24h
+                </button>
+              </div>
+              <table className={styles.table}>
+                <tbody>
+                  {ipBans?.bans.map((b) => (
+                    <tr key={b.id}>
+                      <td>{b.id}</td>
+                      <td className={styles.note}>
+                        {b.until ? `until ${new Date(b.until).toLocaleString()}` : 'permanent'}{' '}
+                        {b.reason ?? ''}
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className={styles.tiny}
+                          onClick={async () => {
+                            await call('/api/live/mod', { action: 'ipunban', hash: b.id });
+                            void loadIpBans();
+                          }}
+                        >
+                          lift
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                  {ipBans && ipBans.bans.length === 0 && (
+                    <tr>
+                      <td className={styles.note}>No active IP bans.</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>

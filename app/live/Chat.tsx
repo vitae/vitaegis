@@ -159,6 +159,19 @@ export default function Chat({ me, onProfile }: { me: Me | null; onProfile: () =
                       >
                         del
                       </button>
+                      {m.badge !== 'BOT' && me.owner && (
+                        <button
+                          type="button"
+                          className={styles.tiny}
+                          onClick={() =>
+                            confirm(
+                              `Ban ${m.display_name}'s IP for 24h? Shared networks can catch other people.`,
+                            ) && mod('ipban', { id: m.id, hours: 24 })
+                          }
+                        >
+                          ip ban
+                        </button>
+                      )}
                       {m.badge !== 'BOT' && (
                         <>
                           <button

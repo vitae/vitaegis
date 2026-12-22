@@ -4,6 +4,7 @@ import {
   cleanReply,
   mentionsBot,
   screen,
+  shouldModerate,
   stripMention,
   systemPrompt,
   type ChatMsg,
@@ -79,6 +80,20 @@ async function say(body: string, replyTo: number | null) {
   if (!r.ok && r.status !== 423) throw new Error(`say ${r.status}`);
 }
 
+async function removeMessage(id: number) {
+  try {
+    await fetch(`${SITE}/api/live/bot/moderate`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` },
+      body: JSON.stringify({ id }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    console.log(`moderated #${id}`);
+  } catch (e) {
+    console.error('moderate failed:', e instanceof Error ? e.message : e);
+  }
+}
+
 async function pollChat() {
   const data = await site<{ messages: ChatMsg[]; settings: Settings | null }>(
     `/api/live/chat?after=${lastId}&limit=100`,
@@ -96,6 +111,10 @@ async function pollChat() {
     lastId = Math.max(lastId, m.id);
     if (first) continue; // on start, only read what arrives from now on
     if (m.badge !== 'BOT') chatSinceSpoke++;
+    if (!paused && shouldModerate(m)) {
+      void removeMessage(m.id);
+      continue;
+    }
     if (!mentionsBot(m.body)) continue;
     const skip = screen(m);
     if (skip) {
@@ -124,7 +143,7 @@ async function idleLine() {
   const text = cleanReply(
     await ask(
       systemPrompt(EXTRA),
-      'Chat has been active. Say one short, dry line to the room: a stream tip, a reminder that polls are open, or an observation. No question marks.',
+      'Chat has been active. Say one short, dry line to the room: remind people the poll is open and to vote, or a stream tip. No question marks.',
     ),
   );
   if (!text || recent.includes(text)) return;

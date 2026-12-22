@@ -21,7 +21,7 @@ export default function LiveHub({ themed = false }: { themed?: boolean }) {
       {themed && <Sigil />}
       <header className={styles.top}>
         <Link href="/" className={styles.brand}>
-          VITAEGIS<b>/{themed ? 'RMTP' : 'LIVE'}</b>
+          VITAEGIS<b>/LIVE</b>
         </Link>
         {themed && <span className={styles.motto}>solve et coagula</span>}
         <span className={`${styles.chip} ${on ? styles.chipOn : ''}`}>
@@ -36,7 +36,7 @@ export default function LiveHub({ themed = false }: { themed?: boolean }) {
             admin
           </Link>
         )}
-        <Link href="/rmtp/build" className={styles.chip}>
+        <Link href="/rmtp" className={styles.chip}>
           how it works
         </Link>
         {me?.signedIn && (

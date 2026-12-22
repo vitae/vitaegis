@@ -2,6 +2,7 @@ import 'server-only';
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { createHmac } from 'node:crypto';
 import { adminAuthed, secretsMatch } from '@/lib/admin-auth';
 import { requestUser } from '@/lib/keycrate/access-server';
 import { supabaseAdmin } from '@/lib/supabase';
@@ -78,4 +79,11 @@ export const BOT_NAME = 'VITAEGIS_BOT';
 
 export function stripeTestMode(): boolean {
   return (process.env.STRIPE_SECRET_KEY ?? '').startsWith('sk_test_');
+}
+
+/** Salted hash of the caller's IP, or null when LIVE_IP_SALT is unset (IP bans are then off). Raw IPs are never stored. */
+export function ipHashOf(ip: string | null): string | null {
+  const salt = process.env.LIVE_IP_SALT;
+  if (!ip || !salt) return null;
+  return createHmac('sha256', salt).update(ip).digest('hex').slice(0, 32);
 }

@@ -24,7 +24,7 @@ export async function POST(req: NextRequest) {
     message?: unknown;
     returnPath?: unknown;
   } | null;
-  const back = b?.returnPath === '/rmtp' ? '/rmtp' : '/live';
+  const back = '/live';
   const cents = validTipCents(b?.amountCents);
   if (!cents) return fail('Tips are $1 to $500');
   const message =

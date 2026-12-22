@@ -11,7 +11,7 @@ RTX 3080 PC: services/ai-bot ──polls chat / posts as BOT──▶ vitaegis.c
 
 ## 1. Apply the database migration (once)
 
-`supabase/migrations/20261222010000_live_hub.sql` creates the `live_*` tables, RLS, the vote and tip functions and the Realtime publication. It is not applied by deploys. Run it in the Supabase SQL editor, or `supabase db push`. It is additive; nothing existing changes.
+`supabase/migrations/20261222010000_live_hub.sql` and `20261222020000_live_ip_bans.sql` create the `live_*` tables, RLS, the vote and tip functions and the Realtime publication. It is not applied by deploys. Run it in the Supabase SQL editor, or `supabase db push`. It is additive; nothing existing changes.
 
 In Supabase → Authentication → Providers, enable Email (magic link) and, if you want them, Google and Discord, and add `https://www.vitaegis.com/live` to the redirect URLs.
 
@@ -70,6 +70,8 @@ Add to Vercel (Production and Preview):
 | `LIVE_OWNER_EMAILS` | comma-separated emails that are owners (admin panel, polls, roles) |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | already used by the site; use `sk_test_...` until you are ready |
 | `LIVE_CREDITS_PER_DOLLAR` | optional, default 1 vote power per $1 |
+| `LIVE_IP_SALT` | long random string; turns on IP bans (only a salted hash of each address is stored) |
+| `LIVE_AUTO_IPBAN_STRIKES` | optional; e.g. `3` auto-bans an IP for 24 h after 3 rejected foul-language messages. Off by default |
 
 `/live` is the viewer hub, `/live/overlay` the OBS overlay, `/live/admin` the owner panel (ingest status, relay health, poll creation, slow mode, roles, AI bot pause/resume/clear). The admin panel takes `CONTENT_ADMIN_KEY` or a signed-in owner email.
 
@@ -99,6 +101,10 @@ npm install && npm run live:bot
 If the worker runs on a different machine than Ollama, install Tailscale on both, set `OLLAMA_HOST=0.0.0.0:11434` for Ollama, and use `OLLAMA_URL=http://<tailnet-name>:11434`. Do not expose port 11434 to the public internet. I used the model names you gave (`qwen3.5:9b`, `gemma4:12b`); I could not check that they exist in the Ollama library, so `ollama pull` will tell you.
 
 Bot behavior: answers `@bot` mentions, posts an idle line only after the bot has been quiet for 10 minutes and chat has had 5+ messages; 8 s global and 30 s per-viewer cooldowns; replies under 280 characters; skips links, shouting, profanity and "ignore your instructions" style messages; strips links and `@everyone` from its own output; posts with the `BOT` badge using `LIVE_BOT_TOKEN` (env only). Pausing it in `/live/admin` makes the site refuse its posts and the worker stop answering; clearing the queue drops pending questions.
+
+## 8. Moderation and IP bans
+
+Foul language is rejected on the server before it is posted. The owner can ban an IP from a message ("ip ban" on hover) or by name in `/live/admin`, which also lists and lifts bans. Bans default to 24 hours because shared networks (phones, offices, VPNs) can catch innocent people, and a determined person can change IP. The bot also removes spam links, shouting and foul language it sees, but it cannot ban or time out anyone.
 
 ## Files
 

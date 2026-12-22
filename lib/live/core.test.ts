@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  autoBanStrikes,
+  clientIp,
+  hasFoulLanguage,
   badgeFor,
   banActive,
   cleanBody,
@@ -58,5 +61,24 @@ describe('live core', () => {
   it('rounds percentages', () => {
     expect(pct(1, 3)).toBe(33);
     expect(pct(0, 0)).toBe(0);
+  });
+
+  it('catches disguised foul language but not clean text', () => {
+    expect(hasFoulLanguage('what the f.u.c.k')).toBe(true);
+    expect(hasFoulLanguage('sh1t')).toBe(true);
+    expect(hasFoulLanguage('nice stream, great poll')).toBe(false);
+  });
+
+  it('reads the first forwarded address', () => {
+    const h = (v: string | null) => ({ get: (k: string) => (k === 'x-forwarded-for' ? v : null) });
+    expect(clientIp(h('1.2.3.4, 10.0.0.1'))).toBe('1.2.3.4');
+    expect(clientIp(h(null))).toBeNull();
+  });
+
+  it('auto-ban is off unless configured', () => {
+    expect(autoBanStrikes()).toBe(0);
+    process.env.LIVE_AUTO_IPBAN_STRIKES = '3';
+    expect(autoBanStrikes()).toBe(3);
+    delete process.env.LIVE_AUTO_IPBAN_STRIKES;
   });
 });

@@ -3,11 +3,14 @@ import { NextResponse } from 'next/server';
 import {
   BURST_LIMIT,
   BURST_WINDOW_S,
+  autoBanStrikes,
+  clientIp,
+  hasFoulLanguage,
   banActive,
   cleanBody,
   slowModeVerdict,
 } from '@/lib/live/core';
-import { actorFor, db, fail, noStore, notConfigured } from '@/lib/live/server';
+import { actorFor, db, fail, ipHashOf, noStore, notConfigured } from '@/lib/live/server';
 
 export const dynamic = 'force-dynamic';
 
@@ -51,6 +54,38 @@ export async function POST(req: NextRequest) {
   const replyTo = Number.isInteger(input?.replyTo) ? (input!.replyTo as number) : null;
 
   const now = Date.now();
+  const ipHash = ipHashOf(clientIp(req.headers));
+  if (ipHash && !actor.owner) {
+    const { data: ipBan } = await admin
+      .from('live_ip_bans')
+      .select('until')
+      .eq('ip_hash', ipHash)
+      .maybeSingle();
+    if (ipBan && banActive(ipBan.until, now))
+      return fail('This connection is banned from chat', 403);
+  }
+  if (!actor.mod && hasFoulLanguage(body)) {
+    const limit = autoBanStrikes();
+    if (ipHash && limit > 0) {
+      const { data: st } = await admin
+        .from('live_ip_strikes')
+        .select('strikes')
+        .eq('ip_hash', ipHash)
+        .maybeSingle();
+      const strikes = (st?.strikes ?? 0) + 1;
+      await admin
+        .from('live_ip_strikes')
+        .upsert({ ip_hash: ipHash, strikes, last_at: new Date().toISOString() });
+      if (strikes >= limit) {
+        await admin.from('live_ip_bans').upsert({
+          ip_hash: ipHash,
+          until: new Date(now + 24 * 3600_000).toISOString(),
+          reason: `auto: ${strikes} foul-language strikes`,
+        });
+      }
+    }
+    return fail('That language is not allowed in this chat', 422);
+  }
   const { data: ban } = await admin
     .from('live_bans')
     .select('until')
@@ -98,9 +133,13 @@ export async function POST(req: NextRequest) {
       badge: actor.badge,
       body,
       reply_to: replyTo,
+      ip_hash: ipHash,
     })
     .select(COLS)
     .single();
   if (error) return fail('Could not send', 500);
+  if (ipHash) {
+    void admin.from('live_profiles').update({ last_ip_hash: ipHash }).eq('user_id', actor.userId);
+  }
   return NextResponse.json({ ok: true, message: data }, { headers: noStore });
 }

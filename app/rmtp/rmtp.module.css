@@ -471,3 +471,147 @@
   color: #d4af37;
   font-weight: 600;
 }
+
+/* Glass lens skin for the build page */
+.page {
+  background:
+    radial-gradient(60% 40% at 5% 0%, rgba(0, 255, 0, 0.18), transparent 70%),
+    radial-gradient(50% 40% at 100% 20%, rgba(47, 168, 255, 0.18), transparent 70%),
+    radial-gradient(60% 40% at 60% 100%, rgba(255, 138, 31, 0.16), transparent 70%), #000;
+  background-attachment: fixed;
+  color: #fff;
+}
+.lede,
+.step p,
+.note,
+.callouts div {
+  color: rgba(255, 255, 255, 0.72);
+}
+.h2 {
+  color: #00ff00;
+  text-shadow: 0 0 16px rgba(0, 255, 0, 0.5);
+}
+.card,
+.mBox,
+.mock {
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 22px;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.03));
+  -webkit-backdrop-filter: blur(22px) saturate(170%);
+  backdrop-filter: blur(22px) saturate(170%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    0 10px 36px rgba(0, 0, 0, 0.5);
+}
+.mBox {
+  overflow: hidden;
+}
+.mock {
+  border-radius: 28px;
+  background: rgba(255, 255, 255, 0.03);
+}
+.mHost b,
+.callouts b {
+  color: #ff8a1f;
+}
+.mHead,
+.eyebrow {
+  color: #2fa8ff;
+}
+.mAlert,
+.mBar,
+.mPayBtn,
+.mTab {
+  border-radius: 14px;
+}
+.mPayBtn {
+  border-color: rgba(0, 255, 0, 0.5);
+}
+.mBar i {
+  background: linear-gradient(90deg, rgba(0, 255, 0, 0.5), rgba(47, 168, 255, 0.3));
+}
+.stNot {
+  color: #ff8a1f;
+}
+.step::before {
+  border-color: #2fa8ff;
+  color: #2fa8ff;
+}
+.node rect {
+  fill: rgba(255, 255, 255, 0.06);
+  stroke: rgba(47, 168, 255, 0.7);
+  rx: 14;
+}
+.pipe {
+  stroke: rgba(0, 255, 0, 0.55);
+}
+.code {
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.55);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #d6ffd6;
+}
+.table th {
+  color: #2fa8ff;
+}
+
+.roadmap {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 14px;
+}
+.roadHead {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+.roadNum {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  color: #000;
+  background: linear-gradient(135deg, #00ff00, #2fa8ff);
+  box-shadow: 0 0 18px rgba(0, 255, 0, 0.5);
+}
+.roadWho {
+  margin-left: auto;
+  flex: none;
+  font-size: 11px;
+  border: 1px solid #ff8a1f;
+  color: #ff8a1f;
+  border-radius: 999px;
+  padding: 2px 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.roadBtns {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+.roadBtn {
+  background: rgba(0, 255, 0, 0.08);
+  border: 1px solid rgba(0, 255, 0, 0.6);
+  color: #00ff00;
+  border-radius: 999px;
+  padding: 6px 14px;
+  cursor: pointer;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.roadBtn:hover {
+  background: rgba(0, 255, 0, 0.2);
+  box-shadow: 0 0 16px rgba(0, 255, 0, 0.45);
+}
+
+.code {
+  text-align: left;
+}

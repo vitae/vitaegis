@@ -10,6 +10,8 @@ type Body = {
   minutes?: number;
   seconds?: number;
   role?: string;
+  hours?: number;
+  hash?: string;
 };
 
 /**
@@ -85,6 +87,45 @@ export async function POST(req: NextRequest) {
           .eq('user_id', target.user_id);
       }
       return ok();
+    }
+    case 'ipban': {
+      if (!actor.owner) return fail('Only the owner bans by IP', 403);
+      let hash: string | null = null;
+      if (Number.isInteger(b.id)) {
+        const { data } = await admin
+          .from('live_messages')
+          .select('ip_hash')
+          .eq('id', b.id!)
+          .maybeSingle();
+        hash = data?.ip_hash ?? null;
+      } else if (typeof b.name === 'string') {
+        const { data } = await admin
+          .from('live_profiles')
+          .select('last_ip_hash')
+          .eq('display_name', b.name)
+          .maybeSingle();
+        hash = data?.last_ip_hash ?? null;
+      }
+      if (!hash) return fail('No IP on record for that user (is LIVE_IP_SALT set?)', 404);
+      const hours = Number.isFinite(b.hours)
+        ? Math.min(Math.max(Math.floor(b.hours!), 0), 24 * 365)
+        : 24;
+      const until = hours > 0 ? new Date(Date.now() + hours * 3600_000).toISOString() : null;
+      const { error } = await admin
+        .from('live_ip_bans')
+        .upsert({ ip_hash: hash, until, reason: 'owner' }, { onConflict: 'ip_hash' });
+      if (error) return fail('Could not save', 500);
+      await admin
+        .from('live_messages')
+        .update({ deleted: true, body: '[removed]' })
+        .eq('ip_hash', hash);
+      return ok();
+    }
+    case 'ipunban': {
+      if (!actor.owner) return fail('Only the owner lifts IP bans', 403);
+      if (typeof b.hash !== 'string' || !/^[0-9a-f]{8,32}$/.test(b.hash)) return fail('Bad hash');
+      const { error } = await admin.from('live_ip_bans').delete().like('ip_hash', `${b.hash}%`);
+      return error ? fail('Could not save', 500) : ok();
     }
     case 'slow': {
       const s = Number.isFinite(b.seconds) ? Math.min(Math.max(Math.floor(b.seconds!), 0), 300) : 0;
