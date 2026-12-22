@@ -52,11 +52,41 @@ def fmt(r):
         kind, rule, side, count, price, cost, win, cost + fee, chance, expected, dist, secs if secs is not None else "?", (r.get("ticker") or "")[-12:])
 
 
+def fmt_settle(r):
+    cid = r.get("client_order_id") or ""
+    kind = "PAPER" if cid.startswith("sim-") else "REAL"
+    rule = (r.get("message") or "").split(" |")[0].replace("sim ", "", 1) or cid.split("-")[1:2] and cid.split("-")[1]
+    side = (r.get("side") or "").upper()
+    head = "%s %s %s @ %.0fc" % (kind, rule, side, float(r.get("price_cents") or 0))
+    pnl = float(r.get("pnl_cents") or 0) / 100.0
+    return "%s WON +$%.2f" % (head, pnl) if pnl > 0 else "%s LOST" % head
+
+
+def settles():
+    state = STATE + "-settle"
+    if not os.path.exists(state):
+        open(state, "w").write(datetime.now(timezone.utc).isoformat())
+        return
+    last = open(state).read().strip()
+    q = "/rest/v1/kalshirust_events?select=*&kind=eq.settle&created_at=gt.%s&order=created_at.asc&limit=50&client_order_id=not.like.shadow-*&client_order_id=not.like.manual-*" % urllib.parse.quote(last)
+    for r in get(q):
+        if r.get("client_order_id") and r.get("pnl_cents") is not None and float(r.get("cost_cents") or 0) > 0:
+            try:
+                send(fmt_settle(r))
+            except Exception as ex:
+                print("send failed", type(ex).__name__)
+                break
+            time.sleep(1)
+        last = r["created_at"]
+    open(state, "w").write(last)
+
+
 def main():
     if not KEY:
         sys.exit("BETPING_SUPABASE_KEY missing")
     if not os.path.exists(STATE):
         open(STATE, "w").write(datetime.now(timezone.utc).isoformat())
+        settles()
         return
     last = open(STATE).read().strip()
     q = "/rest/v1/kalshirust_events?select=*&kind=eq.signal&created_at=gt.%s&order=created_at.asc&limit=50&client_order_id=not.like.shadow-*&client_order_id=not.like.manual-*" % urllib.parse.quote(last)
@@ -73,6 +103,7 @@ def main():
         last = r["created_at"]
         time.sleep(1)
     open(STATE, "w").write(last)
+    settles()
 
 
 main()
