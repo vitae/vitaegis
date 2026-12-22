@@ -1,0 +1,47 @@
+name: vitaegis-stream
+
+services:
+  mediamtx:
+    image: bluenviron/mediamtx:1
+    restart: unless-stopped
+    volumes:
+      - ./mediamtx.yml:/mediamtx.yml:ro
+    environment:
+      MTX_WEBRTCADDITIONALHOSTS: ${STREAM_PUBLIC_IP:?set STREAM_PUBLIC_IP in .env}
+    ports:
+      - '1935:1935' # RTMP ingest from OBS
+      - '8189:8189/udp' # WebRTC media
+      - '8189:8189/tcp'
+    networks: [stream]
+
+  relay:
+    build:
+      context: .
+      dockerfile: Dockerfile.relay
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      MEDIAMTX_API: http://mediamtx:9997
+      RELAY_SOURCE: rtsp://mediamtx:8554/live
+    depends_on: [mediamtx]
+    networks: [stream]
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    environment:
+      STREAM_DOMAIN: ${STREAM_DOMAIN:?set STREAM_DOMAIN in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    ports:
+      - '80:80'
+      - '443:443'
+    depends_on: [mediamtx, relay]
+    networks: [stream]
+
+volumes:
+  caddy_data:
+
+networks:
+  stream:

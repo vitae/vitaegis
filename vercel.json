@@ -12,6 +12,10 @@
     {
       "path": "/api/kalshirust/nfl/tick",
       "schedule": "* * * * *"
+    },
+    {
+      "path": "/api/live/cron",
+      "schedule": "17 4 * * *"
     }
   ]
 }

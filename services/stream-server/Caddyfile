@@ -1,0 +1,23 @@
+# TLS + one public hostname for playback and the status feed. STREAM_DOMAIN is in .env.
+{$STREAM_DOMAIN} {
+	encode zstd gzip
+
+	# WebRTC (WHEP): https://STREAM_DOMAIN/rtc/live/whep
+	handle_path /rtc/* {
+		reverse_proxy mediamtx:8889
+	}
+
+	# HLS fallback: https://STREAM_DOMAIN/hls/live/index.m3u8
+	handle_path /hls/* {
+		reverse_proxy mediamtx:8888
+	}
+
+	# Admin status (bearer token), read by vitaegis.com
+	handle /status {
+		reverse_proxy relay:8088
+	}
+
+	handle {
+		respond "VITAEGIS stream server" 200
+	}
+}

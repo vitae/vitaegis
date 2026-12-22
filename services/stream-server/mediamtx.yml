@@ -1,0 +1,33 @@
+# MediaMTX: one RTMP ingest in, WebRTC (WHEP) + low-latency HLS out. Docs: https://mediamtx.org
+logLevel: info
+
+authMethod: http
+authHTTPAddress: http://relay:8088/auth
+
+api: yes
+apiAddress: :9997
+
+rtmp: yes
+rtmpAddress: :1935
+
+# Internal only (the relay's FFmpeg reads from here; this port is not published).
+rtsp: yes
+rtspAddress: :8554
+rtspTransports: [tcp]
+
+webrtc: yes
+webrtcAddress: :8889
+webrtcLocalUDPAddress: :8189
+webrtcLocalTCPAddress: :8189
+webrtcAllowOrigins: ['*']
+
+hls: yes
+hlsAddress: :8888
+hlsVariant: lowLatency
+hlsAllowOrigins: ['*']
+
+srt: no
+rtmps: no
+
+paths:
+  live:
