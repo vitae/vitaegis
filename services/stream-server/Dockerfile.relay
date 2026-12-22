@@ -1,0 +1,7 @@
+FROM node:22-alpine
+RUN apk add --no-cache ffmpeg
+WORKDIR /app
+COPY relay/ ./
+USER node
+EXPOSE 8088
+CMD ["node", "relay.mjs"]
