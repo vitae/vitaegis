@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import Chat from './Chat';
 import { BtcPanel, Board, PollPanel, TipAlert, TipPanel, useLiveState } from './Panels';
+import MatrixRainLazy from '@/components/MatrixRainLazy';
 import Player from './Player';
 import { useMe } from './useLive';
 import { supabaseBrowser } from '@/lib/supabase-browser';
@@ -17,6 +18,9 @@ export default function LiveHub({ themed = false }: { themed?: boolean }) {
 
   return (
     <main className={`${styles.root} ${themed ? styles.alch : ''}`}>
+      <div className={styles.rain} aria-hidden>
+        <MatrixRainLazy />
+      </div>
       <header className={styles.top}>
         <Link href="/" className={styles.brand}>
           VITAEGIS<b>/LIVE</b>

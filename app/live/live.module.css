@@ -793,3 +793,15 @@
 .alch::after {
   display: none;
 }
+
+.rain {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  opacity: 0.12;
+  pointer-events: none;
+}
+.root > :not(.rain) {
+  position: relative;
+  z-index: 1;
+}
