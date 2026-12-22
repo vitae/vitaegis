@@ -1172,3 +1172,73 @@
     min-height: 40px;
   }
 }
+
+/* Neon glow: same black, green and white palette, everything lit. Bitcoin stays orange, the owner stays #00FF00. */
+.root .brand {
+  text-shadow:
+    0 0 6px rgba(255, 255, 255, 0.7),
+    0 0 18px rgba(0, 255, 0, 0.6);
+}
+.root .panelHead {
+  color: #00ff00;
+  text-shadow:
+    0 0 6px rgba(0, 255, 0, 0.9),
+    0 0 16px rgba(0, 255, 0, 0.55);
+}
+.root .btcPanel .panelHead,
+.root .btcWide .panelHead {
+  color: #ff8000;
+  text-shadow:
+    0 0 6px rgba(255, 128, 0, 0.9),
+    0 0 16px rgba(255, 128, 0, 0.55);
+}
+.root .chip,
+.root .btn,
+.root .tiny {
+  border-color: #00ff00;
+  box-shadow:
+    0 0 6px rgba(0, 255, 0, 0.7),
+    0 0 16px rgba(0, 255, 0, 0.3),
+    inset 0 0 8px rgba(0, 255, 0, 0.18);
+  text-shadow: 0 0 6px rgba(0, 255, 0, 0.7);
+}
+.root .btn:hover:not(:disabled) {
+  box-shadow:
+    0 0 10px #00ff00,
+    0 0 28px rgba(0, 255, 0, 0.55),
+    inset 0 0 12px rgba(0, 255, 0, 0.3);
+}
+.root .input {
+  border-color: rgba(0, 255, 0, 0.7);
+  box-shadow: 0 0 8px rgba(0, 255, 0, 0.35);
+}
+.root .input:focus {
+  border-color: #00ff00;
+  box-shadow:
+    0 0 10px #00ff00,
+    0 0 22px rgba(0, 255, 0, 0.4);
+}
+.root .glass-panel,
+.root .panel {
+  box-shadow:
+    0 0 10px rgba(0, 255, 0, 0.55),
+    0 0 28px rgba(0, 255, 0, 0.25),
+    inset 0 0 14px rgba(0, 255, 0, 0.12);
+}
+.root .btcPanel,
+.root .btcWide .btcPanel {
+  box-shadow:
+    0 0 10px rgba(255, 128, 0, 0.7),
+    0 0 28px rgba(255, 128, 0, 0.3),
+    inset 0 0 14px rgba(255, 128, 0, 0.14);
+}
+.root .mTabOn {
+  text-shadow:
+    0 0 6px #00ff00,
+    0 0 16px rgba(0, 255, 0, 0.6);
+  box-shadow: 0 6px 12px -6px #00ff00;
+}
+.root .msgOwner,
+.root .msgOwner * {
+  text-shadow: 0 0 6px rgba(0, 255, 0, 0.8);
+}
