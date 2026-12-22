@@ -1047,6 +1047,13 @@ export default function LiveChart({
               </span>
             )}
           </p>
+          {coinbaseSeries.length > 1 && (
+            <p className="mt-1 text-[11px] text-white/50">
+              <span style={{ color: lineColor }}>Thick line</span> Kalshi&apos;s index, green above
+              the strike and red below, live tip estimated ·{' '}
+              <span className="text-white/70">grey line</span> raw Coinbase trades
+            </p>
+          )}
           {probe && <p className="mt-1 font-mono text-[10px] text-white/50">{probe}</p>}
           <p
             key={shown ?? 'none'}
