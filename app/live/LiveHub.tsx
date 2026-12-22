@@ -49,12 +49,8 @@ export default function LiveHub({ themed = false }: { themed?: boolean }) {
           </button>
         )}
       </header>
-      <div className={styles.grid}>
-        <div className={styles.col}>
-          <div className={styles.panel}>
-            <Player onMode={setMode} />
-          </div>
-          <TipAlert tip={newTip} />
+      <div className={styles.grid3}>
+        <div className={`${styles.col} ${styles.colSide}`}>
           <PollPanel
             state={state}
             me={me}
@@ -63,12 +59,16 @@ export default function LiveHub({ themed = false }: { themed?: boolean }) {
               void refresh();
             }}
           />
-        </div>
-        <div className={styles.col}>
-          {ready && <Chat me={me} onProfile={refresh} />}
           <TipPanel me={me} />
           <Board state={state} />
         </div>
+        <div className={`${styles.col} ${styles.colMid}`}>
+          <div className={styles.panel}>
+            <Player onMode={setMode} />
+          </div>
+          <TipAlert tip={newTip} />
+        </div>
+        <div className={styles.col}>{ready && <Chat me={me} onProfile={refresh} />}</div>
       </div>
     </main>
   );

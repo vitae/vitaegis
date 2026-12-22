@@ -188,28 +188,11 @@ export default function RmtpPage() {
         <h2 className={styles.h2}>What the stream page looks like</h2>
         <p className={styles.note}>
           A layout preview with sample data (nothing here is real chat or real money). The video
-          sits top left, chat runs down the right side, and the poll sits under the video.
+          sits in the middle, chat runs down the right side, and the poll, tips and supporters stack
+          on the left.
         </p>
         <div className={styles.mock} aria-label="Preview of the VITAEGIS live page layout">
           <div className={styles.mockCol}>
-            <div className={styles.mBox}>
-              <span className={styles.mLive}>● ON AIR</span>
-              <div className={styles.mVideo}>
-                <span>LIVE VIDEO 16:9</span>
-              </div>
-              <div className={styles.mHost}>
-                <b>hosted on</b> your stream server (MediaMTX in Docker on a VPS or your PC, behind
-                Caddy HTTPS) · <b>does</b> takes OBS over RTMP, serves it to browsers as WebRTC with
-                HLS fallback, and copies it to YouTube, Twitch and the rest
-              </div>
-            </div>
-            <div className={styles.mAlert}>
-              ⚡ <b>sam</b> tipped $10 · “boost A!”
-            </div>
-            <div className={styles.mHost} style={{ border: 0 }}>
-              tip alert: <b>hosted on</b> Stripe (payment) → vitaegis.com webhook → Supabase
-              Realtime · <b>does</b> appears the moment Stripe confirms a paid tip
-            </div>
             <div className={styles.mBox}>
               <div className={styles.mHead}>poll · open</div>
               <div className={styles.mHost}>
@@ -243,6 +226,65 @@ export default function RmtpPage() {
                   </span>
                 </div>
               </div>
+            </div>
+            <div className={styles.mBox}>
+              <span className={styles.mTag}>TEST MODE</span>
+              <div className={styles.mHead}>tip + boost votes</div>
+              <div className={styles.mHost}>
+                <b>hosted on</b> Stripe Checkout (Stripe hosts the card page) · <b>does</b> sends
+                you to Stripe, then credits vote power from Stripe’s signed confirmation, never from
+                the browser
+              </div>
+              <div className={styles.mBody}>
+                [$5] [$10] [$25] [$50] → +1 vote power per $1
+                <div className={styles.mPay}>
+                  <div className={styles.mPayBtn}>
+                    Card (Stripe)
+                    <span className={`${styles.st} ${styles.stBuilt}`}>BUILT · test mode</span>
+                  </div>
+                  <div className={styles.mPayBtn}>
+                    ₿ Bitcoin
+                    <span className={`${styles.st} ${styles.stNot}`}>NOT IN /live YET</span>
+                  </div>
+                  <div className={styles.mPayBtn}>
+                    Cash App Pay
+                    <span className={`${styles.st} ${styles.stNot}`}>NOT BUILT</span>
+                  </div>
+                  <div className={styles.mPayBtn}>
+                    Venmo
+                    <span className={`${styles.st} ${styles.stNot}`}>NOT BUILT</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className={styles.mBox}>
+              <div className={styles.mHead}>top supporters</div>
+              <div className={styles.mHost}>
+                <b>hosted on</b> Supabase database · <b>does</b> totals each signed-in tipper; the
+                same list feeds the OBS overlay
+              </div>
+              <div className={styles.mBody}>♛ sam $40 · mia $15 · leo $5</div>
+            </div>
+          </div>
+          <div className={styles.mockCol}>
+            <div className={styles.mBox}>
+              <span className={styles.mLive}>● ON AIR</span>
+              <div className={styles.mVideo}>
+                <span>LIVE VIDEO 16:9</span>
+              </div>
+              <div className={styles.mHost}>
+                <b>hosted on</b> your stream server (MediaMTX in Docker on a VPS or your PC, behind
+                Caddy HTTPS) · <b>does</b> takes OBS over RTMP, serves it to browsers as WebRTC with
+                HLS fallback, and copies it to YouTube, Twitch and the rest
+              </div>
+            </div>
+            <div className={styles.mAlert}>
+              ⚡ <b>sam</b> tipped $10 · “boost A!”
+            </div>
+            <div className={styles.mHost} style={{ border: 0 }}>
+              tip alert: <b>hosted on</b> Stripe (payment) → vitaegis.com webhook → Supabase
+              Realtime · <b>does</b> appears the moment Stripe confirms a paid tip
             </div>
           </div>
           <div className={styles.mockCol}>
@@ -324,44 +366,6 @@ export default function RmtpPage() {
               <div className={styles.mBody} style={{ borderTop: '1px solid rgba(0,255,102,.25)' }}>
                 ⚡ chat as you · @bot to ask the AI [send]
               </div>
-            </div>
-            <div className={styles.mBox}>
-              <span className={styles.mTag}>TEST MODE</span>
-              <div className={styles.mHead}>tip + boost votes</div>
-              <div className={styles.mHost}>
-                <b>hosted on</b> Stripe Checkout (Stripe hosts the card page) · <b>does</b> sends
-                you to Stripe, then credits vote power from Stripe\u2019s signed confirmation, never
-                from the browser
-              </div>
-              <div className={styles.mBody}>
-                [$5] [$10] [$25] [$50] → +1 vote power per $1
-                <div className={styles.mPay}>
-                  <div className={styles.mPayBtn}>
-                    Card (Stripe)
-                    <span className={`${styles.st} ${styles.stBuilt}`}>BUILT · test mode</span>
-                  </div>
-                  <div className={styles.mPayBtn}>
-                    ₿ Bitcoin
-                    <span className={`${styles.st} ${styles.stNot}`}>NOT IN /live YET</span>
-                  </div>
-                  <div className={styles.mPayBtn}>
-                    Cash App Pay
-                    <span className={`${styles.st} ${styles.stNot}`}>NOT BUILT</span>
-                  </div>
-                  <div className={styles.mPayBtn}>
-                    Venmo
-                    <span className={`${styles.st} ${styles.stNot}`}>NOT BUILT</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-            <div className={styles.mBox}>
-              <div className={styles.mHead}>top supporters</div>
-              <div className={styles.mHost}>
-                <b>hosted on</b> Supabase database · <b>does</b> totals each signed-in tipper; the
-                same list feeds the OBS overlay
-              </div>
-              <div className={styles.mBody}>♛ sam $40 · mia $15 · leo $5</div>
             </div>
           </div>
         </div>

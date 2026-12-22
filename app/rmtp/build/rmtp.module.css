@@ -232,7 +232,7 @@
 }
 .mock {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 300px;
+  grid-template-columns: 240px minmax(0, 1fr) 280px;
   gap: 10px;
   background: #050805;
   padding: 12px;
@@ -387,9 +387,12 @@
     transform: none;
   }
 }
-@media (max-width: 760px) {
+@media (max-width: 900px) {
   .mock {
     grid-template-columns: 1fr;
+  }
+  .mock > :nth-child(2) {
+    order: -1;
   }
 }
 @media (prefers-reduced-motion: reduce) {
