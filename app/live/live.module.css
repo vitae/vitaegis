@@ -920,3 +920,96 @@
     flex: none;
   }
 }
+
+/* Full neon: green #00ff00 and magenta #ff00ff lead, with orange, yellow, pink, blue and red as accents. */
+.root {
+  --magenta: #ff00ff;
+  --yellow: #ffff00;
+  --pink: #ff0080;
+  --blue: #0080ff;
+  --orange: #ff8000;
+  --red: #ff0000;
+}
+.brand b,
+.alch .brand b {
+  color: var(--magenta);
+  text-shadow: 0 0 14px rgba(255, 0, 255, 0.8);
+}
+.chipWarn {
+  border-color: var(--yellow);
+  color: var(--yellow);
+}
+.mention {
+  color: var(--magenta);
+}
+.badge_BOT {
+  color: var(--blue);
+}
+.badge_SUPPORTER {
+  color: var(--yellow);
+}
+.btnDanger {
+  color: var(--red);
+  border-color: rgba(255, 0, 0, 0.7);
+}
+.btnSolid {
+  background: var(--magenta);
+  color: #000;
+  box-shadow: 0 0 14px rgba(255, 0, 255, 0.55);
+}
+.btnSolid:hover:not(:disabled) {
+  background: #ff66ff;
+}
+.stage {
+  border-color: rgba(255, 0, 255, 0.5);
+  box-shadow:
+    0 0 24px rgba(255, 0, 255, 0.25),
+    inset 0 0 40px rgba(0, 255, 0, 0.06);
+}
+.ov > .panel {
+  --acc: #00ff00;
+  --acc-rgb: 0, 255, 0;
+}
+.ovL > .panel:nth-child(1) {
+  --acc: #ffff00;
+  --acc-rgb: 255, 255, 0;
+}
+.ovL > .panel:nth-child(2) {
+  --acc: #ff8000;
+  --acc-rgb: 255, 128, 0;
+}
+.ovL > .panel:nth-child(3) {
+  --acc: #ff00ff;
+  --acc-rgb: 255, 0, 255;
+}
+.ovL > .panel:nth-child(4) {
+  --acc: #0080ff;
+  --acc-rgb: 0, 128, 255;
+}
+.ovR > .panel:nth-child(1) {
+  --acc: #ff00ff;
+  --acc-rgb: 255, 0, 255;
+}
+.ovR > .panel:nth-child(2) {
+  --acc: #00ff00;
+  --acc-rgb: 0, 255, 0;
+}
+.ov > .panel {
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.17),
+    inset 0 0 6px rgba(var(--acc-rgb), 0.2),
+    0 0 1px rgba(var(--acc-rgb), 0.9),
+    0 0 8px rgba(var(--acc-rgb), 0.5),
+    0 0 22px rgba(var(--acc-rgb), 0.22);
+}
+.ov > .panel::before {
+  background: var(--acc);
+}
+.ov > .panel .panelHead {
+  color: var(--acc);
+  text-shadow: 0 0 10px rgba(var(--acc-rgb), 0.7);
+}
+.ovL > .panel.btcPanel {
+  --acc: #f7931a;
+  --acc-rgb: 247, 147, 26;
+}

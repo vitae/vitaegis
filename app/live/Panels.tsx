@@ -348,7 +348,7 @@ export function BtcPanel() {
     setTimeout(() => setCopied(null), 1500);
   };
   return (
-    <div className={`glass-panel ${styles.panel}`} style={{ borderColor: BTC }}>
+    <div className={`glass-panel ${styles.panel} ${styles.btcPanel}`} style={{ borderColor: BTC }}>
       <div className={styles.panelHead} style={{ color: BTC }}>
         donate bitcoin
       </div>
