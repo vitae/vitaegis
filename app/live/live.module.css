@@ -1057,3 +1057,17 @@
 .btcWide .panelHead::before {
   color: #ff8000;
 }
+
+.root .panelHead::before,
+.root .ov > .panel .panelHead::before,
+.root .btcWide .panelHead::before {
+  content: none;
+  display: none;
+}
+
+.root .panelHead::before,
+.root .ov > .panel .panelHead::before,
+.root .btcWide .panelHead::before {
+  content: none;
+  display: none;
+}
