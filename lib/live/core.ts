@@ -92,3 +92,48 @@ export function autoBanStrikes(): number {
   const n = Number(process.env.LIVE_AUTO_IPBAN_STRIKES ?? 0);
   return Number.isInteger(n) && n > 0 ? n : 0;
 }
+
+export interface TipTier {
+  name: string;
+  icon: string;
+  min: number;
+}
+
+const TIERS: TipTier[] = [
+  { name: 'SATS', icon: 'bolt', min: 100 },
+  { name: 'CASH', icon: 'cash', min: 500 },
+  { name: 'GOLD', icon: 'gold', min: 1000 },
+  { name: 'ROCKET', icon: 'rocket', min: 2500 },
+  { name: 'DIAMOND', icon: 'diamond', min: 10000 },
+];
+
+export function tipTier(cents: number): TipTier {
+  let tier = TIERS[0];
+  for (const t of TIERS) if (cents >= t.min) tier = t;
+  return tier;
+}
+
+const HYPE_STEPS = [1000, 2500, 5000, 10000];
+
+/** Tips inside the window fill a meter; each step crossed is a hype level (0 to 4). */
+export function hypeState(
+  tips: { amount_cents: number; created_at?: string }[],
+  now: number,
+  windowMs = 10 * 60_000,
+): { cents: number; level: number; next: number | null } {
+  const cents = tips
+    .filter((t) => t.created_at && now - Date.parse(t.created_at) <= windowMs)
+    .reduce((n, t) => n + t.amount_cents, 0);
+  const level = HYPE_STEPS.filter((s) => cents >= s).length;
+  return { cents, level, next: HYPE_STEPS[level] ?? null };
+}
+
+/** Chat shortcuts that turn into plain messages: /roll [sides], /flip. Anything else is unchanged. */
+export function expandCommand(body: string, rand: () => number = Math.random): string {
+  const m = /^\/(roll|flip)(?:\s+(\d{1,4}))?\s*$/i.exec(body.trim());
+  if (!m) return body;
+  if (m[1].toLowerCase() === 'flip')
+    return `/me flips a coin: ${rand() < 0.5 ? 'HEADS' : 'TAILS'} :bolt:`;
+  const sides = Math.min(1000, Math.max(2, Number(m[2] ?? 100)));
+  return `/me rolls d${sides}: ${Math.floor(rand() * sides) + 1} :diamond:`;
+}

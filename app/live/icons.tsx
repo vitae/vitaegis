@@ -11,6 +11,12 @@ const PATHS: Record<string, string> = {
   eye: 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zm10-3a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
   crown: 'M3 8l4 4 5-7 5 7 4-4-2 11H5z',
   heart: 'M12 21S3 15 3 9a5 5 0 0 1 9-3 5 5 0 0 1 9 3c0 6-9 12-9 12z',
+  bitcoin:
+    'M8 5v14m3-14v14M7 7h6a2.5 2.5 0 0 1 0 5H7m0 0h7a2.5 2.5 0 0 1 0 5H7M10 3v2m3-2v2m-3 14v2m3-2v2',
+  cash: 'M3 7h18v10H3zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM6 10v.01M18 14v.01',
+  moneybag:
+    'M9 3h6l-1.5 3h-3zM10 6C6 9 4 12 4 15a5 5 0 0 0 5 5h6a5 5 0 0 0 5-5c0-3-2-6-6-9M12 10v8m-2-6c0-1 4-1 4 0s-4 1-4 3 4 2 4 0',
+  gold: 'M3 17l2-6h14l2 6zM8 11l1.5-5h5L16 11M7 14h.01M12 14h.01M17 14h.01',
   up: 'M12 4 4 14h5v6h6v-6h5z',
   down: 'M12 20 4 10h5V4h6v6h5z',
   bull: 'M3 5c1 4 3 5 5 5m13-5c-1 4-3 5-5 5M8 10h8v6a4 4 0 0 1-8 0zm2 5h.01M14 15h.01',
@@ -18,7 +24,7 @@ const PATHS: Record<string, string> = {
 };
 
 export const ICON_NAMES = Object.keys(PATHS);
-export const EMOJI_QUICK = ['🔥', '🚀', '💎', '👀', '😂', '🫡', '📈', '📉', '💚', '🤝', '⚡', '🎯'];
+export const EMOJI_QUICK = ['₿', '🚀', '⚡', '💵', '💰', '🪙', '💎', '🔥', '📈', '📉', '🫡', '👀'];
 
 export function Icon({ name }: { name: string }) {
   const d = PATHS[name];

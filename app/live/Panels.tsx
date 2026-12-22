@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabaseBrowser } from '@/lib/supabase-browser';
-import { pct } from '@/lib/live/core';
+import { hypeState, pct, tipTier } from '@/lib/live/core';
 import { LIGHTNING_ADDRESS, ONCHAIN_ADDRESS } from '@/lib/donate';
 import { Icon } from './icons';
 import { api, dollars, type Me } from './useLive';
@@ -23,7 +23,13 @@ export interface LiveState {
     freeUsed: number;
     options: PollOption[];
   } | null;
-  tips: { id: number; display_name: string; amount_cents: number; message: string | null }[];
+  tips: {
+    id: number;
+    display_name: string;
+    amount_cents: number;
+    message: string | null;
+    created_at?: string;
+  }[];
   leaderboard: { display_name: string; supporter_cents: number }[];
   bot: { id: number; body: string }[];
   settings: { slow_mode_s: number; bot_paused: boolean } | null;
@@ -81,7 +87,8 @@ export function TipAlert({ tip }: { tip: LiveState['tips'][number] | null }) {
   if (!tip) return null;
   return (
     <div className={styles.alert} role="status" key={tip.id}>
-      <Icon name="bolt" /> <b>{tip.display_name}</b> tipped{' '}
+      <Icon name={tipTier(tip.amount_cents).icon} /> <b>{tip.display_name}</b>{' '}
+      {tipTier(tip.amount_cents).name} tip{' '}
       <span className={styles.alertAmt}>{dollars(tip.amount_cents)}</span>
       {tip.message && <div className={styles.note}>“{tip.message}”</div>}
     </div>
@@ -226,7 +233,10 @@ export function Board({ state }: { state: LiveState | null }) {
             recent:{' '}
             {state.tips
               .slice(0, 3)
-              .map((t) => `${t.display_name} ${dollars(t.amount_cents)}`)
+              .map(
+                (t) =>
+                  `${tipTier(t.amount_cents).name} ${t.display_name} ${dollars(t.amount_cents)}`,
+              )
               .join(' · ')}
           </div>
         )}
@@ -361,6 +371,33 @@ export function BtcPanel() {
               </button>
             </div>
           ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function HypePanel({ state }: { state: LiveState | null }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 15_000);
+    return () => clearInterval(id);
+  }, []);
+  const h = hypeState(state?.tips ?? [], now);
+  const goal = h.next ?? h.cents;
+  return (
+    <div className={styles.panel}>
+      <div className={styles.panelHead}>
+        <Icon name="flame" /> hype {h.level > 0 ? `LV ${h.level}` : ''}
+      </div>
+      <div className={styles.panelBody}>
+        <div className={styles.optBar}>
+          <div className={styles.bar} style={{ width: `${pct(h.cents, goal || 1)}%` }} />
+        </div>
+        <div className={styles.note}>
+          {h.next
+            ? `${dollars(h.cents)} of ${dollars(h.next)} in the last 10 min. Tips fill the meter.`
+            : 'MAX HYPE'}
         </div>
       </div>
     </div>

@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import Chat from './Chat';
-import { BtcPanel, Board, PollPanel, TipAlert, TipPanel, useLiveState } from './Panels';
+import { BtcPanel, Board, HypePanel, PollPanel, TipAlert, TipPanel, useLiveState } from './Panels';
 import MatrixRainLazy from '@/components/MatrixRainLazy';
 import Player from './Player';
 import { useMe } from './useLive';
@@ -53,6 +53,7 @@ export default function LiveHub({ themed = false }: { themed?: boolean }) {
       <div className={styles.grid3}>
         <div className={`${styles.col} ${styles.colSide}`}>
           <Board state={state} />
+          <HypePanel state={state} />
           <PollPanel
             state={state}
             me={me}

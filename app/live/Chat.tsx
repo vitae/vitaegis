@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabaseBrowser } from '@/lib/supabase-browser';
+import { expandCommand } from '@/lib/live/core';
 import { EMOJI_QUICK, ICON_NAMES, Icon, nameColor, renderBody } from './icons';
 import { PickName, SignIn } from './Auth';
 import { api, type Me } from './useLive';
@@ -82,7 +83,7 @@ export default function Chat({ me, onProfile }: { me: Me | null; onProfile: () =
   }, [msgs]);
 
   const send = async () => {
-    const body = text.trim();
+    const body = expandCommand(text.trim());
     if (!body) return;
     setErr(null);
     const r = await api<{ message?: Msg }>('/api/live/chat', {
@@ -142,6 +143,8 @@ export default function Chat({ me, onProfile }: { me: Me | null; onProfile: () =
               </span>
               {m.deleted ? (
                 <span className={styles.removed}>message removed</span>
+              ) : m.body.startsWith('/me ') ? (
+                <em>{renderBody(m.body.slice(4), myName)}</em>
               ) : (
                 renderBody(m.body, myName)
               )}

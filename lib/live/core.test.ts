@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   autoBanStrikes,
+  expandCommand,
+  hypeState,
+  tipTier,
   clientIp,
   hasFoulLanguage,
   badgeFor,
@@ -80,5 +83,26 @@ describe('live core', () => {
     process.env.LIVE_AUTO_IPBAN_STRIKES = '3';
     expect(autoBanStrikes()).toBe(3);
     delete process.env.LIVE_AUTO_IPBAN_STRIKES;
+  });
+});
+
+describe('live community mechanics', () => {
+  it('names tip tiers by amount', () => {
+    expect(tipTier(100).name).toBe('SATS');
+    expect(tipTier(1000).name).toBe('GOLD');
+    expect(tipTier(50000).name).toBe('DIAMOND');
+  });
+  it('fills the hype meter from recent tips only', () => {
+    const now = Date.parse('2026-12-22T01:00:00Z');
+    const tips = [
+      { amount_cents: 1500, created_at: '2026-12-22T00:55:00Z' },
+      { amount_cents: 5000, created_at: '2026-12-22T00:20:00Z' },
+    ];
+    expect(hypeState(tips, now)).toEqual({ cents: 1500, level: 1, next: 2500 });
+  });
+  it('expands /roll and /flip and leaves other text alone', () => {
+    expect(expandCommand('/roll 6', () => 0.5)).toBe('/me rolls d6: 4 :diamond:');
+    expect(expandCommand('/flip', () => 0.1)).toContain('HEADS');
+    expect(expandCommand('hello')).toBe('hello');
   });
 });
