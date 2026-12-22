@@ -1242,3 +1242,21 @@
 .root .msgOwner * {
   text-shadow: 0 0 6px rgba(0, 255, 0, 0.8);
 }
+
+@media (min-width: 1101px) {
+  .ov {
+    box-sizing: border-box;
+    padding: 28px;
+    bottom: -16px;
+  }
+  .ovL {
+    left: -16px;
+    top: -16px;
+    width: 346px;
+  }
+  .ovR {
+    right: -16px;
+    top: 24px;
+    width: 396px;
+  }
+}
