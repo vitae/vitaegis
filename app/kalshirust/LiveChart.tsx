@@ -669,9 +669,13 @@ export default function LiveChart({
   const view = useMemo(() => {
     if (!scale || !past) return null;
     const draw = (rows: Sample[]) => path(rows.map((s) => ({ x: scale.x(s.t), y: scale.y(s.p) })));
+    const tipPoint = estimate?.line[estimate.line.length - 1];
+    const tip =
+      tipPoint && tipPoint.t <= x1 ? { x: scale.x(tipPoint.t), y: scale.y(tipPoint.p) } : null;
     return {
       ...scale,
       ...past,
+      tip,
       estimateLine: estimate ? draw(estimate.line.filter((s) => s.t <= x1)) : '',
       coinbaseLine: draw(coinbaseSeries),
     };
@@ -1284,11 +1288,11 @@ export default function LiveChart({
                   fill="none"
                   stroke={lineColor}
                   strokeWidth="2"
-                  strokeDasharray="4 3"
                   strokeLinecap="round"
                   vectorEffect="non-scaling-stroke"
                 />
               )}
+              {view.tip && <circle cx={view.tip.x} cy={view.tip.y} r="4" fill={lineColor} />}
               {coinbaseSeries.length > 1 && (
                 <path
                   d={view.coinbaseLine}
