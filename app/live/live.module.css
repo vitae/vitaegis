@@ -921,7 +921,7 @@
   }
 }
 
-/* Full neon: green #00ff00 and magenta #ff00ff lead, with orange, yellow, pink, blue and red as accents. */
+/* Mostly black, green and white. Neon colors are small accents only: dots, badges, alerts, bitcoin orange. */
 .root {
   --magenta: #ff00ff;
   --yellow: #ffff00;
@@ -932,8 +932,8 @@
 }
 .brand b,
 .alch .brand b {
-  color: var(--magenta);
-  text-shadow: 0 0 14px rgba(255, 0, 255, 0.8);
+  color: var(--green);
+  text-shadow: 0 0 14px rgba(0, 255, 0, 0.7);
 }
 .chipWarn {
   border-color: var(--yellow);
@@ -952,70 +952,41 @@
   color: var(--red);
   border-color: rgba(255, 0, 0, 0.7);
 }
-.btnSolid {
-  background: var(--magenta);
-  color: #000;
-  box-shadow: 0 0 14px rgba(255, 0, 255, 0.55);
-}
-.btnSolid:hover:not(:disabled) {
-  background: #ff66ff;
-}
-.stage {
-  border-color: rgba(255, 0, 255, 0.5);
-  box-shadow:
-    0 0 24px rgba(255, 0, 255, 0.25),
-    inset 0 0 40px rgba(0, 255, 0, 0.06);
-}
 .ov > .panel {
   --acc: #00ff00;
-  --acc-rgb: 0, 255, 0;
 }
 .ovL > .panel:nth-child(1) {
   --acc: #ffff00;
-  --acc-rgb: 255, 255, 0;
 }
 .ovL > .panel:nth-child(2) {
   --acc: #ff8000;
-  --acc-rgb: 255, 128, 0;
 }
 .ovL > .panel:nth-child(3) {
   --acc: #ff00ff;
-  --acc-rgb: 255, 0, 255;
 }
 .ovL > .panel:nth-child(4) {
   --acc: #0080ff;
-  --acc-rgb: 0, 128, 255;
 }
-.ovR > .panel:nth-child(1) {
-  --acc: #ff00ff;
-  --acc-rgb: 255, 0, 255;
-}
-.ovR > .panel:nth-child(2) {
-  --acc: #00ff00;
-  --acc-rgb: 0, 255, 0;
-}
-.ov > .panel {
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.17),
-    inset 0 0 6px rgba(var(--acc-rgb), 0.2),
-    0 0 1px rgba(var(--acc-rgb), 0.9),
-    0 0 8px rgba(var(--acc-rgb), 0.5),
-    0 0 22px rgba(var(--acc-rgb), 0.22);
-}
-.ov > .panel::before {
-  background: var(--acc);
-}
-.ov > .panel .panelHead {
-  color: var(--acc);
-  text-shadow: 0 0 10px rgba(var(--acc-rgb), 0.7);
-}
-.ovL > .panel.btcPanel {
-  --acc: #ff8000;
-  --acc-rgb: 255, 128, 0;
-}
+.ovL > .panel.btcPanel,
 .ovR > .panel:nth-child(3) {
   --acc: #ff8000;
-  --acc-rgb: 255, 128, 0;
+}
+.ovR > .panel:nth-child(1) {
+  --acc: #00ff00;
+}
+.ov > .panel .panelHead::before {
+  color: var(--acc);
+  text-shadow: 0 0 8px var(--acc);
+}
+.ovL > .panel.btcPanel {
+  border-color: #ff8000;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.17),
+    0 0 8px rgba(255, 128, 0, 0.5),
+    0 0 22px rgba(255, 128, 0, 0.22);
+}
+.ovL > .panel.btcPanel::before {
+  background: #ff8000;
 }
 .ovR > .panel:nth-child(n + 3) {
   flex: none;
