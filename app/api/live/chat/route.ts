@@ -10,6 +10,7 @@ import {
   cleanBody,
   slowModeVerdict,
 } from '@/lib/live/core';
+import { isMember } from '@/lib/live/members';
 import { actorFor, db, fail, ipHashOf, noStore, notConfigured } from '@/lib/live/server';
 
 export const dynamic = 'force-dynamic';
@@ -125,6 +126,11 @@ export async function POST(req: NextRequest) {
   );
   if (!verdict.ok) return fail(`Slow mode: wait ${verdict.waitS}s`, 429, { waitS: verdict.waitS });
 
+  const free = actor.owner || actor.mod || (await isMember(admin, actor.userId));
+  if (!free) {
+    const { data: spent } = await admin.rpc('live_spend_message', { p_user: actor.userId });
+    if (!spent) return fail('Messages cost $5 each. Buy one to chat.', 402, { needPayment: true });
+  }
   const { data, error } = await admin
     .from('live_messages')
     .insert({
@@ -137,7 +143,10 @@ export async function POST(req: NextRequest) {
     })
     .select(COLS)
     .single();
-  if (error) return fail('Could not send', 500);
+  if (error) {
+    if (!free) await admin.rpc('live_refund_message', { p_user: actor.userId });
+    return fail('Could not send', 500);
+  }
   if (ipHash) {
     void admin.from('live_profiles').update({ last_ip_hash: ipHash }).eq('user_id', actor.userId);
   }

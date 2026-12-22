@@ -82,6 +82,13 @@ export default function Chat({ me, onProfile }: { me: Me | null; onProfile: () =
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [msgs]);
 
+  const buyMessage = async () => {
+    setErr(null);
+    const r = await api<{ url?: string }>('/api/live/message-pack', { method: 'POST', json: {} });
+    if (r.ok && r.data.url) window.location.href = r.data.url;
+    else setErr(r.data.error ?? 'Could not start checkout');
+  };
+
   const send = async () => {
     const body = expandCommand(text.trim());
     if (!body) return;
@@ -265,6 +272,18 @@ export default function Chat({ me, onProfile }: { me: Me | null; onProfile: () =
                 send
               </button>
             </div>
+            {!me.member && (
+              <div className={styles.row}>
+                <span className={styles.note}>
+                  {me.msgCredits > 0
+                    ? `${me.msgCredits} paid message${me.msgCredits === 1 ? '' : 's'} left`
+                    : 'Each message costs $5.'}
+                </span>
+                <button type="button" className={styles.btn} onClick={buyMessage}>
+                  buy a message $5
+                </button>
+              </div>
+            )}
           </>
         )}
         {err && <div className={styles.err}>{err}</div>}

@@ -58,7 +58,9 @@ export default function MembersChat({ me }: { me: Me | null }) {
       </div>
       <div className={styles.panelBody}>
         {!open ? (
-          <span className={styles.note}>Subscribe for $9.99/month to unlock the private chat.</span>
+          <span className={styles.note}>
+            Subscribe for $19.99/month to unlock the private chat.
+          </span>
         ) : (
           <div className={styles.stack}>
             <div ref={logRef} style={{ maxHeight: 220, overflowY: 'auto' }}>

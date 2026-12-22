@@ -427,11 +427,11 @@ export function SubscribePanel({ me }: { me: Me | null }) {
             <span className={styles.note}>Sign in and pick a name to subscribe.</span>
           ) : (
             <button type="button" className={`${styles.btn} ${styles.btnSolid}`} onClick={go}>
-              subscribe $9.99/month
+              subscribe $19.99/month
             </button>
           )}
           <div className={styles.note}>
-            Members get the private chat room. Renews monthly through Stripe; cancel anytime.
+            Subscribers chat free and get the members room. Everyone else pays $5 per message.
           </div>
           {err && <div className={styles.err}>{err}</div>}
         </div>
