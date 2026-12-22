@@ -5,6 +5,7 @@ import type { Session } from '@supabase/supabase-js';
 import { supabaseBrowser } from '@/lib/supabase-browser';
 
 export interface Me {
+  member: boolean;
   signedIn: boolean;
   email: string | null;
   profile: { display_name: string; role: string; supporter_cents: number } | null;

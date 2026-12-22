@@ -3,8 +3,18 @@
 import Link from 'next/link';
 import { useState } from 'react';
 import Chat from './Chat';
-import { BtcPanel, Board, HypePanel, PollPanel, TipAlert, TipPanel, useLiveState } from './Panels';
+import {
+  BtcPanel,
+  Board,
+  HypePanel,
+  SubscribePanel,
+  PollPanel,
+  TipAlert,
+  TipPanel,
+  useLiveState,
+} from './Panels';
 import MatrixRainLazy from '@/components/MatrixRainLazy';
+import MembersChat from './MembersChat';
 import Player from './Player';
 import { useMe } from './useLive';
 import { supabaseBrowser } from '@/lib/supabase-browser';
@@ -18,9 +28,7 @@ export default function LiveHub({ themed = false }: { themed?: boolean }) {
 
   return (
     <main className={`${styles.root} ${themed ? styles.alch : ''}`}>
-      <div className={styles.rain} aria-hidden>
-        <MatrixRainLazy />
-      </div>
+      <MatrixRainLazy />
       <header className={styles.top}>
         <Link href="/" className={styles.brand}>
           VITAEGIS<b>/LIVE</b>
@@ -53,6 +61,7 @@ export default function LiveHub({ themed = false }: { themed?: boolean }) {
       <div className={styles.grid3}>
         <div className={`${styles.col} ${styles.colSide}`}>
           <Board state={state} />
+          <SubscribePanel me={me} />
           <HypePanel state={state} />
           <PollPanel
             state={state}
@@ -66,12 +75,15 @@ export default function LiveHub({ themed = false }: { themed?: boolean }) {
           <BtcPanel />
         </div>
         <div className={`${styles.col} ${styles.colMid}`}>
-          <div className={styles.panel}>
+          <div className={`glass-panel ${styles.panel}`}>
             <Player onMode={setMode} />
           </div>
           <TipAlert tip={newTip} />
         </div>
-        <div className={styles.col}>{ready && <Chat me={me} onProfile={refresh} />}</div>
+        <div className={styles.col}>
+          {ready && <Chat me={me} onProfile={refresh} />}
+          {ready && <MembersChat me={me} />}
+        </div>
       </div>
     </main>
   );

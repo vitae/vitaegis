@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import Stripe from 'stripe';
 import { handleKeyCrateEvent } from '@/lib/keycrate/billing-webhook';
+import { handleLiveSubEvent } from '@/lib/live/sub-webhook';
 import { handleLiveTipEvent } from '@/lib/live/tip-webhook';
 
 // Stripe secret key and webhook secret from env
@@ -48,6 +49,15 @@ export async function POST(req: NextRequest) {
       err instanceof Error ? err.message : err,
     );
     return NextResponse.json({ error: 'KeyCrate update failed' }, { status: 500 });
+  }
+
+  try {
+    if (await handleLiveSubEvent(event)) {
+      return NextResponse.json({ received: true });
+    }
+  } catch (err) {
+    console.error('[live] sub webhook failed', event.id, err instanceof Error ? err.message : err);
+    return NextResponse.json({ error: 'Live subscription update failed' }, { status: 500 });
   }
 
   try {

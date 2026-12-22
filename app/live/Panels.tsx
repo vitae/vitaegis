@@ -112,7 +112,7 @@ export function PollPanel({
   const poll = state?.poll;
   if (!poll) {
     return (
-      <div className={styles.panel}>
+      <div className={`glass-panel ${styles.panel}`}>
         <div className={styles.panelHead}>poll</div>
         <div className={styles.panelBody}>
           <span className={styles.note}>No poll right now.</span>
@@ -138,7 +138,7 @@ export function PollPanel({
   };
 
   return (
-    <div className={styles.panel}>
+    <div className={`glass-panel ${styles.panel}`}>
       <div className={styles.panelHead}>
         poll{' '}
         <span className={`${styles.chip} ${open ? styles.chipOn : ''}`}>
@@ -213,7 +213,7 @@ export function PollPanel({
 
 export function Board({ state }: { state: LiveState | null }) {
   return (
-    <div className={styles.panel}>
+    <div className={`glass-panel ${styles.panel}`}>
       <div className={styles.panelHead}>top supporters</div>
       <div className={styles.panelBody}>
         <ul className={styles.board}>
@@ -270,7 +270,7 @@ export function TipPanel({ me }: { me: Me | null }) {
     else setErr(r.data.error ?? 'Could not start checkout');
   };
   return (
-    <div className={styles.panel}>
+    <div className={`glass-panel ${styles.panel}`}>
       <div className={styles.panelHead}>tip + boost votes</div>
       {me.tips.testMode && <span className={styles.testRibbon}>TEST MODE</span>}
       <div className={styles.panelBody}>
@@ -348,7 +348,7 @@ export function BtcPanel() {
     setTimeout(() => setCopied(null), 1500);
   };
   return (
-    <div className={styles.panel} style={{ borderColor: BTC }}>
+    <div className={`glass-panel ${styles.panel}`} style={{ borderColor: BTC }}>
       <div className={styles.panelHead} style={{ color: BTC }}>
         donate bitcoin
       </div>
@@ -386,7 +386,7 @@ export function HypePanel({ state }: { state: LiveState | null }) {
   const h = hypeState(state?.tips ?? [], now);
   const goal = h.next ?? h.cents;
   return (
-    <div className={styles.panel}>
+    <div className={`glass-panel ${styles.panel}`}>
       <div className={styles.panelHead}>
         <Icon name="flame" /> hype {h.level > 0 ? `LV ${h.level}` : ''}
       </div>
@@ -398,6 +398,42 @@ export function HypePanel({ state }: { state: LiveState | null }) {
           {h.next
             ? `${dollars(h.cents)} of ${dollars(h.next)} in the last 10 min. Tips fill the meter.`
             : 'MAX HYPE'}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function SubscribePanel({ me }: { me: Me | null }) {
+  const [err, setErr] = useState<string | null>(null);
+  if (!me?.tips.enabled) return null;
+  const go = async () => {
+    setErr(null);
+    const r = await api<{ url?: string }>('/api/live/subscribe', { method: 'POST' });
+    if (r.ok && r.data.url) window.location.href = r.data.url;
+    else setErr(r.data.error ?? 'Could not start checkout');
+  };
+  return (
+    <div className={`glass-panel ${styles.panel}`}>
+      <div className={styles.panelHead}>
+        <Icon name="crown" /> subscribe
+      </div>
+      {me.tips.testMode && <span className={styles.testRibbon}>TEST MODE</span>}
+      <div className={styles.panelBody}>
+        <div className={styles.stack}>
+          {me.member ? (
+            <span className={styles.note}>You are a member. The private chat is open.</span>
+          ) : !me.profile ? (
+            <span className={styles.note}>Sign in and pick a name to subscribe.</span>
+          ) : (
+            <button type="button" className={`${styles.btn} ${styles.btnSolid}`} onClick={go}>
+              subscribe $9.99/month
+            </button>
+          )}
+          <div className={styles.note}>
+            Members get the private chat room. Renews monthly through Stripe; cancel anytime.
+          </div>
+          {err && <div className={styles.err}>{err}</div>}
         </div>
       </div>
     </div>

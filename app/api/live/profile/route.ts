@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 import { NAME_RE } from '@/lib/live/core';
+import { isMember } from '@/lib/live/members';
 import { actorFor, db, fail, noStore, notConfigured, stripeTestMode } from '@/lib/live/server';
 
 export const dynamic = 'force-dynamic';
@@ -19,8 +20,10 @@ export async function GET(req: NextRequest) {
       .maybeSingle();
     credits = data?.vote_credits ?? 0;
   }
+  const member = actor.owner || actor.mod || (await isMember(admin, actor.userId));
   return NextResponse.json(
     {
+      member,
       signedIn: !!actor.userId,
       email: actor.email,
       profile: actor.profile,

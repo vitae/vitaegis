@@ -21,8 +21,8 @@ interface NavItem {
 
 const navItems: NavItem[] = [
   { id: 'hero', label: 'HOME', icon: HiHome },
-  { id: 'live', label: 'LIVE', icon: HiStatusOnline },
   { id: 'token', label: 'STORE', icon: HiShoppingBag },
+  { id: 'live', label: 'LIVE', icon: HiStatusOnline },
   { id: 'projects', label: 'PROJECTS', icon: HiCollection },
   { id: 'community', label: 'CONNECT', icon: HiUserGroup },
 ];
