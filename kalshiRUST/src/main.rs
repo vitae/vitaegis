@@ -1197,7 +1197,7 @@ const DOUBLE_DOWN_GAP_SECS: i64 = 30;
 const DOUBLE_DOWN_MIN_SECS: f64 = 60.0;
 const DOUBLE_DOWN_MIN_DROP: f64 = 0.04;
 const DOUBLE_DOWN_MIN_PRICE: f64 = 0.05;
-const SIM_START_TS: i64 = 1797893100;
+const SIM_START_TS: i64 = 1797899400;
 
 fn is_sim(t: &paper::Trade) -> bool {
     t.client_order_id.starts_with("sim-") && t.placed_ts >= SIM_START_TS

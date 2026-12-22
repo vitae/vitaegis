@@ -1526,3 +1526,4 @@ ask and fee by 5c, once a window, paper only. Dec 10-12 evidence: in 21 windows 
 - `breaker.rs`: trips on any stream (proxy, Kalshi WS, BRTI poll) over BREAKER_MAX_STALE_MS (1500) or under 2 healthy exchanges; clears after BREAKER_RECOVERY_MS (3000) clean. Logged always, blocks real entries only with BREAKER_ENFORCE=true.
 - Env: BREAKER_ENFORCE, BREAKER_MAX_STALE_MS, BREAKER_MIN_EXCHANGES, BREAKER_RECOVERY_MS, MAX_WINDOW_LOSS_USD (dollars at risk per window, also caps the stake), MAX_DAILY_LOSS_USD (0 = off), KELLY_MULT (clamped 0.1-0.25, with REAL_SIZING=kelly), REPLAY_ENABLED, REPLAY_DIR, REPLAY_KEEP_DAYS.
 - Dec 21 23:50 UTC, owner: "the double down rule should have no cap on paper": DOUBLE_DOWN_MAX_BUYS removed (u32::MAX). The 4c step under the lowest buy, 30 s spacing and 60 s before close stay. Needs a restart.
+- Dec 22 00:20 UTC, owner: "restart bot and reset the hud": paper and HUD reset to 00:30 UTC (SIM_START_TS 1797899400, PAPER_START, shown_since).
