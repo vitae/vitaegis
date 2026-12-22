@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
-import { researchAuthed } from '@/lib/research-auth';
+import { secretsMatch } from '@/lib/admin-auth';
 import { cleanSystemTasks } from '@/lib/kalshirust-system-tasks';
 
 export const dynamic = 'force-dynamic';
 
-/** Hermes's daily report posts the profit tasks per system-map node here (x-admin-key). Text only: nothing here reaches the bot. */
+/** Hermes's daily report posts the profit tasks per system-map node here (x-system-tasks-key). Text only: nothing here reaches the bot. */
 export async function POST(req: NextRequest) {
-  if (!researchAuthed(req)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  if (!secretsMatch(req.headers.get('x-system-tasks-key'), process.env.SYSTEM_TASKS_KEY)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   const db = supabaseAdmin();
   if (!db) return NextResponse.json({ error: 'Supabase is not configured' }, { status: 503 });
   const body = (await req.json().catch(() => null)) as { tasks?: unknown; source?: unknown } | null;
