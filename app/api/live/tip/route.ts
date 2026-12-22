@@ -19,7 +19,12 @@ export async function POST(req: NextRequest) {
   const b = (await req
     .clone()
     .json()
-    .catch(() => null)) as { amountCents?: unknown; message?: unknown } | null;
+    .catch(() => null)) as {
+    amountCents?: unknown;
+    message?: unknown;
+    returnPath?: unknown;
+  } | null;
+  const back = b?.returnPath === '/rmtp' ? '/rmtp' : '/live';
   const cents = validTipCents(b?.amountCents);
   if (!cents) return fail('Tips are $1 to $500');
   const message =
@@ -47,8 +52,8 @@ export async function POST(req: NextRequest) {
       client_reference_id: actor.userId,
       metadata,
       payment_intent_data: { metadata },
-      success_url: `${origin}/live?tip=thanks`,
-      cancel_url: `${origin}/live`,
+      success_url: `${origin}${back}?tip=thanks`,
+      cancel_url: `${origin}${back}`,
     });
     if (!session.url) throw new Error('no checkout url');
     return NextResponse.json({ url: session.url }, { headers: noStore });

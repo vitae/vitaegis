@@ -10,7 +10,10 @@ export function SignIn() {
   const [msg, setMsg] = useState<string | null>(null);
   const sb = supabaseBrowser();
   if (!sb) return <p className={styles.note}>Sign-in is not configured yet.</p>;
-  const redirectTo = typeof window === 'undefined' ? undefined : `${window.location.origin}/live`;
+  const redirectTo =
+    typeof window === 'undefined'
+      ? undefined
+      : `${window.location.origin}${window.location.pathname}`;
 
   return (
     <div className={styles.stack}>
