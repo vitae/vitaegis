@@ -338,7 +338,7 @@ export function TipPanel({ me }: { me: Me | null }) {
   );
 }
 
-const BTC = '#f7931a';
+const BTC = '#ff8000';
 
 export function BtcPanel() {
   const [copied, setCopied] = useState<string | null>(null);

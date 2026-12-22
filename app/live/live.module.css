@@ -1010,6 +1010,13 @@
   text-shadow: 0 0 10px rgba(var(--acc-rgb), 0.7);
 }
 .ovL > .panel.btcPanel {
-  --acc: #f7931a;
-  --acc-rgb: 247, 147, 26;
+  --acc: #ff8000;
+  --acc-rgb: 255, 128, 0;
+}
+.ovR > .panel:nth-child(3) {
+  --acc: #ff8000;
+  --acc-rgb: 255, 128, 0;
+}
+.ovR > .panel:nth-child(n + 3) {
+  flex: none;
 }

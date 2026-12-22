@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useState } from 'react';
+import BtcWindow from './BtcWindow';
 import Chat from './Chat';
 import {
   BtcPanel,
@@ -91,6 +92,7 @@ export default function LiveHub({ themed = false }: { themed?: boolean }) {
             <div className={`${styles.ov} ${styles.ovR}`}>
               {ready && <Chat me={me} onProfile={refresh} />}
               {ready && <MembersChat me={me} />}
+              <BtcWindow />
             </div>
           </>
         )}
