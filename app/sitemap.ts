@@ -10,6 +10,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     '/stealth',
     '/wealth',
     '/projects',
+    '/rmtp',
     ...projects.map((p) => p.href),
     '/donate',
     '/privacy',
