@@ -52,6 +52,7 @@ export default function LiveHub({ themed = false }: { themed?: boolean }) {
       </header>
       <div className={styles.grid3}>
         <div className={`${styles.col} ${styles.colSide}`}>
+          <Board state={state} />
           <PollPanel
             state={state}
             me={me}
@@ -62,7 +63,6 @@ export default function LiveHub({ themed = false }: { themed?: boolean }) {
           />
           <TipPanel me={me} />
           <BtcPanel />
-          <Board state={state} />
         </div>
         <div className={`${styles.col} ${styles.colMid}`}>
           <div className={styles.panel}>
