@@ -220,7 +220,7 @@ fn side_sigmas_ahead(spot: f64, strike: f64, secs_left: f64, sigma_short: f64, s
     })
 }
 fn one_sigma_gate_blocks(rule: &str, z: f64) -> bool {
-    matches!(rule, "learn" | "learn wait" | "fitted" | "forecast" | "final" | "chart") && z < ONE_SIGMA_GATE
+    matches!(rule, "learn" | "learn wait" | "fitted" | "forecast" | "final" | "chart" | "analog") && z < ONE_SIGMA_GATE
 }
 fn forecast_veto(sim_rule: &str, p_side: Option<f64>) -> bool {
     let floor = if sim_rule == "doubledown" { DOUBLE_DOWN_FORECAST_MIN } else { FORECAST_VETO_MIN };
@@ -1203,7 +1203,9 @@ const SIM_STAKE_DOLLARS: f64 = 100.0;
 /// The simulated account restarts at $10,000 from here (Dec 15 03:00 UTC; owner 02:44: "restart the bot and the hud and clear tables").
 /// Older sim trades stay in the records but no longer count toward its balance, stop or form.
 /// Analog matcher paper record Dec 21 (42 bets, one day): under 40c 9 of 18 +32%, 40-59c -15%, 60-79c -3%. Only the cheap band is kept; paper only until 100 bets at 70%.
-const ANALOG_MAX_PRICE: f64 = 0.40;
+const ANALOG_MAX_PRICE: f64 = 0.90;
+/// Owner Dec 22 03:36 UTC ("2"): Double Down is off, and the analog matcher buys only with its side 1+ sigma ahead of the strike (ONE_SIGMA_GATE), which prices it near 75-90c, so the old 40c cap is lifted.
+const DOUBLE_DOWN_ON: bool = false;
 /// Double Down (owner Dec 21 23:33 UTC): paper only. After the window's first paper buy, buy the held side again whenever its price is 4c or more
 /// under the lowest buy so far, at most 2 rebuys, 3 paper bets a window with the first (owner Dec 22 03:10 UTC; each buy must be 4c under the last low), 30 s apart, 60 s or more before the close. Replay (151 windows Dec 10-21, held side at 22c
 /// or less): 26 won (17%) at 20.5c, -7.6c a contract Dec 10-15 and -0.7c Dec 16-21, so it is a paper trial to prove itself over about 50 bets.
@@ -4529,7 +4531,7 @@ async fn run_window(
                             }
                         }
                     }
-                    if dd_buys < DOUBLE_DOWN_MAX_BUYS && now - dd_last >= DOUBLE_DOWN_GAP_SECS && rem >= DOUBLE_DOWN_MIN_SECS && strike > 0.0 && leg_on(ctx, true) {
+                    if DOUBLE_DOWN_ON && dd_buys < DOUBLE_DOWN_MAX_BUYS && now - dd_last >= DOUBLE_DOWN_GAP_SECS && rem >= DOUBLE_DOWN_MIN_SECS && strike > 0.0 && leg_on(ctx, true) {
                         let held = {
                             let b = ctx.book.lock().await;
                             b.window_side(&ticker, true).map(str::to_string).map(|side| {
@@ -6887,7 +6889,7 @@ mod tests {
         let z = side_sigmas_ahead(45_100.0, 45_000.0, 300.0, 5e-5, 5e-5, Side::Yes).unwrap();
         assert!(z > 0.0 && (side_sigmas_ahead(45_100.0, 45_000.0, 300.0, 5e-5, 5e-5, Side::No).unwrap() + z).abs() < 1e-9);
         assert!(one_sigma_gate_blocks("learn", 0.9) && !one_sigma_gate_blocks("learn", 1.0) && one_sigma_gate_blocks("chart", -0.5));
-        assert!(!one_sigma_gate_blocks("analog", -2.0) && !one_sigma_gate_blocks("doubledown", 0.0));
+        assert!(one_sigma_gate_blocks("analog", 0.5) && !one_sigma_gate_blocks("analog", 1.2) && !one_sigma_gate_blocks("doubledown", 0.0));
     }
 
     #[test]
