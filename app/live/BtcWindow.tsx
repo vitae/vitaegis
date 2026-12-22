@@ -8,6 +8,8 @@ const WINDOW_MS = 15 * 60_000;
 const W = 1600;
 const H = 240;
 const PAD = 6;
+const GREEN = '#00ff00';
+const RED = '#ff0000';
 
 interface MarketBits {
   strike: number | null;
@@ -126,9 +128,11 @@ export default function BtcWindow() {
             marginBottom: 6,
           }}
         >
-          <b style={{ color }}>{price != null ? usd(price) : 'connecting'}</b>
+          <b style={{ color: above == null ? color : above ? GREEN : RED }}>
+            {price != null ? usd(price) : 'connecting'}
+          </b>
           {strike != null && price != null && (
-            <span style={{ color: price >= strike ? '#00ff00' : '#ff0000' }}>
+            <span style={{ color: price >= strike ? GREEN : RED }}>
               {price >= strike ? '▲ +' : '▼ -'}
               {usd(Math.abs(price - strike))} vs target
             </span>
@@ -151,7 +155,37 @@ export default function BtcWindow() {
               strokeDasharray="4 3"
             />
           )}
-          {path && (
+          {path && strikeY != null && (
+            <>
+              <defs>
+                <clipPath id="btc-above">
+                  <rect x="0" y="0" width={W} height={strikeY} />
+                </clipPath>
+                <clipPath id="btc-below">
+                  <rect x="0" y={strikeY} width={W} height={H - strikeY} />
+                </clipPath>
+              </defs>
+              <path
+                d={path}
+                fill="none"
+                stroke={GREEN}
+                strokeWidth="1.8"
+                strokeLinejoin="round"
+                vectorEffect="non-scaling-stroke"
+                clipPath="url(#btc-above)"
+              />
+              <path
+                d={path}
+                fill="none"
+                stroke={RED}
+                strokeWidth="1.8"
+                strokeLinejoin="round"
+                vectorEffect="non-scaling-stroke"
+                clipPath="url(#btc-below)"
+              />
+            </>
+          )}
+          {path && strikeY == null && (
             <path
               d={path}
               fill="none"
