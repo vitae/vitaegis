@@ -87,3 +87,12 @@ export function ipHashOf(ip: string | null): string | null {
   if (!ip || !salt) return null;
   return createHmac('sha256', salt).update(ip).digest('hex').slice(0, 32);
 }
+
+/** Stable per-connection key for guests (who have no account), so rate limits and IP bans still bite. */
+export function guestKey(ip: string | null): string | null {
+  if (!ip) return null;
+  return createHmac('sha256', process.env.LIVE_IP_SALT || 'vitaegis-live-guest')
+    .update(ip)
+    .digest('hex')
+    .slice(0, 32);
+}

@@ -804,3 +804,119 @@
 .root .chip {
   font-size: 11px;
 }
+
+/* One window: the video fills the stage and every panel floats over it, translucent. */
+.stage {
+  position: relative;
+  z-index: 10;
+  max-width: 1840px;
+  margin: 0 auto;
+  height: calc(100vh - 176px);
+  min-height: 620px;
+  border-radius: 24px;
+  overflow: hidden;
+  background: #000;
+  border: 1px solid rgba(0, 255, 0, 0.35);
+  box-shadow: 0 0 24px rgba(0, 255, 0, 0.18);
+}
+.stageVideo {
+  position: absolute;
+  inset: 0;
+}
+.stageVideo .player {
+  width: 100%;
+  height: 100%;
+  aspect-ratio: auto;
+  border-radius: 0;
+}
+.stageToggle {
+  position: absolute;
+  z-index: 5;
+  right: 14px;
+  top: 12px;
+  background: rgba(0, 0, 0, 0.45);
+}
+.ov {
+  position: absolute;
+  z-index: 3;
+  top: 12px;
+  bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  pointer-events: none;
+}
+.ov > * {
+  pointer-events: auto;
+  flex: none;
+}
+.ovL {
+  left: 12px;
+  width: 290px;
+}
+.ovR {
+  right: 12px;
+  top: 52px;
+  width: 340px;
+  justify-content: flex-end;
+}
+.ov .panel {
+  background: rgba(0, 0, 0, 0.3);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+}
+.ov .panel:hover,
+.ov .panel:focus-within {
+  background: rgba(0, 0, 0, 0.62);
+}
+.ovR .chat {
+  height: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.stage > [role='status'] {
+  position: absolute;
+  z-index: 6;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 420px;
+}
+.stage .playerBar {
+  left: auto;
+  right: 14px;
+  top: auto;
+  bottom: 14px;
+}
+@media (max-width: 1100px) {
+  .stage {
+    height: auto;
+    min-height: 0;
+    overflow: visible;
+    border: 0;
+    box-shadow: none;
+    background: transparent;
+    display: grid;
+    gap: 12px;
+  }
+  .stageVideo {
+    position: relative;
+    aspect-ratio: 16 / 9;
+    border-radius: 24px;
+    overflow: hidden;
+  }
+  .stageToggle {
+    display: none;
+  }
+  .ov {
+    position: static;
+    width: auto;
+    overflow: visible;
+  }
+  .ovR .chat {
+    height: 520px;
+    flex: none;
+  }
+}

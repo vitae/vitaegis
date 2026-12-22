@@ -4,7 +4,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabaseBrowser } from '@/lib/supabase-browser';
 import { expandCommand } from '@/lib/live/core';
 import { EMOJI_QUICK, ICON_NAMES, Icon, nameColor, renderBody } from './icons';
-import { PickName, SignIn } from './Auth';
 import { api, type Me } from './useLive';
 import styles from './live.module.css';
 
@@ -26,6 +25,36 @@ function merge(list: Msg[], incoming: Msg[]): Msg[] {
   return [...byId.values()].sort((a, b) => a.id - b.id).slice(-KEEP);
 }
 
+function GuestName({ onDone }: { onDone: (n: string) => void }) {
+  const [v, setV] = useState('');
+  const ok = /^[A-Za-z0-9_]{3,20}$/.test(v);
+  const go = () => {
+    if (!ok) return;
+    localStorage.setItem('live_guest', v);
+    onDone(v);
+  };
+  return (
+    <div className={styles.row}>
+      <input
+        className={styles.input}
+        value={v}
+        maxLength={20}
+        placeholder="pick a name to chat"
+        onChange={(e) => setV(e.target.value)}
+        onKeyDown={(e) => e.key === 'Enter' && go()}
+      />
+      <button
+        type="button"
+        className={`${styles.btn} ${styles.btnSolid}`}
+        disabled={!ok}
+        onClick={go}
+      >
+        join
+      </button>
+    </div>
+  );
+}
+
 export default function Chat({ me, onProfile }: { me: Me | null; onProfile: () => void }) {
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [text, setText] = useState('');
@@ -36,7 +65,11 @@ export default function Chat({ me, onProfile }: { me: Me | null; onProfile: () =
   const [botPaused, setBotPaused] = useState(false);
   const logRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
-  const myName = me?.profile?.display_name ?? null;
+  const [guestName, setGuestName] = useState('');
+  useEffect(() => {
+    setGuestName(localStorage.getItem('live_guest') ?? '');
+  }, []);
+  const myName = me?.profile?.display_name ?? (guestName || null);
 
   const load = useCallback(async () => {
     const r = await api<{
@@ -82,20 +115,13 @@ export default function Chat({ me, onProfile }: { me: Me | null; onProfile: () =
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   }, [msgs]);
 
-  const buyMessage = async () => {
-    setErr(null);
-    const r = await api<{ url?: string }>('/api/live/message-pack', { method: 'POST', json: {} });
-    if (r.ok && r.data.url) window.location.href = r.data.url;
-    else setErr(r.data.error ?? 'Could not start checkout');
-  };
-
   const send = async () => {
     const body = expandCommand(text.trim());
     if (!body) return;
     setErr(null);
     const r = await api<{ message?: Msg }>('/api/live/chat', {
       method: 'POST',
-      json: { body, replyTo: replyTo?.id ?? null },
+      json: { body, replyTo: replyTo?.id ?? null, guest: me?.profile ? undefined : guestName },
     });
     if (r.ok) {
       setText('');
@@ -212,10 +238,8 @@ export default function Chat({ me, onProfile }: { me: Me | null; onProfile: () =
         })}
       </div>
       <div className={styles.composer}>
-        {!me?.signedIn ? (
-          <SignIn />
-        ) : !me.profile ? (
-          <PickName onDone={onProfile} />
+        {!me?.profile && !guestName ? (
+          <GuestName onDone={setGuestName} />
         ) : (
           <>
             {replyTo && (
@@ -272,18 +296,6 @@ export default function Chat({ me, onProfile }: { me: Me | null; onProfile: () =
                 send
               </button>
             </div>
-            {!me.member && (
-              <div className={styles.row}>
-                <span className={styles.note}>
-                  {me.msgCredits > 0
-                    ? `${me.msgCredits} paid message${me.msgCredits === 1 ? '' : 's'} left`
-                    : 'Each message costs $5.'}
-                </span>
-                <button type="button" className={styles.btn} onClick={buyMessage}>
-                  buy a message $5
-                </button>
-              </div>
-            )}
           </>
         )}
         {err && <div className={styles.err}>{err}</div>}

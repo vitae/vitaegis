@@ -431,7 +431,7 @@ export function SubscribePanel({ me }: { me: Me | null }) {
             </button>
           )}
           <div className={styles.note}>
-            Subscribers chat free and get the members room. Everyone else pays $5 per message.
+            The public chat is free for everyone. Subscribers also get the members-only room.
           </div>
           {err && <div className={styles.err}>{err}</div>}
         </div>

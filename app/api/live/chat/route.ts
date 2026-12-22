@@ -7,13 +7,16 @@ import {
   clientIp,
   hasFoulLanguage,
   banActive,
+  NAME_RE,
   cleanBody,
   slowModeVerdict,
 } from '@/lib/live/core';
-import { isMember } from '@/lib/live/members';
-import { actorFor, db, fail, ipHashOf, noStore, notConfigured } from '@/lib/live/server';
+import { actorFor, db, fail, guestKey, ipHashOf, noStore, notConfigured } from '@/lib/live/server';
 
 export const dynamic = 'force-dynamic';
+
+const RESERVED_NAME =
+  /^(owner|admin|mod|moderator|bot|vitae|vitaegis|support|staff|system|everyone)/i;
 
 const COLS = 'id, display_name, badge, body, reply_to, deleted, created_at';
 
@@ -43,19 +46,26 @@ export async function POST(req: NextRequest) {
   const admin = db();
   if (!admin) return notConfigured();
   const actor = await actorFor(req, admin);
-  if (!actor.userId) return fail('Sign in to chat', 401);
-  if (!actor.profile) return fail('Pick a display name first', 409, { needProfile: true });
-
   const input = (await req.json().catch(() => null)) as {
     body?: unknown;
     replyTo?: unknown;
+    guest?: unknown;
   } | null;
+  const guest = !actor.userId || !actor.profile;
+  let name = actor.profile?.display_name ?? '';
+  if (guest) {
+    name = typeof input?.guest === 'string' ? input.guest.trim() : '';
+    if (!NAME_RE.test(name) || RESERVED_NAME.test(name))
+      return fail('Pick a name: 3 to 20 letters, numbers or _', 409, { needName: true });
+  }
   const body = cleanBody(input?.body);
   if (!body) return fail('Say something');
   const replyTo = Number.isInteger(input?.replyTo) ? (input!.replyTo as number) : null;
 
   const now = Date.now();
-  const ipHash = ipHashOf(clientIp(req.headers));
+  const ip = clientIp(req.headers);
+  const ipHash = guest ? guestKey(ip) : ipHashOf(ip);
+  if (guest && !ipHash) return fail('Could not identify this connection', 400);
   if (ipHash && !actor.owner) {
     const { data: ipBan } = await admin
       .from('live_ip_bans')
@@ -87,22 +97,19 @@ export async function POST(req: NextRequest) {
     }
     return fail('That language is not allowed in this chat', 422);
   }
-  const { data: ban } = await admin
-    .from('live_bans')
-    .select('until')
-    .eq('user_id', actor.userId)
-    .maybeSingle();
+  const { data: ban } = guest
+    ? { data: null }
+    : await admin.from('live_bans').select('until').eq('user_id', actor.userId!).maybeSingle();
   if (ban && banActive(ban.until, now)) {
     return fail(ban.until ? 'You are timed out' : 'You are banned from chat', 403);
   }
 
   if (!actor.mod) {
     const since = new Date(now - BURST_WINDOW_S * 1000).toISOString();
-    const { count } = await admin
-      .from('live_messages')
-      .select('id', { count: 'exact', head: true })
-      .eq('user_id', actor.userId)
-      .gte('created_at', since);
+    const sel = admin.from('live_messages').select('id', { count: 'exact', head: true });
+    const { count } = await (
+      guest ? sel.eq('ip_hash', ipHash!).is('user_id', null) : sel.eq('user_id', actor.userId!)
+    ).gte('created_at', since);
     if ((count ?? 0) >= BURST_LIMIT) return fail('Slow down', 429);
   }
 
@@ -111,10 +118,12 @@ export async function POST(req: NextRequest) {
     .select('slow_mode_s')
     .eq('id', 1)
     .maybeSingle();
-  const { data: last } = await admin
-    .from('live_messages')
-    .select('created_at')
-    .eq('user_id', actor.userId)
+  const lastSel = admin.from('live_messages').select('created_at');
+  const { data: last } = await (
+    guest
+      ? lastSel.eq('ip_hash', ipHash!).is('user_id', null)
+      : lastSel.eq('user_id', actor.userId!)
+  )
     .order('id', { ascending: false })
     .limit(1)
     .maybeSingle();
@@ -126,28 +135,20 @@ export async function POST(req: NextRequest) {
   );
   if (!verdict.ok) return fail(`Slow mode: wait ${verdict.waitS}s`, 429, { waitS: verdict.waitS });
 
-  const free = actor.owner || actor.mod || (await isMember(admin, actor.userId));
-  if (!free) {
-    const { data: spent } = await admin.rpc('live_spend_message', { p_user: actor.userId });
-    if (!spent) return fail('Messages cost $5 each. Buy one to chat.', 402, { needPayment: true });
-  }
   const { data, error } = await admin
     .from('live_messages')
     .insert({
-      user_id: actor.userId,
-      display_name: actor.profile.display_name,
-      badge: actor.badge,
+      user_id: guest ? null : actor.userId,
+      display_name: name,
+      badge: guest ? null : actor.badge,
       body,
       reply_to: replyTo,
       ip_hash: ipHash,
     })
     .select(COLS)
     .single();
-  if (error) {
-    if (!free) await admin.rpc('live_refund_message', { p_user: actor.userId });
-    return fail('Could not send', 500);
-  }
-  if (ipHash) {
+  if (error) return fail('Could not send', 500);
+  if (ipHash && !guest) {
     void admin.from('live_profiles').update({ last_ip_hash: ipHash }).eq('user_id', actor.userId);
   }
   return NextResponse.json({ ok: true, message: data }, { headers: noStore });

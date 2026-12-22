@@ -2,7 +2,6 @@ import 'server-only';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 export const MEMBER_PRICE_CENTS = 1999;
-export const MESSAGE_PRICE_CENTS = 500;
 
 export async function isMember(admin: SupabaseClient, userId: string | null): Promise<boolean> {
   if (!userId) return false;

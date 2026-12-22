@@ -24,6 +24,7 @@ export default function LiveHub({ themed = false }: { themed?: boolean }) {
   const { me, refresh, ready } = useMe();
   const { state, reload, newTip } = useLiveState();
   const [mode, setMode] = useState('connecting');
+  const [hidden, setHidden] = useState(false);
   const on = mode === 'webrtc' || mode === 'hls';
 
   return (
@@ -58,32 +59,41 @@ export default function LiveHub({ themed = false }: { themed?: boolean }) {
           </button>
         )}
       </header>
-      <div className={styles.grid3}>
-        <div className={`${styles.col} ${styles.colSide}`}>
-          <Board state={state} />
-          <SubscribePanel me={me} />
-          <HypePanel state={state} />
-          <PollPanel
-            state={state}
-            me={me}
-            reload={() => {
-              reload();
-              void refresh();
-            }}
-          />
-          <TipPanel me={me} />
-          <BtcPanel />
+      <div className={styles.stage}>
+        <div className={styles.stageVideo}>
+          <Player onMode={setMode} />
         </div>
-        <div className={`${styles.col} ${styles.colMid}`}>
-          <div className={`glass-panel ${styles.panel}`}>
-            <Player onMode={setMode} />
-          </div>
-          <TipAlert tip={newTip} />
-        </div>
-        <div className={styles.col}>
-          {ready && <Chat me={me} onProfile={refresh} />}
-          {ready && <MembersChat me={me} />}
-        </div>
+        <button
+          type="button"
+          className={`${styles.btn} ${styles.stageToggle}`}
+          onClick={() => setHidden((h) => !h)}
+        >
+          {hidden ? 'show panels' : 'hide panels'}
+        </button>
+        <TipAlert tip={newTip} />
+        {!hidden && (
+          <>
+            <div className={`${styles.ov} ${styles.ovL}`}>
+              <Board state={state} />
+              <HypePanel state={state} />
+              <SubscribePanel me={me} />
+              <PollPanel
+                state={state}
+                me={me}
+                reload={() => {
+                  reload();
+                  void refresh();
+                }}
+              />
+              <TipPanel me={me} />
+              <BtcPanel />
+            </div>
+            <div className={`${styles.ov} ${styles.ovR}`}>
+              {ready && <Chat me={me} onProfile={refresh} />}
+              {ready && <MembersChat me={me} />}
+            </div>
+          </>
+        )}
       </div>
     </main>
   );

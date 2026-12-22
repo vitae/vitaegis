@@ -20,20 +20,10 @@ export async function GET(req: NextRequest) {
       .maybeSingle();
     credits = data?.vote_credits ?? 0;
   }
-  let msgCredits = 0;
-  if (actor.userId) {
-    const { data: mc } = await admin
-      .from('live_msg_credits')
-      .select('credits')
-      .eq('user_id', actor.userId)
-      .maybeSingle();
-    msgCredits = mc?.credits ?? 0;
-  }
   const member = actor.owner || actor.mod || (await isMember(admin, actor.userId));
   return NextResponse.json(
     {
       member,
-      msgCredits,
       signedIn: !!actor.userId,
       email: actor.email,
       profile: actor.profile,
