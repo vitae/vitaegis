@@ -19,6 +19,7 @@
     "agent:deploy": "eve deploy",
     "agent:eval": "eve eval",
     "vitae:sync": "tsx scripts/vitae-sync.ts",
+    "stream:bot": "tsx --env-file-if-exists=stream/.env stream/chatbot.ts",
     "vitae:voice": "tsx scripts/vitae-voice.ts",
     "logo:reveal": "tsx scripts/render-logo-reveal.ts"
   },
