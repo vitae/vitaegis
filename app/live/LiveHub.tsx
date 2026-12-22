@@ -108,6 +108,9 @@ export default function LiveHub({ themed = false }: { themed?: boolean }) {
       </div>
       <div className={styles.btcWide} data-g="chart">
         <BtcWindow />
+        <div className={styles.mDonate}>
+          <BtcPanel />
+        </div>
       </div>
     </main>
   );

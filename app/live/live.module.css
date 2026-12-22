@@ -1260,3 +1260,44 @@
     width: 396px;
   }
 }
+
+.mDonate {
+  display: none;
+}
+@media (max-width: 760px) {
+  .ov [data-g='chart'] {
+    display: none;
+  }
+  .mDonate {
+    display: block;
+    margin-top: 14px;
+  }
+  .btcWide,
+  .mDonate,
+  .mDonate * {
+    text-align: center;
+  }
+  .mDonate [class*='panelBody'] {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+}
+
+@media (max-width: 760px) {
+  .mDonate button {
+    display: block;
+    margin-left: auto;
+    margin-right: auto;
+  }
+  .btcWide [class*='panelHead'] {
+    justify-content: center;
+    gap: 18px;
+  }
+}
+
+@media (max-width: 760px) {
+  .btcWide [class*='spacer'] {
+    display: none;
+  }
+}
