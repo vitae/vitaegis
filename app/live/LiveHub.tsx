@@ -8,19 +8,22 @@ import Player from './Player';
 import { useMe } from './useLive';
 import { supabaseBrowser } from '@/lib/supabase-browser';
 import styles from './live.module.css';
+import Sigil from './Sigil';
 
-export default function LiveHub() {
+export default function LiveHub({ themed = false }: { themed?: boolean }) {
   const { me, refresh, ready } = useMe();
   const { state, reload, newTip } = useLiveState();
   const [mode, setMode] = useState('connecting');
   const on = mode === 'webrtc' || mode === 'hls';
 
   return (
-    <main className={styles.root}>
+    <main className={`${styles.root} ${themed ? styles.alch : ''}`}>
+      {themed && <Sigil />}
       <header className={styles.top}>
         <Link href="/" className={styles.brand}>
-          VITAEGIS<b>/LIVE</b>
+          VITAEGIS<b>/{themed ? 'RMTP' : 'LIVE'}</b>
         </Link>
+        {themed && <span className={styles.motto}>solve et coagula</span>}
         <span className={`${styles.chip} ${on ? styles.chipOn : ''}`}>
           {on ? '● on air' : 'offline'}
         </span>
@@ -33,7 +36,7 @@ export default function LiveHub() {
             admin
           </Link>
         )}
-        <Link href="/rmtp" className={styles.chip}>
+        <Link href="/rmtp/build" className={styles.chip}>
           how it works
         </Link>
         {me?.signedIn && (

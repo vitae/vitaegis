@@ -245,7 +245,12 @@ export function TipPanel({ me }: { me: Me | null }) {
     setErr(null);
     const r = await api<{ url?: string }>('/api/live/tip', {
       method: 'POST',
-      json: { amountCents: cents, message: msg, origin: window.location.origin },
+      json: {
+        amountCents: cents,
+        message: msg,
+        origin: window.location.origin,
+        returnPath: window.location.pathname,
+      },
     });
     if (r.ok && r.data.url) window.location.href = r.data.url;
     else setErr(r.data.error ?? 'Could not start checkout');

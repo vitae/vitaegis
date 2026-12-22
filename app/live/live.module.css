@@ -497,3 +497,77 @@
     animation: none;
   }
 }
+
+/* /rmtp: the same hub in its esoteric alchemist skin. Phosphor green stays; aged gold is the second metal. */
+.alch {
+  --gold: #d4af37;
+  background:
+    radial-gradient(ellipse at 50% -10%, rgba(0, 255, 102, 0.1), transparent 55%),
+    radial-gradient(ellipse at 90% 100%, rgba(212, 175, 55, 0.07), transparent 50%), var(--bg);
+  position: relative;
+  overflow: hidden;
+}
+.alch::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(0deg, rgba(0, 255, 102, 0.025) 0 1px, transparent 1px 3px);
+}
+.alch .panel {
+  border-color: rgba(212, 175, 55, 0.35);
+  box-shadow:
+    inset 0 0 0 3px rgba(5, 8, 5, 1),
+    inset 0 0 0 4px rgba(0, 255, 102, 0.12);
+}
+.alch .panelHead {
+  color: var(--gold);
+  border-bottom-color: rgba(212, 175, 55, 0.3);
+}
+.alch .panelHead::before {
+  content: '☉';
+  margin-right: 4px;
+}
+.alch .brand b {
+  color: var(--gold);
+}
+.motto {
+  font-style: italic;
+  color: var(--gold);
+  letter-spacing: 0.2em;
+  font-size: 11px;
+  text-transform: uppercase;
+  opacity: 0.85;
+}
+.sigil {
+  position: absolute;
+  right: -90px;
+  top: -90px;
+  width: 420px;
+  height: 420px;
+  color: rgba(212, 175, 55, 0.22);
+  pointer-events: none;
+}
+.sigilSvg {
+  width: 100%;
+  height: 100%;
+  animation: spin 120s linear infinite;
+}
+.sigilTurn {
+  color: rgba(0, 255, 102, 0.5);
+}
+.alch .top,
+.alch .grid {
+  position: relative;
+  z-index: 1;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sigilSvg {
+    animation: none;
+  }
+}
