@@ -35,24 +35,17 @@ export default function BtcWindow() {
     let dead = false;
     const load = async () => {
       try {
-        const r = await fetch('/api/bot-status', { cache: 'no-store' });
-        const b = (await r.json()) as {
-          strike: number | null;
-          closeTime: string | null;
-          market: { strike: number | null; closeTime: string | null } | null;
-        };
-        const close = Date.parse(b.market?.closeTime ?? b.closeTime ?? '');
-        if (!dead)
-          setMarket({
-            strike: b.market?.strike ?? b.strike ?? null,
-            closeMs: Number.isFinite(close) ? close : null,
-          });
+        const r = await fetch('/api/live/btc-window', { cache: 'no-store' });
+        const b = (await r.json()) as { strike: number | null; closeTime: string | null };
+        const close = Date.parse(b.closeTime ?? '');
+        if (!dead && b.strike != null && Number.isFinite(close))
+          setMarket({ strike: b.strike, closeMs: close });
       } catch {
         /* keep the last window */
       }
     };
     void load();
-    const t = setInterval(load, 15_000);
+    const t = setInterval(load, 10_000);
     return () => {
       dead = true;
       clearInterval(t);
@@ -95,19 +88,24 @@ export default function BtcWindow() {
 
   let path = '';
   let strikeY: number | null = null;
-  if (startMs && pts.length > 1) {
+  if (startMs) {
     const vals = pts.map((x) => x.p).concat(strike != null ? [strike] : []);
-    let lo = Math.min(...vals);
-    let hi = Math.max(...vals);
-    if (hi - lo < 20) {
-      const mid = (hi + lo) / 2;
-      lo = mid - 10;
-      hi = mid + 10;
+    if (vals.length) {
+      let lo = Math.min(...vals);
+      let hi = Math.max(...vals);
+      if (hi - lo < 20) {
+        const mid = (hi + lo) / 2;
+        lo = mid - 10;
+        hi = mid + 10;
+      }
+      const y = (p: number) => PAD + (1 - (p - lo) / (hi - lo)) * (H - PAD * 2);
+      const x = (t: number) => PAD + ((t - startMs) / WINDOW_MS) * (W - PAD * 2);
+      if (pts.length > 1)
+        path = pts
+          .map((q, i) => `${i ? 'L' : 'M'}${x(q.t).toFixed(1)},${y(q.p).toFixed(1)}`)
+          .join('');
+      if (strike != null) strikeY = y(strike);
     }
-    const y = (p: number) => PAD + (1 - (p - lo) / (hi - lo)) * (H - PAD * 2);
-    const x = (t: number) => PAD + ((t - startMs) / WINDOW_MS) * (W - PAD * 2);
-    path = pts.map((q, i) => `${i ? 'L' : 'M'}${x(q.t).toFixed(1)},${y(q.p).toFixed(1)}`).join('');
-    if (strike != null) strikeY = y(strike);
   }
 
   return (
@@ -138,64 +136,84 @@ export default function BtcWindow() {
             </span>
           )}
         </div>
-        <svg
-          viewBox={`0 0 ${W} ${H}`}
-          width="100%"
-          role="img"
-          aria-label="Bitcoin price this window against the target"
-        >
-          {strikeY != null && (
-            <line
-              x1={PAD}
-              x2={W - PAD}
-              y1={strikeY}
-              y2={strikeY}
-              stroke="#ffff00"
-              strokeWidth="1"
-              strokeDasharray="4 3"
-            />
-          )}
-          {path && strikeY != null && (
-            <>
-              <defs>
-                <clipPath id="btc-above">
-                  <rect x="0" y="0" width={W} height={strikeY} />
-                </clipPath>
-                <clipPath id="btc-below">
-                  <rect x="0" y={strikeY} width={W} height={H - strikeY} />
-                </clipPath>
-              </defs>
+        <div style={{ position: 'relative' }}>
+          <svg
+            viewBox={`0 0 ${W} ${H}`}
+            width="100%"
+            preserveAspectRatio="none"
+            role="img"
+            aria-label="Bitcoin price this window against the target"
+          >
+            {strikeY != null && (
+              <line
+                x1={PAD}
+                x2={W - PAD}
+                y1={strikeY}
+                y2={strikeY}
+                stroke="#ffff00"
+                strokeWidth="1.5"
+                strokeDasharray="8 5"
+                vectorEffect="non-scaling-stroke"
+              />
+            )}
+            {path && strikeY != null && (
+              <>
+                <defs>
+                  <clipPath id="btc-above">
+                    <rect x="0" y="0" width={W} height={strikeY} />
+                  </clipPath>
+                  <clipPath id="btc-below">
+                    <rect x="0" y={strikeY} width={W} height={H - strikeY} />
+                  </clipPath>
+                </defs>
+                <path
+                  d={path}
+                  fill="none"
+                  stroke={GREEN}
+                  strokeWidth="1.8"
+                  strokeLinejoin="round"
+                  vectorEffect="non-scaling-stroke"
+                  clipPath="url(#btc-above)"
+                />
+                <path
+                  d={path}
+                  fill="none"
+                  stroke={RED}
+                  strokeWidth="1.8"
+                  strokeLinejoin="round"
+                  vectorEffect="non-scaling-stroke"
+                  clipPath="url(#btc-below)"
+                />
+              </>
+            )}
+            {path && strikeY == null && (
               <path
                 d={path}
                 fill="none"
-                stroke={GREEN}
+                stroke={color}
                 strokeWidth="1.8"
                 strokeLinejoin="round"
                 vectorEffect="non-scaling-stroke"
-                clipPath="url(#btc-above)"
               />
-              <path
-                d={path}
-                fill="none"
-                stroke={RED}
-                strokeWidth="1.8"
-                strokeLinejoin="round"
-                vectorEffect="non-scaling-stroke"
-                clipPath="url(#btc-below)"
-              />
-            </>
+            )}
+          </svg>
+          {strikeY != null && strike != null && (
+            <span
+              style={{
+                position: 'absolute',
+                right: 4,
+                top: `${(strikeY / H) * 100}%`,
+                transform: 'translateY(-110%)',
+                color: '#ffff00',
+                fontSize: 11,
+                letterSpacing: '0.08em',
+                textShadow: '0 0 6px #000',
+              }}
+            >
+              STRIKE TARGET {usd(strike)}
+            </span>
           )}
-          {path && strikeY == null && (
-            <path
-              d={path}
-              fill="none"
-              stroke={color}
-              strokeWidth="1.8"
-              strokeLinejoin="round"
-              vectorEffect="non-scaling-stroke"
-            />
-          )}
-        </svg>
+        </div>
         <div className={styles.note}>
           {strike != null ? `target ${usd(strike)}` : 'waiting for the next window'}
         </div>
