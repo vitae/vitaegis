@@ -8,7 +8,7 @@ import { publicOrigin } from '@/lib/keycrate/public-origin';
 export const dynamic = 'force-dynamic';
 
 /**
- * POST { amountCents, message? } → { url } of a Stripe Checkout Session. Nothing is credited here:
+ * POST { amountCents, message? } → { clientSecret } of an embedded Stripe Checkout Session. Nothing is credited here:
  * only the signed webhook (lib/live/tip-webhook.ts) grants vote power, from the amount Stripe charged.
  */
 export async function POST(req: NextRequest) {
@@ -60,11 +60,11 @@ export async function POST(req: NextRequest) {
       ...(actor.userId ? { client_reference_id: actor.userId } : {}),
       metadata,
       payment_intent_data: { metadata },
-      success_url: `${origin}${back}?tip=thanks`,
-      cancel_url: `${origin}${back}`,
+      ui_mode: 'embedded',
+      redirect_on_completion: 'never',
     });
-    if (!session.url) throw new Error('no checkout url');
-    return NextResponse.json({ url: session.url }, { headers: noStore });
+    if (!session.client_secret) throw new Error('no client secret');
+    return NextResponse.json({ clientSecret: session.client_secret }, { headers: noStore });
   } catch (err) {
     console.error('[live] tip checkout failed', err);
     return fail('Could not start checkout', 500);

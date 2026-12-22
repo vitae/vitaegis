@@ -6,6 +6,7 @@ import { hypeState, pct, tipTier } from '@/lib/live/core';
 import { LIGHTNING_ADDRESS, ONCHAIN_ADDRESS } from '@/lib/donate';
 import { Icon } from './icons';
 import { api, dollars, type Me } from './useLive';
+import PayModal from './PayModal';
 import styles from './live.module.css';
 
 export interface PollOption {
@@ -253,10 +254,11 @@ export function TipPanel({ me }: { me: Me | null }) {
   const [won, setWon] = useState('');
   const [name, setName] = useState('');
   const [err, setErr] = useState<string | null>(null);
+  const [pay, setPay] = useState<string | null>(null);
   if (!me?.tips.enabled) return null;
   const go = async () => {
     setErr(null);
-    const r = await api<{ url?: string }>('/api/live/tip', {
+    const r = await api<{ clientSecret?: string }>('/api/live/tip', {
       method: 'POST',
       json: {
         amountCents: cents,
@@ -266,11 +268,14 @@ export function TipPanel({ me }: { me: Me | null }) {
         returnPath: window.location.pathname,
       },
     });
-    if (r.ok && r.data.url) window.location.href = r.data.url;
+    if (r.ok && r.data.clientSecret) setPay(r.data.clientSecret);
     else setErr(r.data.error ?? 'Could not start checkout');
   };
   return (
     <div className={`glass-panel ${styles.panel}`}>
+      {pay && (
+        <PayModal clientSecret={pay} onClose={() => setPay(null)} onDone={() => setPay(null)} />
+      )}
       <div className={styles.panelHead}>tip + boost votes</div>
       {me.tips.testMode && <span className={styles.testRibbon}>TEST MODE</span>}
       <div className={styles.panelBody}>
@@ -325,7 +330,7 @@ export function TipPanel({ me }: { me: Me | null }) {
             )}
             <div className={styles.note}>Not financial advice.</div>
             <div className={styles.note}>
-              No sign-in needed. Paid via Stripe checkout.{' '}
+              No sign-in needed. Pay by card right here.{' '}
               {me.profile
                 ? 'Vote power is credited only after Stripe confirms the payment.'
                 : 'Sign in first if you want the tip to earn vote power.'}
@@ -404,17 +409,28 @@ export function HypePanel({ state }: { state: LiveState | null }) {
   );
 }
 
-export function SubscribePanel({ me }: { me: Me | null }) {
+export function SubscribePanel({ me, refresh }: { me: Me | null; refresh?: () => void }) {
   const [err, setErr] = useState<string | null>(null);
+  const [pay, setPay] = useState<string | null>(null);
   if (!me?.tips.enabled) return null;
   const go = async () => {
     setErr(null);
-    const r = await api<{ url?: string }>('/api/live/subscribe', { method: 'POST' });
-    if (r.ok && r.data.url) window.location.href = r.data.url;
+    const r = await api<{ clientSecret?: string }>('/api/live/subscribe', { method: 'POST' });
+    if (r.ok && r.data.clientSecret) setPay(r.data.clientSecret);
     else setErr(r.data.error ?? 'Could not start checkout');
   };
   return (
     <div className={`glass-panel ${styles.panel}`}>
+      {pay && (
+        <PayModal
+          clientSecret={pay}
+          onClose={() => setPay(null)}
+          onDone={() => {
+            setPay(null);
+            setTimeout(() => refresh?.(), 2500);
+          }}
+        />
+      )}
       <div className={styles.panelHead}>
         <Icon name="crown" /> subscribe
       </div>

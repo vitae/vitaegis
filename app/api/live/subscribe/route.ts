@@ -6,7 +6,7 @@ import { publicOrigin } from '@/lib/keycrate/public-origin';
 
 export const dynamic = 'force-dynamic';
 
-/** POST → { url } of a Stripe Checkout Session for the $9.99/month members subscription. */
+/** POST → { clientSecret } of an embedded Stripe Checkout Session for the $19.99/month members subscription. */
 export async function POST(req: NextRequest) {
   const admin = db();
   if (!admin || !process.env.STRIPE_SECRET_KEY) return notConfigured();
@@ -32,11 +32,11 @@ export async function POST(req: NextRequest) {
       client_reference_id: actor.userId,
       metadata,
       subscription_data: { metadata },
-      success_url: `${origin}/live?sub=thanks`,
-      cancel_url: `${origin}/live`,
+      ui_mode: 'embedded',
+      redirect_on_completion: 'never',
     });
-    if (!session.url) throw new Error('no checkout url');
-    return NextResponse.json({ url: session.url }, { headers: noStore });
+    if (!session.client_secret) throw new Error('no client secret');
+    return NextResponse.json({ clientSecret: session.client_secret }, { headers: noStore });
   } catch (err) {
     console.error('[live] subscribe checkout failed', err);
     return fail('Could not start checkout', 500);

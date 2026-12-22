@@ -77,7 +77,7 @@ export default function LiveHub({ themed = false }: { themed?: boolean }) {
             <div className={`${styles.ov} ${styles.ovL}`}>
               <Board state={state} />
               <HypePanel state={state} />
-              <SubscribePanel me={me} />
+              <SubscribePanel me={me} refresh={() => void refresh()} />
               <PollPanel
                 state={state}
                 me={me}

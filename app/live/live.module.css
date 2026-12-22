@@ -1020,3 +1020,39 @@
 .ovR > .panel:nth-child(n + 3) {
   flex: none;
 }
+
+.payBack {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(4px);
+}
+.payBox {
+  position: relative;
+  width: min(520px, 100%);
+  max-height: 92vh;
+  overflow-y: auto;
+  border-radius: 20px;
+  background: #fff;
+  border: 2px solid #ff00ff;
+  box-shadow:
+    0 0 30px rgba(255, 0, 255, 0.55),
+    0 0 60px rgba(0, 255, 0, 0.25);
+}
+.payClose {
+  position: absolute;
+  z-index: 2;
+  top: 6px;
+  right: 10px;
+  min-height: 0;
+  border: 0;
+  background: transparent;
+  color: #000;
+  font-size: 26px;
+  line-height: 1;
+  cursor: pointer;
+}
