@@ -208,6 +208,20 @@ const FORECAST_MAX_SECS_LEFT: f64 = 615.0;
 /// approximation): 94 paper bets sat under 35% and 25 won (27%), about their price, so this removes bets that were priced fairly; it
 /// is a guard against obvious wrong-way bets, not a measured gain.
 const FORECAST_VETO_MIN: f64 = 0.35;
+/// Dec 22 02:22 UTC, owner "yes and restart the bot": paper Learn, Fitted, Forecast, Final and Chart buy only with their side at least 1 sigma ahead of the strike.
+/// Paper bets Dec 10-21 (Learn, Fitted, Forecast, Final, Chart, Late, Analog): 1-1.5 sigmas ahead won 88% (56) and 86% (29), +26% and +10% a dollar in the two halves;
+/// 0-0.5 ahead lost both halves (27%, 50%); 0.5-1 faded from +23% to +0.5%.
+const ONE_SIGMA_GATE: f64 = 1.0;
+fn side_sigmas_ahead(spot: f64, strike: f64, secs_left: f64, sigma_short: f64, sigma_long: f64, side: Side) -> Option<f64> {
+    let sigma = (sigma_short + sigma_long) / 2.0;
+    (spot > 0.0 && strike > 0.0 && secs_left > 0.0 && sigma > 0.0).then(|| {
+        let z = (spot / strike).ln() / (sigma * secs_left.sqrt());
+        match side { Side::Yes => z, Side::No => -z }
+    })
+}
+fn one_sigma_gate_blocks(rule: &str, z: f64) -> bool {
+    matches!(rule, "learn" | "learn wait" | "fitted" | "forecast" | "final" | "chart") && z < ONE_SIGMA_GATE
+}
 fn forecast_veto(sim_rule: &str, p_side: Option<f64>) -> bool {
     let floor = if sim_rule == "doubledown" { DOUBLE_DOWN_FORECAST_MIN } else { FORECAST_VETO_MIN };
     !matches!(sim_rule, "forecast" | "final") && p_side.map_or(false, |p| p < floor)
@@ -1295,6 +1309,12 @@ async fn sim_record(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, sp
         let (s5, s60) = { let v = ctx.vol.lock().unwrap(); (v.sigma_per_sec_over(now_ts, 5, 3), v.sigma_per_sec(now_ts)) };
         let p_up = s5.zip(s60).and_then(|(a, b)| forecast_p_up(spot, strike, secs_left as f64, a, b));
         let p_side = p_up.map(|p| match edge.side { Side::Yes => p, Side::No => 1.0 - p });
+        if let Some(z) = s5.zip(s60).and_then(|(a, b)| side_sigmas_ahead(spot, strike, secs_left as f64, a, b, edge.side)) {
+            if one_sigma_gate_blocks(rule, z) {
+                println!("[SIM] {} | {} {} @ {:.0}c skipped: only {:.2} sigmas ahead of the strike, the gate wants {:.1}", ticker, rule, edge.side.as_str().to_uppercase(), edge.price * 100.0, z, ONE_SIGMA_GATE);
+                return false;
+            }
+        }
         if forecast_veto(rule, p_side) {
             println!("[SIM] {} | {} {} @ {:.0}c skipped: the close forecast gives this side only {:.0}%", ticker, rule, edge.side.as_str().to_uppercase(), edge.price * 100.0, p_side.unwrap_or(0.0) * 100.0);
             return false;
@@ -6856,6 +6876,14 @@ mod tests {
     fn fitted_and_chart_real_legs_take_every_paper_signal() {
         assert!(!FITTED_REAL_MID_SKIP && !fitted_mid_skip(0.55) && !fitted_mid_skip(0.64) && !fitted_mid_skip(0.54) && !fitted_mid_skip(0.65));
         assert_eq!(CHART_REAL_MAX_PRICE, CHART_MAX_PRICE);
+    }
+
+    #[test]
+    fn the_one_sigma_gate_only_binds_the_market_side_rules() {
+        let z = side_sigmas_ahead(45_100.0, 45_000.0, 300.0, 5e-5, 5e-5, Side::Yes).unwrap();
+        assert!(z > 0.0 && (side_sigmas_ahead(45_100.0, 45_000.0, 300.0, 5e-5, 5e-5, Side::No).unwrap() + z).abs() < 1e-9);
+        assert!(one_sigma_gate_blocks("learn", 0.9) && !one_sigma_gate_blocks("learn", 1.0) && one_sigma_gate_blocks("chart", -0.5));
+        assert!(!one_sigma_gate_blocks("analog", -2.0) && !one_sigma_gate_blocks("doubledown", 0.0));
     }
 
     #[test]
