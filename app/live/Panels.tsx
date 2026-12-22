@@ -292,7 +292,7 @@ export function TipPanel({ me }: { me: Me | null }) {
               <input
                 className={styles.input}
                 maxLength={20}
-                placeholder="your name on the alert (optional)"
+                placeholder="your name on the alert"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
@@ -300,7 +300,7 @@ export function TipPanel({ me }: { me: Me | null }) {
             <input
               className={styles.input}
               maxLength={140}
-              placeholder="message on the alert (optional)"
+              placeholder="message on the alert"
               value={msg}
               onChange={(e) => setMsg(e.target.value)}
             />
@@ -310,7 +310,7 @@ export function TipPanel({ me }: { me: Me | null }) {
             <input
               className={styles.input}
               inputMode="decimal"
-              placeholder="we helped you win $… (optional)"
+              placeholder="we helped you win $…"
               value={won}
               onChange={(e) => setWon(e.target.value.replace(/[^0-9.]/g, ''))}
             />
@@ -323,7 +323,7 @@ export function TipPanel({ me }: { me: Me | null }) {
                 tip 10% of ${Number(won)} → {dollars(Math.min(50000, Math.round(Number(won) * 10)))}
               </button>
             )}
-            <div className={styles.note}>Optional, never owed, and not financial advice.</div>
+            <div className={styles.note}>Not financial advice.</div>
             <div className={styles.note}>
               No sign-in needed. Paid via Stripe checkout.{' '}
               {me.profile
@@ -358,13 +358,13 @@ export function BtcPanel() {
             ['on-chain', ONCHAIN_ADDRESS],
             ['lightning', LIGHTNING_ADDRESS],
           ].map(([label, v]) => (
-            <div key={label}>
+            <div key={label} style={{ display: 'grid', gap: 6, justifyItems: 'center' }}>
               <div className={styles.note}>{label}</div>
               <code style={{ color: BTC, wordBreak: 'break-all', fontSize: 12 }}>{v}</code>
               <button
                 type="button"
                 className={styles.btn}
-                style={{ borderColor: BTC, color: BTC, marginTop: 6 }}
+                style={{ borderColor: BTC, color: BTC }}
                 onClick={() => copy(v)}
               >
                 {copied === v ? 'copied' : 'copy'}
