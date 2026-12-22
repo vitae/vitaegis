@@ -128,7 +128,7 @@ export default function BtcWindow() {
         >
           <b style={{ color }}>{price != null ? usd(price) : 'connecting'}</b>
           {strike != null && price != null && (
-            <span style={{ color }}>
+            <span style={{ color: price >= strike ? '#00ff00' : '#ff0000' }}>
               {price >= strike ? '▲ +' : '▼ -'}
               {usd(Math.abs(price - strike))} vs target
             </span>
