@@ -767,3 +767,40 @@
   position: relative;
   z-index: 10;
 }
+
+.root button,
+.root a {
+  min-height: 0;
+}
+.btn,
+.chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+  white-space: nowrap;
+}
+.btn {
+  height: 34px;
+  padding: 0 16px;
+  font-size: 12px;
+  letter-spacing: 0.1em;
+}
+.chip {
+  height: 26px;
+  padding: 0 12px;
+  font-size: 11px;
+}
+.stack > .btn,
+.stack > div > .btn {
+  justify-self: start;
+}
+.stack > .btnSolid {
+  justify-self: stretch;
+}
+.root .btn {
+  font-size: 12px;
+}
+.root .chip {
+  font-size: 11px;
+}
