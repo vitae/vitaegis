@@ -161,7 +161,7 @@ export default function Chat({ me, onProfile }: { me: Me | null; onProfile: () =
           return (
             <div
               key={m.id}
-              className={`${styles.msg} ${mentioned ? styles.msgMention : ''} ${m.badge === 'BOT' ? styles.msgBot : ''}`}
+              className={`${styles.msg} ${mentioned ? styles.msgMention : ''} ${m.badge === 'BOT' ? styles.msgBot : ''} ${m.badge === 'OWNER' ? styles.msgOwner : ''}`}
             >
               {parent && !parent.deleted && (
                 <div className={styles.reply}>
@@ -171,7 +171,10 @@ export default function Chat({ me, onProfile }: { me: Me | null; onProfile: () =
               {m.badge && (
                 <span className={`${styles.badge} ${styles[`badge_${m.badge}`]}`}>{m.badge}</span>
               )}
-              <span className={styles.name} style={{ color: nameColor(m.display_name) }}>
+              <span
+                className={styles.name}
+                style={{ color: m.badge === 'OWNER' ? '#00ff00' : nameColor(m.display_name) }}
+              >
                 {m.display_name}
               </span>
               {m.deleted ? (

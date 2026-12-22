@@ -65,8 +65,11 @@ export default function MembersChat({ me }: { me: Me | null }) {
           <div className={styles.stack}>
             <div ref={logRef} style={{ maxHeight: 220, overflowY: 'auto' }}>
               {msgs.map((m) => (
-                <div key={m.id}>
-                  <span className={styles.name} style={{ color: nameColor(m.display_name) }}>
+                <div key={m.id} className={m.badge === 'OWNER' ? styles.msgOwner : undefined}>
+                  <span
+                    className={styles.name}
+                    style={{ color: m.badge === 'OWNER' ? '#00ff00' : nameColor(m.display_name) }}
+                  >
                     {m.display_name}
                   </span>{' '}
                   {renderBody(m.body, me?.profile?.display_name)}

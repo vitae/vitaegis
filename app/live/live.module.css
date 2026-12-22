@@ -1071,3 +1071,17 @@
   content: none;
   display: none;
 }
+
+.msgOwner,
+.msgOwner * {
+  color: #00ff00;
+}
+.msgOwner .badge_OWNER {
+  background: #00ff00;
+  border-color: #00ff00;
+  color: #001a05;
+}
+
+.badge_MOD {
+  color: #ffffff;
+}

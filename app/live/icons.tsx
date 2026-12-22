@@ -71,5 +71,6 @@ export function renderBody(body: string, me?: string | null): ReactNode[] {
 export function nameColor(name: string): string {
   let h = 0;
   for (const c of name) h = (h * 31 + c.charCodeAt(0)) % 360;
+  if (h >= 75 && h <= 165) h = (h + 100) % 360;
   return `hsl(${h} 85% 68%)`;
 }
