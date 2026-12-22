@@ -113,7 +113,7 @@ export function PollPanel({
   const poll = state?.poll;
   if (!poll) {
     return (
-      <div className={`glass-panel ${styles.panel}`}>
+      <div data-g="poll" className={`glass-panel ${styles.panel}`}>
         <div className={styles.panelHead}>poll</div>
         <div className={styles.panelBody}>
           <span className={styles.note}>No poll right now.</span>
@@ -139,7 +139,7 @@ export function PollPanel({
   };
 
   return (
-    <div className={`glass-panel ${styles.panel}`}>
+    <div data-g="poll" className={`glass-panel ${styles.panel}`}>
       <div className={styles.panelHead}>
         poll{' '}
         <span className={`${styles.chip} ${open ? styles.chipOn : ''}`}>
@@ -214,7 +214,7 @@ export function PollPanel({
 
 export function Board({ state }: { state: LiveState | null }) {
   return (
-    <div className={`glass-panel ${styles.panel}`}>
+    <div data-g="support" className={`glass-panel ${styles.panel}`}>
       <div className={styles.panelHead}>top supporters</div>
       <div className={styles.panelBody}>
         <ul className={styles.board}>
@@ -272,7 +272,7 @@ export function TipPanel({ me }: { me: Me | null }) {
     else setErr(r.data.error ?? 'Could not start checkout');
   };
   return (
-    <div className={`glass-panel ${styles.panel}`}>
+    <div data-g="support" className={`glass-panel ${styles.panel}`}>
       {pay && (
         <PayModal clientSecret={pay} onClose={() => setPay(null)} onDone={() => setPay(null)} />
       )}
@@ -353,7 +353,11 @@ export function BtcPanel() {
     setTimeout(() => setCopied(null), 1500);
   };
   return (
-    <div className={`glass-panel ${styles.panel} ${styles.btcPanel}`} style={{ borderColor: BTC }}>
+    <div
+      data-g="chart"
+      className={`glass-panel ${styles.panel} ${styles.btcPanel}`}
+      style={{ borderColor: BTC }}
+    >
       <div className={styles.panelHead} style={{ color: BTC }}>
         donate bitcoin
       </div>
@@ -391,7 +395,7 @@ export function HypePanel({ state }: { state: LiveState | null }) {
   const h = hypeState(state?.tips ?? [], now);
   const goal = h.next ?? h.cents;
   return (
-    <div className={`glass-panel ${styles.panel}`}>
+    <div data-g="support" className={`glass-panel ${styles.panel}`}>
       <div className={styles.panelHead}>
         <Icon name="flame" /> hype {h.level > 0 ? `LV ${h.level}` : ''}
       </div>
@@ -420,7 +424,7 @@ export function SubscribePanel({ me, refresh }: { me: Me | null; refresh?: () =>
     else setErr(r.data.error ?? 'Could not start checkout');
   };
   return (
-    <div className={`glass-panel ${styles.panel}`}>
+    <div data-g="support" className={`glass-panel ${styles.panel}`}>
       {pay && (
         <PayModal
           clientSecret={pay}

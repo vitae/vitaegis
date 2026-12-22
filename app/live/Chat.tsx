@@ -140,7 +140,7 @@ export default function Chat({ me, onProfile }: { me: Me | null; onProfile: () =
   const byId = new Map(msgs.map((m) => [m.id, m]));
 
   return (
-    <div className={`glass-panel ${styles.panel} ${styles.chat}`}>
+    <div data-g="chat" className={`glass-panel ${styles.panel} ${styles.chat}`}>
       <div className={styles.panelHead}>
         chat
         {slow > 0 && <span className={`${styles.chip} ${styles.chipWarn}`}>slow {slow}s</span>}

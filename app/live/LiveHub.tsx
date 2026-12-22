@@ -26,10 +26,11 @@ export default function LiveHub({ themed = false }: { themed?: boolean }) {
   const { state, reload, newTip } = useLiveState();
   const [mode, setMode] = useState('connecting');
   const [hidden, setHidden] = useState(false);
+  const [tab, setTab] = useState<'chat' | 'support' | 'poll' | 'chart'>('chat');
   const on = mode === 'webrtc' || mode === 'hls';
 
   return (
-    <main className={`${styles.root} ${themed ? styles.alch : ''}`}>
+    <main className={`${styles.root} ${themed ? styles.alch : ''}`} data-tab={tab}>
       <MatrixRainLazy />
       <header className={styles.top}>
         <Link href="/" className={styles.brand}>
@@ -71,6 +72,26 @@ export default function LiveHub({ themed = false }: { themed?: boolean }) {
         >
           {hidden ? 'show panels' : 'hide panels'}
         </button>
+        <nav className={styles.mTabs} aria-label="Live sections">
+          {(
+            [
+              ['chat', 'Chat'],
+              ['support', 'Support'],
+              ['poll', 'Poll'],
+              ['chart', 'BTC'],
+            ] as const
+          ).map(([k, label]) => (
+            <button
+              key={k}
+              type="button"
+              className={`${styles.mTab} ${tab === k ? styles.mTabOn : ''}`}
+              aria-pressed={tab === k}
+              onClick={() => setTab(k)}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
         <TipAlert tip={newTip} />
         {!hidden && (
           <>
@@ -96,7 +117,7 @@ export default function LiveHub({ themed = false }: { themed?: boolean }) {
           </>
         )}
       </div>
-      <div className={styles.btcWide}>
+      <div className={styles.btcWide} data-g="chart">
         <BtcWindow />
       </div>
     </main>

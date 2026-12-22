@@ -52,7 +52,7 @@ export default function MembersChat({ me }: { me: Me | null }) {
   };
 
   return (
-    <div className={`glass-panel ${styles.panel}`}>
+    <div data-g="support" className={`glass-panel ${styles.panel}`}>
       <div className={styles.panelHead}>
         <Icon name="diamond" /> members chat
       </div>

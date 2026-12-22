@@ -1085,3 +1085,90 @@
 .badge_MOD {
   color: #ffffff;
 }
+
+.mTabs {
+  display: none;
+}
+@media (max-width: 760px) {
+  .root {
+    padding: 0 0 72px;
+  }
+  .top {
+    padding: 8px 12px;
+    margin: 0;
+    gap: 8px;
+  }
+  .top a[href='/rmtp'],
+  .top .chipWarn {
+    display: none;
+  }
+  .brand {
+    letter-spacing: 0.18em;
+    font-size: 14px;
+  }
+  .stage {
+    gap: 0;
+    display: block;
+  }
+  .stageVideo {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    border-radius: 0;
+    background: #000;
+    border-bottom: 1px solid rgba(0, 255, 0, 0.45);
+  }
+  .mTabs {
+    position: sticky;
+    top: 56.25vw;
+    z-index: 29;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    background: rgba(0, 0, 0, 0.92);
+    border-bottom: 1px solid rgba(0, 255, 0, 0.3);
+  }
+  .mTab {
+    min-height: 44px;
+    background: transparent;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    color: rgba(255, 255, 255, 0.7);
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    font-size: 12px;
+  }
+  .mTabOn {
+    color: #00ff00;
+    border-bottom-color: #00ff00;
+  }
+  .root[data-tab='chat'] [data-g]:not([data-g='chat']),
+  .root[data-tab='support'] [data-g]:not([data-g='support']),
+  .root[data-tab='poll'] [data-g]:not([data-g='poll']),
+  .root[data-tab='chart'] [data-g]:not([data-g='chart']) {
+    display: none;
+  }
+  .ov {
+    display: block;
+    padding: 8px 10px 0;
+  }
+  .ov > * {
+    margin-bottom: 10px;
+  }
+  .ovR .chat {
+    height: calc(100dvh - 56.25vw - 44px - 150px);
+    min-height: 260px;
+  }
+  .btcWide {
+    margin: 8px 10px 0;
+  }
+  .root input,
+  .root textarea,
+  .root select {
+    font-size: 16px;
+  }
+  .root button,
+  .root a {
+    min-height: 40px;
+  }
+}
