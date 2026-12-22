@@ -10,6 +10,7 @@ pub mod models;
 pub mod online;
 pub mod paper;
 pub mod reconcile;
+pub mod regime;
 pub mod scanner;
 pub mod settle;
 pub mod signer;

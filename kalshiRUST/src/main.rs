@@ -14,7 +14,7 @@ use tokio_tungstenite::{connect_async, tungstenite::protocol::Message};
 use analytics::{ExecutionSignal, KalshiBookTop, KxBtc15mEngine};
 use models::{best_edge, clamp_binding, clamp_prob, prob_above, taker_fee, tradable_price, v2_fill_cost, v2_order_terms, Side};
 use paper::{Trade, TradeBook};
-use kalshi_btc_bot::{analog, combo, ext, gold, learn, maker_loop, online, reconcile, topup, ufc, watch};
+use kalshi_btc_bot::{analog, combo, ext, gold, learn, maker_loop, online, reconcile, regime, topup, ufc, watch};
 use scanner::ScanConfig;
 use std::collections::VecDeque;
 use supa::Supa;
@@ -3019,11 +3019,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut done = chrono::Utc::now().timestamp() - 1;
             let mut pruned = 0i64;
             let mut failures = 0u32;
+            let mut shadow = regime_shadow_from_env();
             loop {
                 tick.tick().await;
                 let now = chrono::Utc::now().timestamp();
                 for s in (done + 1).max(now - 5)..now {
-                    rows.push(tick_second(&c, s));
+                    let row = tick_second(&c, s);
+                    if let Some(sh) = shadow.as_mut() {
+                        for line in sh.on_json(&row) {
+                            println!("[REGIME-SHADOW] {}", line);
+                        }
+                    }
+                    rows.push(row);
                 }
                 done = done.max(now - 1);
                 if rows.len() >= TICKS_BATCH {
@@ -3611,6 +3618,26 @@ impl Book {
 /// Dec 9, owner "a" to logging new data: order-flow features on each heartbeat, for a later test of whether they
 /// predict the close better than Kalshi's price. No rule reads them.
 const FEATURE_DEPTH_CENTS: i64 = 5;
+
+/// Shadow-only regime model (Dec 21): loads `REGIME_CONFIG` (default `regime_config.json`) if present and valid, and
+/// logs its predicted probability, TRADE_YES / TRADE_NO / SKIP and hypothetical PnL per window. It never places orders;
+/// nothing reads its output. A missing or invalid file just leaves it off.
+fn regime_shadow_from_env() -> Option<regime::Shadow> {
+    let path = std::env::var("REGIME_CONFIG").unwrap_or_else(|_| "regime_config.json".into());
+    if !std::path::Path::new(&path).exists() {
+        return None;
+    }
+    match regime::RegimeConfig::load(&path) {
+        Ok(cfg) => {
+            println!("[REGIME-SHADOW] loaded {} ({} approved regimes), shadow only", cfg.model_id, cfg.approved_regimes.len());
+            Some(regime::Shadow::new(cfg))
+        }
+        Err(e) => {
+            eprintln!("[!] regime config rejected, shadow off: {}", e);
+            None
+        }
+    }
+}
 
 const TICKS_TABLE: &str = "kalshirust_ticks_1s";
 const TICKS_BATCH: usize = 30;
