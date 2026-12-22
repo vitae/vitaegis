@@ -7,7 +7,7 @@
   --glass: rgba(0, 255, 102, 0.035);
   --text: #f4fff8;
   --mute: #7fa08a;
-  --red: #ff4d5e;
+  --red: #ff0000;
   min-height: 100vh;
   background: var(--bg);
   color: var(--text);
@@ -15,7 +15,7 @@
 }
 .root,
 .root * {
-  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: 'Jost', 'Century Gothic', 'CenturyGothic', 'AppleGothic', sans-serif;
   user-select: text !important;
   -webkit-user-select: text !important;
 }
@@ -598,16 +598,16 @@
   --bg: #000;
   --green: #00ff00;
   --green-dim: rgba(0, 255, 0, 0.6);
-  --blue: #2fa8ff;
-  --orange: #ff8a1f;
+  --blue: #ff00ff;
+  --orange: #ffff00;
   --line: rgba(255, 255, 255, 0.16);
   --glass: rgba(255, 255, 255, 0.06);
   --text: #fff;
   --mute: rgba(255, 255, 255, 0.62);
   background:
     radial-gradient(60% 50% at 8% 0%, rgba(0, 255, 0, 0.22), transparent 70%),
-    radial-gradient(50% 45% at 95% 12%, rgba(47, 168, 255, 0.22), transparent 70%),
-    radial-gradient(55% 45% at 70% 100%, rgba(255, 138, 31, 0.2), transparent 70%), #000;
+    radial-gradient(50% 45% at 95% 12%, rgba(255, 0, 255, 0.22), transparent 70%),
+    radial-gradient(55% 45% at 70% 100%, rgba(255, 255, 0, 0.2), transparent 70%), #000;
   background-attachment: fixed;
 }
 .panel {
@@ -628,7 +628,7 @@
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.4),
     0 10px 40px rgba(0, 0, 0, 0.55),
-    0 0 28px rgba(47, 168, 255, 0.1);
+    0 0 28px rgba(255, 0, 255, 0.1);
 }
 .panelHead,
 .alch .panelHead {
@@ -678,7 +678,7 @@
   box-shadow: 0 0 18px rgba(0, 255, 0, 0.5);
 }
 .btnSolid {
-  background: linear-gradient(135deg, #00ff00, #2fa8ff);
+  background: linear-gradient(135deg, #00ff00, #ff00ff);
   color: #00130a;
   border-color: transparent;
 }
@@ -698,7 +698,7 @@
 }
 .input:focus {
   border-color: var(--blue);
-  box-shadow: 0 0 0 3px rgba(47, 168, 255, 0.25);
+  box-shadow: 0 0 0 3px rgba(255, 0, 255, 0.25);
 }
 .msg {
   border-radius: 10px;
@@ -750,8 +750,8 @@
   background: linear-gradient(
     90deg,
     rgba(0, 255, 0, 0.5),
-    rgba(47, 168, 255, 0.35),
-    rgba(255, 138, 31, 0.2)
+    rgba(255, 0, 255, 0.35),
+    rgba(255, 255, 0, 0.2)
   );
 }
 .optPct {
@@ -760,8 +760,8 @@
 .alert {
   border-radius: 20px;
   border-color: var(--orange);
-  background: linear-gradient(135deg, rgba(255, 138, 31, 0.25), rgba(255, 255, 255, 0.05));
-  box-shadow: 0 0 30px rgba(255, 138, 31, 0.45);
+  background: linear-gradient(135deg, rgba(255, 255, 0, 0.25), rgba(255, 255, 255, 0.05));
+  box-shadow: 0 0 30px rgba(255, 255, 0, 0.45);
 }
 .alertAmt {
   color: var(--orange);
@@ -774,7 +774,7 @@
 .offline {
   border-radius: 24px;
   background:
-    radial-gradient(60% 60% at 50% 40%, rgba(47, 168, 255, 0.18), transparent 70%),
+    radial-gradient(60% 60% at 50% 40%, rgba(255, 0, 255, 0.18), transparent 70%),
     repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.03) 0 1px, transparent 1px 3px), #000;
 }
 .offline strong {
@@ -785,10 +785,10 @@
   border-top-color: rgba(255, 255, 255, 0.12);
 }
 .sigil {
-  color: rgba(47, 168, 255, 0.28);
+  color: rgba(255, 0, 255, 0.28);
 }
 .sigilTurn {
-  color: rgba(255, 138, 31, 0.6);
+  color: rgba(255, 255, 0, 0.6);
 }
 .alch::after {
   display: none;

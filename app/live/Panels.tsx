@@ -240,6 +240,7 @@ export function TipPanel({ me }: { me: Me | null }) {
   const [cents, setCents] = useState(1000);
   const [msg, setMsg] = useState('');
   const [won, setWon] = useState('');
+  const [name, setName] = useState('');
   const [err, setErr] = useState<string | null>(null);
   if (!me?.tips.enabled) return null;
   const go = async () => {
@@ -249,6 +250,7 @@ export function TipPanel({ me }: { me: Me | null }) {
       json: {
         amountCents: cents,
         message: msg,
+        name,
         origin: window.location.origin,
         returnPath: window.location.pathname,
       },
@@ -261,9 +263,7 @@ export function TipPanel({ me }: { me: Me | null }) {
       <div className={styles.panelHead}>tip + boost votes</div>
       {me.tips.testMode && <span className={styles.testRibbon}>TEST MODE</span>}
       <div className={styles.panelBody}>
-        {!me.profile ? (
-          <span className={styles.note}>Sign in and pick a name to tip.</span>
-        ) : (
+        {
           <div className={styles.stack}>
             <div className={styles.tipGrid}>
               {PRESETS.map((c) => (
@@ -277,6 +277,15 @@ export function TipPanel({ me }: { me: Me | null }) {
                 </button>
               ))}
             </div>
+            {!me.profile && (
+              <input
+                className={styles.input}
+                maxLength={20}
+                placeholder="your name on the alert (optional)"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+              />
+            )}
             <input
               className={styles.input}
               maxLength={140}
@@ -287,13 +296,32 @@ export function TipPanel({ me }: { me: Me | null }) {
             <button type="button" className={`${styles.btn} ${styles.btnSolid}`} onClick={go}>
               tip {dollars(cents)} → +{Math.floor(cents / 100)} vote power
             </button>
+            <input
+              className={styles.input}
+              inputMode="decimal"
+              placeholder="we helped you win $… (optional)"
+              value={won}
+              onChange={(e) => setWon(e.target.value.replace(/[^0-9.]/g, ''))}
+            />
+            {Number(won) >= 10 && (
+              <button
+                type="button"
+                className={styles.btn}
+                onClick={() => setCents(Math.min(50000, Math.round(Number(won) * 10)))}
+              >
+                tip 10% of ${Number(won)} → {dollars(Math.min(50000, Math.round(Number(won) * 10)))}
+              </button>
+            )}
+            <div className={styles.note}>Optional, never owed, and not financial advice.</div>
             <div className={styles.note}>
-              Paid by card via Stripe. Vote power is credited only after Stripe confirms the
-              payment.
+              No sign-in needed. Paid via Stripe checkout.{' '}
+              {me.profile
+                ? 'Vote power is credited only after Stripe confirms the payment.'
+                : 'Sign in first if you want the tip to earn vote power.'}
             </div>
             {err && <div className={styles.err}>{err}</div>}
           </div>
-        )}
+        }
       </div>
     </div>
   );
