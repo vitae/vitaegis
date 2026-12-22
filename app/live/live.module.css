@@ -1027,3 +1027,33 @@
   line-height: 1;
   cursor: pointer;
 }
+
+.btcWide {
+  position: relative;
+  z-index: 10;
+  max-width: 1840px;
+  margin: 16px auto 90px;
+}
+.btcWide svg {
+  height: 220px;
+  display: block;
+}
+@media (max-width: 1100px) {
+  .btcWide svg {
+    height: 160px;
+  }
+}
+
+.btcWide .btcPanel {
+  border-color: #ff8000;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.17),
+    0 0 8px rgba(255, 128, 0, 0.5),
+    0 0 22px rgba(255, 128, 0, 0.22);
+}
+.btcWide .btcPanel::before {
+  background: #ff8000;
+}
+.btcWide .panelHead::before {
+  color: #ff8000;
+}

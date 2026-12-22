@@ -268,6 +268,7 @@ export default function Chat({ me, onProfile }: { me: Me | null; onProfile: () =
                     key={e}
                     type="button"
                     className={styles.pickBtn}
+                    style={e === '₿' ? { color: '#ff8000' } : undefined}
                     onClick={() => setText((t) => t + e)}
                   >
                     {e}

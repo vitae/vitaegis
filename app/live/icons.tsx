@@ -26,12 +26,15 @@ const PATHS: Record<string, string> = {
 export const ICON_NAMES = Object.keys(PATHS);
 export const EMOJI_QUICK = ['₿', '🚀', '⚡', '💵', '💰', '🪙', '💎', '🔥', '📈', '📉', '🫡', '👀'];
 
+const BTC_ICONS = new Set(['bitcoin', 'bolt']);
+
 export function Icon({ name }: { name: string }) {
   const d = PATHS[name];
   if (!d) return <>{`:${name}:`}</>;
   return (
     <svg
       className={styles.icon}
+      style={BTC_ICONS.has(name) ? { color: '#ff8000' } : undefined}
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"

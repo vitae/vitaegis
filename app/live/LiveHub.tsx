@@ -92,10 +92,12 @@ export default function LiveHub({ themed = false }: { themed?: boolean }) {
             <div className={`${styles.ov} ${styles.ovR}`}>
               {ready && <Chat me={me} onProfile={refresh} />}
               {ready && <MembersChat me={me} />}
-              <BtcWindow />
             </div>
           </>
         )}
+      </div>
+      <div className={styles.btcWide}>
+        <BtcWindow />
       </div>
     </main>
   );

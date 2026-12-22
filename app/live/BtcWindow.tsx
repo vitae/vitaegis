@@ -5,8 +5,8 @@ import { useCoinbaseTicker } from '../kalshi/useFeeds';
 import styles from './live.module.css';
 
 const WINDOW_MS = 15 * 60_000;
-const W = 320;
-const H = 130;
+const W = 1600;
+const H = 240;
 const PAD = 6;
 
 interface MarketBits {
@@ -89,7 +89,7 @@ export default function BtcWindow() {
   const price = feed.price;
   const left = closeMs ? Math.max(0, Math.round((closeMs - now) / 1000)) : null;
   const above = price != null && strike != null ? price >= strike : null;
-  const color = above == null ? '#ffffff' : above ? '#00ff00' : '#ff0000';
+  const color = '#ff8000';
 
   let path = '';
   let strikeY: number | null = null;
@@ -109,8 +109,8 @@ export default function BtcWindow() {
   }
 
   return (
-    <div className={`glass-panel ${styles.panel}`}>
-      <div className={styles.panelHead}>
+    <div className={`glass-panel ${styles.panel} ${styles.btcPanel}`}>
+      <div className={styles.panelHead} style={{ color: color }}>
         bitcoin 15 min
         <span className={styles.spacer} />
         <span style={{ color: left != null && left <= 90 ? '#ffff00' : undefined }}>
@@ -129,7 +129,7 @@ export default function BtcWindow() {
           <b style={{ color }}>{price != null ? usd(price) : 'connecting'}</b>
           {strike != null && price != null && (
             <span style={{ color }}>
-              {price >= strike ? '+' : '-'}
+              {price >= strike ? '▲ +' : '▼ -'}
               {usd(Math.abs(price - strike))} vs target
             </span>
           )}
@@ -152,7 +152,14 @@ export default function BtcWindow() {
             />
           )}
           {path && (
-            <path d={path} fill="none" stroke={color} strokeWidth="1.6" strokeLinejoin="round" />
+            <path
+              d={path}
+              fill="none"
+              stroke={color}
+              strokeWidth="1.8"
+              strokeLinejoin="round"
+              vectorEffect="non-scaling-stroke"
+            />
           )}
         </svg>
         <div className={styles.note}>
