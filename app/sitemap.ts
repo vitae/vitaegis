@@ -12,6 +12,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     '/projects',
     '/rmtp',
     '/live',
+    '/form',
     ...projects.map((p) => p.href),
     '/donate',
     '/privacy',
