@@ -8,7 +8,6 @@ import Player from './Player';
 import { useMe } from './useLive';
 import { supabaseBrowser } from '@/lib/supabase-browser';
 import styles from './live.module.css';
-import Sigil from './Sigil';
 
 export default function LiveHub({ themed = false }: { themed?: boolean }) {
   const { me, refresh, ready } = useMe();
@@ -18,12 +17,10 @@ export default function LiveHub({ themed = false }: { themed?: boolean }) {
 
   return (
     <main className={`${styles.root} ${themed ? styles.alch : ''}`}>
-      {themed && <Sigil />}
       <header className={styles.top}>
         <Link href="/" className={styles.brand}>
           VITAEGIS<b>/LIVE</b>
         </Link>
-        {themed && <span className={styles.motto}>solve et coagula</span>}
         <span className={`${styles.chip} ${on ? styles.chipOn : ''}`}>
           {on ? '● on air' : 'offline'}
         </span>
