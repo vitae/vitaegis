@@ -9,7 +9,6 @@ import {
   Board,
   HypePanel,
   SubscribePanel,
-  PollPanel,
   TipAlert,
   TipPanel,
   useLiveState,
@@ -23,10 +22,10 @@ import styles from './live.module.css';
 
 export default function LiveHub({ themed = false }: { themed?: boolean }) {
   const { me, refresh, ready } = useMe();
-  const { state, reload, newTip } = useLiveState();
+  const { state, newTip } = useLiveState();
   const [mode, setMode] = useState('connecting');
   const [hidden, setHidden] = useState(false);
-  const [tab, setTab] = useState<'chat' | 'support' | 'poll' | 'chart'>('chat');
+  const [tab, setTab] = useState<'chat' | 'support' | 'chart'>('chat');
   const on = mode === 'webrtc' || mode === 'hls';
 
   return (
@@ -77,7 +76,6 @@ export default function LiveHub({ themed = false }: { themed?: boolean }) {
             [
               ['chat', 'Chat'],
               ['support', 'Support'],
-              ['poll', 'Poll'],
               ['chart', 'BTC'],
             ] as const
           ).map(([k, label]) => (
@@ -99,14 +97,6 @@ export default function LiveHub({ themed = false }: { themed?: boolean }) {
               <Board state={state} />
               <HypePanel state={state} />
               <SubscribePanel me={me} refresh={() => void refresh()} />
-              <PollPanel
-                state={state}
-                me={me}
-                reload={() => {
-                  reload();
-                  void refresh();
-                }}
-              />
               <TipPanel me={me} />
               <BtcPanel />
             </div>
