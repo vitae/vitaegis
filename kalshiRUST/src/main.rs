@@ -1217,7 +1217,7 @@ const DOUBLE_DOWN_MIN_PRICE: f64 = 0.05;
 /// Dec 22 02:17 UTC, after window 26DEC212115 (Analog NO at 40c with BTC $45 above the strike, then 7 Double Down NO buys down to 7c, about -$840):
 /// Double Down rebuys only while the close forecast still gives the side at least 25%.
 const DOUBLE_DOWN_FORECAST_MIN: f64 = 0.25;
-const SIM_START_TS: i64 = 1797899400;
+const SIM_START_TS: i64 = 1797911100;
 
 fn is_sim(t: &paper::Trade) -> bool {
     t.client_order_id.starts_with("sim-") && t.placed_ts >= SIM_START_TS
