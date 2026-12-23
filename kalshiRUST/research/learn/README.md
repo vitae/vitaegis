@@ -35,3 +35,9 @@ every level. Read ../../STRATEGY.md for the whole record before testing anything
 - `skip.js`: Hermes's loss review (`ssh <vps> losses`) and the gate for skips on the $1,000 paper account (`skip`, `unskip`,
   `skips`). Reads https://www.vitaegis.com/api/kalshirust/reviews; writes `/var/lib/kalshirust-hermes/skips.json` only on
   an accepted proposal. HERMES.md has the format.
+
+## Two-model panel (Dec 23)
+- `panel.js`: after Hermes's loss review, Claude and Gemini each read the same briefing (30-day rule table, last 2 days of losses,
+  BTC chart regime from candles.csv) and answer with findings and at most 2 skips. A skip goes to `skip.js` only when both models
+  propose the same rule on the same fields (the tighter threshold is used) and it still has to pass the day-split gate. Paper only.
+  Needs ANTHROPIC_API_KEY and GEMINI_API_KEY on the Hermes box; `node panel.js --dry` writes `panel/<stamp>.md` and submits nothing.
