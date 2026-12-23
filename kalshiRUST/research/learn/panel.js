@@ -58,7 +58,7 @@ Use real day-trader pattern reasoning (momentum vs mean reversion by regime, ran
 
 ${b}
 
-Answer with ONLY this JSON:
+Answer with ONLY this JSON (no code fences, no prose, keep it under 1500 words):
 {"findings":[{"headline":"<=140 chars, numbers first","evidence":"<=400 chars, counts and ranges"}],
  "skips":[{"skip":{"id":"short-id","rule":"<rule name as above or *>","when":[{"field":"<one of ${FIELDS.join(', ')}>","op":"<" or ">","value":0}]},"why":"one line"}]}
 3 to 6 findings, at most 2 skips, none if the data does not support one.`;
@@ -67,7 +67,7 @@ async function claude(prompt) {
   const key = process.env.ANTHROPIC_API_KEY; if (!key) return null;
   const r = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST', headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({ model: process.env.PANEL_CLAUDE_MODEL || 'claude-sonnet-5-6', max_tokens: 3000, messages: [{ role: 'user', content: prompt }] }),
+    body: JSON.stringify({ model: process.env.PANEL_CLAUDE_MODEL || 'claude-sonnet-5-6', max_tokens: 8000, messages: [{ role: 'user', content: prompt }] }),
   });
   if (!r.ok) throw new Error(`claude ${r.status} ${(await r.text()).slice(0, 200)}`);
   return (await r.json()).content.map((c) => c.text || '').join('');
