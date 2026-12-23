@@ -212,6 +212,10 @@ const FORECAST_VETO_MIN: f64 = 0.35;
 /// Paper bets Dec 10-21 (Learn, Fitted, Forecast, Final, Chart, Late, Analog): 1-1.5 sigmas ahead won 88% (56) and 86% (29), +26% and +10% a dollar in the two halves;
 /// 0-0.5 ahead lost both halves (27%, 50%); 0.5-1 faded from +23% to +0.5%.
 const ONE_SIGMA_GATE: f64 = 1.0;
+/// Dec 23 23:44 UTC, owner: "remove ... fitted buys close to the strike, we don't want to lose money". Paper Fitted since the Dec 22 reset: 8 of 9 won, the one loss
+/// (NO at 68c, $57 from the strike) was the closest; every bet 1.09+ sigmas ahead on the replay measure won. Fitted now needs 1.25 sigmas ahead.
+/// Paper Hermes was already dropped on Dec 21 (SIM_DROPPED_RULES), so nothing runs under 30c with under 5 minutes left.
+const FITTED_GATE: f64 = 1.25;
 fn side_sigmas_ahead(spot: f64, strike: f64, secs_left: f64, sigma_short: f64, sigma_long: f64, side: Side) -> Option<f64> {
     let sigma = (sigma_short + sigma_long) / 2.0;
     (spot > 0.0 && strike > 0.0 && secs_left > 0.0 && sigma > 0.0).then(|| {
@@ -220,7 +224,7 @@ fn side_sigmas_ahead(spot: f64, strike: f64, secs_left: f64, sigma_short: f64, s
     })
 }
 fn one_sigma_gate_blocks(rule: &str, z: f64) -> bool {
-    matches!(rule, "learn" | "learn wait" | "fitted" | "forecast" | "final" | "chart" | "analog" | "diprule") && z < ONE_SIGMA_GATE
+    matches!(rule, "learn" | "learn wait" | "fitted" | "forecast" | "final" | "chart" | "analog" | "diprule") && z < if rule == "fitted" { FITTED_GATE } else { ONE_SIGMA_GATE }
 }
 fn forecast_veto(sim_rule: &str, p_side: Option<f64>) -> bool {
     let floor = if sim_rule == "doubledown" { DOUBLE_DOWN_FORECAST_MIN } else { FORECAST_VETO_MIN };
@@ -6928,6 +6932,7 @@ mod tests {
         let z = side_sigmas_ahead(45_100.0, 45_000.0, 300.0, 5e-5, 5e-5, Side::Yes).unwrap();
         assert!(z > 0.0 && (side_sigmas_ahead(45_100.0, 45_000.0, 300.0, 5e-5, 5e-5, Side::No).unwrap() + z).abs() < 1e-9);
         assert!(one_sigma_gate_blocks("learn", 0.9) && !one_sigma_gate_blocks("learn", 1.0) && one_sigma_gate_blocks("chart", -0.5));
+        assert!(one_sigma_gate_blocks("fitted", 1.2) && !one_sigma_gate_blocks("fitted", 1.3) && !one_sigma_gate_blocks("learn", 1.0));
         assert!(one_sigma_gate_blocks("analog", 0.5) && !one_sigma_gate_blocks("analog", 1.2) && !one_sigma_gate_blocks("doubledown", 0.0) && one_sigma_gate_blocks("diprule", 0.5));
         assert!(dip_rule_trigger(0.75, 0.70, 0.71) && !dip_rule_trigger(0.75, 0.73, 0.74) && !dip_rule_trigger(0.75, 0.70, 0.70) && !dip_rule_trigger(0.75, 0.70, 0.76) && !dip_rule_trigger(0.97, 0.90, 0.96));
     }
