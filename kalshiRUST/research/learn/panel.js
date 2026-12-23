@@ -6,7 +6,7 @@
 //   node panel.js            run, write panel/<stamp>.md, submit agreed skips and the findings
 //   node panel.js --dry      run and write the file, submit nothing
 // Env: ANTHROPIC_API_KEY, GEMINI_API_KEY (either missing = that model sits out and nothing is submitted),
-//      PANEL_CLAUDE_MODEL (claude-sonnet-5-6), PANEL_GEMINI_MODEL (gemini-flash-latest),
+//      PANEL_CLAUDE_MODEL (claude-fable-5-2), PANEL_GEMINI_MODEL (gemini-flash-latest),
 //      SKIP_CMD (ssh kalshi-bot skip), FINDINGS_CMD (ssh kalshi-bot findings)
 const fs = require('fs');
 const { execSync } = require('child_process');
@@ -67,7 +67,7 @@ async function claude(prompt) {
   const key = process.env.ANTHROPIC_API_KEY; if (!key) return null;
   const r = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST', headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({ model: process.env.PANEL_CLAUDE_MODEL || 'claude-sonnet-5-6', max_tokens: 8000, messages: [{ role: 'user', content: prompt }] }),
+    body: JSON.stringify({ model: process.env.PANEL_CLAUDE_MODEL || 'claude-fable-5-2', max_tokens: 8000, messages: [{ role: 'user', content: prompt }] }),
   });
   if (!r.ok) throw new Error(`claude ${r.status} ${(await r.text()).slice(0, 200)}`);
   return (await r.json()).content.map((c) => c.text || '').join('');

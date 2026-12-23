@@ -9,7 +9,7 @@ cd "$REPO" && git fetch -q origin main && git checkout -q -B "claude/optimize-$S
 L=kalshiRUST/research/learn
 node $L/panel.js || echo "panel failed; continuing with the reviews alone"
 PANEL=$(ls -t $L/panel/*.md 2>/dev/null | head -1)
-claude -p --permission-mode acceptEdits --allowedTools "Read,Edit,Write,Bash(cargo test*),Bash(cargo build*),Bash(git diff*),Bash(node *)" \
+claude -p --model "${CLAUDE_MODEL:-claude-fable-5-2}" --permission-mode acceptEdits --allowedTools "Read,Edit,Write,Bash(cargo test*),Bash(cargo build*),Bash(git diff*),Bash(node *)" \
   "$(cat scripts/kalshirust/optimize-prompt.md)
 
 Panel output (Claude + Gemini): $(cat "$PANEL" 2>/dev/null)" || echo "claude run failed"
