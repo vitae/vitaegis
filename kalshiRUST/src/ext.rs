@@ -80,6 +80,19 @@ struct State {
     dvol: Option<(f64, i64)>,
     /// US high-impact economic releases (unix seconds, title), from the weekly calendar.
     news: Vec<(i64, String)>,
+    /// Hyperliquid's price over Coinbase's in basis points, once a second, for `lead_base`.
+    lead_hist: VecDeque<(i64, f64)>,
+}
+
+/// The perpetual trades at a standing premium or discount to spot (about +10 bps for most of Dec 15-23), so a lead only says
+/// something against its own recent average. The average covers LEAD_BASE_SECS up to LEAD_BASE_SKIP_SECS ago, so a jump is
+/// not measured against itself; None on fewer than LEAD_BASE_MIN_N seconds (the first minutes after a restart).
+const LEAD_BASE_SECS: i64 = 900;
+const LEAD_BASE_SKIP_SECS: i64 = 60;
+const LEAD_BASE_MIN_N: usize = 240;
+fn lead_base(hist: &VecDeque<(i64, f64)>, now: i64) -> Option<f64> {
+    let v: Vec<f64> = hist.iter().filter(|(t, _)| (LEAD_BASE_SKIP_SECS..=LEAD_BASE_SECS).contains(&(now - t))).map(|(_, x)| *x).collect();
+    (v.len() >= LEAD_BASE_MIN_N).then(|| v.iter().sum::<f64>() / v.len() as f64)
 }
 
 /// Deribit DVOL `get_volatility_index_data` candles: [ms, open, high, low, close]; the newest close. Deribit quotes
@@ -618,6 +631,7 @@ pub fn add_features(out: &mut serde_json::Map<String, Value>) {
     if let Some((nt, _)) = s.news.iter().find(|(nt, _)| *nt >= t - 3600) {
         out.insert("news_next_secs".into(), json!(nt - t));
     }
+    out.insert("hl_lead_base".into(), json!(lead_base(&s.lead_hist, t)));
     let p = &s.perp;
     out.insert("hl_funding".into(), json!(p.funding));
     out.insert("hl_oi".into(), json!(p.open_interest));
@@ -640,7 +654,16 @@ pub const TICK_COLUMNS: &[&str] = &[
 
 /// Adds each venue's last price (under 60 s old) and taker flow during second `s`, and the perpetual's state.
 pub fn second_fields(s: i64, out: &mut serde_json::Map<String, Value>) {
-    let st = state().lock().unwrap();
+    let mut st = state().lock().unwrap();
+    let px = |n: &str| st.venues.get(n).filter(|v| s - v.last_ts < 60).and_then(|v| v.last_px).filter(|p| *p > 0.0);
+    if let Some((hl, cb)) = px("hl").zip(px("cbm")) {
+        if st.lead_hist.back().map_or(true, |(t, _)| s > *t) {
+            st.lead_hist.push_back((s, (hl - cb) / cb * 10_000.0));
+        }
+        while st.lead_hist.front().map_or(false, |(t, _)| s - t > LEAD_BASE_SECS + 10) {
+            st.lead_hist.pop_front();
+        }
+    }
     for (name, v) in &st.venues {
         let (n, a) = v.trades.iter().filter(|(t, _)| *t == s).fold((0.0, 0.0), |(n, a), (_, x)| (n + x, a + x.abs()));
         out.insert(format!("{}_net", name), json!(n));
@@ -702,6 +725,15 @@ pub fn tick_row(mut m: serde_json::Map<String, Value>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_lead_baseline_is_the_recent_average_without_the_last_minute() {
+        let h: VecDeque<(i64, f64)> = (0..1000).map(|t| (t, if t > 940 { 30.0 } else { 10.0 })).collect();
+        assert!((lead_base(&h, 1000).unwrap() - 10.0).abs() < 1e-9, "a jump in the last minute is not in its own baseline");
+        assert!(lead_base(&h, 299).map_or(false, |b| (b - 10.0).abs() < 1e-9));
+        assert!(lead_base(&(0..200).map(|t| (t, 10.0)).collect(), 260).is_none(), "too few seconds after a restart");
+        assert!(lead_base(&VecDeque::new(), 0).is_none());
+    }
 
     #[test]
     fn unconfirmed_transactions_are_counted_per_second_and_large_ones_split_out() {

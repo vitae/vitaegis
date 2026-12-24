@@ -1842,10 +1842,12 @@ fn microstructure_hostile(f: &serde_json::Value, side: Side) -> Option<String> {
             return Some(format!("Hyperliquid taker flow {:+.0}% over 60s is against this side", net / vol * 100.0));
         }
     }
-    if let (Some(hl), Some(cb)) = (f["hl_px"].as_f64().filter(|p| *p > 0.0), f["cbm_px"].as_f64().filter(|p| *p > 0.0)) {
-        let lead = (hl - cb) / cb * 10_000.0;
+    // Dec 24: the lead counts against its own 15-minute average (ext::lead_base). The raw lead sat near +10 bps, so a plain
+    // 4 bps limit refused every real NO bet (99.9% of Dec 23) and none of the YES ones.
+    if let (Some(hl), Some(cb), Some(base)) = (f["hl_px"].as_f64().filter(|p| *p > 0.0), f["cbm_px"].as_f64().filter(|p| *p > 0.0), f["hl_lead_base"].as_f64()) {
+        let lead = (hl - cb) / cb * 10_000.0 - base;
         if sign * lead < -4.0 {
-            return Some(format!("Hyperliquid leads Coinbase by {:+.1} bps against this side", lead));
+            return Some(format!("Hyperliquid moved {:+.1} bps from its usual gap to Coinbase ({:+.1} bps), against this side", lead, base));
         }
     }
     None
@@ -7014,7 +7016,7 @@ mod tests {
 
     #[test]
     fn microstructure_blocks_only_flow_against_the_side() {
-        let f = json!({"cb_ofi10": -4.0, "hl_net60": -4.0, "hl_vol60": 10.0, "hl_px": 49_980.0, "cbm_px": 50_000.0});
+        let f = json!({"cb_ofi10": -4.0, "hl_net60": -4.0, "hl_vol60": 10.0, "hl_px": 49_980.0, "cbm_px": 50_000.0, "hl_lead_base": 0.0});
         assert!(microstructure_hostile(&f, Side::Yes).is_some());
         assert!(microstructure_hostile(&f, Side::No).is_none());
         assert!(microstructure_hostile(&json!({"cb_ofi10": -2.9}), Side::Yes).is_none());
@@ -7022,8 +7024,14 @@ mod tests {
         assert!(microstructure_hostile(&json!({"hl_net60": -3.6, "hl_vol60": 10.0}), Side::Yes).is_some());
         assert!(microstructure_hostile(&json!({"hl_net60": -3.0, "hl_vol60": 4.9}), Side::Yes).is_none(), "thin Hyperliquid volume");
         assert!(microstructure_hostile(&json!({"hl_net60": -3.4, "hl_vol60": 10.0}), Side::Yes).is_none());
-        assert!(microstructure_hostile(&json!({"hl_px": 49_979.0, "cbm_px": 50_000.0}), Side::Yes).is_some(), "past -4 bps");
-        assert!(microstructure_hostile(&json!({"hl_px": 49_981.0, "cbm_px": 50_000.0}), Side::Yes).is_none());
+        assert!(microstructure_hostile(&json!({"hl_px": 49_979.0, "cbm_px": 50_000.0, "hl_lead_base": 0.0}), Side::Yes).is_some(), "past -4 bps");
+        assert!(microstructure_hostile(&json!({"hl_px": 49_981.0, "cbm_px": 50_000.0, "hl_lead_base": 0.0}), Side::Yes).is_none());
+        // A standing +10 bps premium is no signal either way; a jump from it is.
+        let usual = json!({"hl_px": 50_050.0, "cbm_px": 50_000.0, "hl_lead_base": 10.0});
+        assert!(microstructure_hostile(&usual, Side::No).is_none() && microstructure_hostile(&usual, Side::Yes).is_none());
+        assert!(microstructure_hostile(&json!({"hl_px": 50_075.0, "cbm_px": 50_000.0, "hl_lead_base": 10.0}), Side::No).is_some());
+        assert!(microstructure_hostile(&json!({"hl_px": 50_025.0, "cbm_px": 50_000.0, "hl_lead_base": 10.0}), Side::Yes).is_some());
+        assert!(microstructure_hostile(&json!({"hl_px": 50_050.0, "cbm_px": 50_000.0}), Side::No).is_none(), "no baseline yet");
         assert!(microstructure_hostile(&json!({}), Side::Yes).is_none());
     }
 
