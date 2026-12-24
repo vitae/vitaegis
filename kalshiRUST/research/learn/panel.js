@@ -63,11 +63,17 @@ Answer with ONLY this JSON (no code fences, no prose, keep it under 1500 words):
  "skips":[{"skip":{"id":"short-id","rule":"<rule name as above or *>","when":[{"field":"<one of ${FIELDS.join(', ')}>","op":"<" or ">","value":0}]},"why":"one line"}]}
 3 to 6 findings, at most 2 skips, none if the data does not support one.`;
 
+async function retry(fn) {
+  for (let i = 0; ; i++) {
+    try { return await fn(); } catch (e) { if (i >= 3 || !/ (429|500|502|503|529) /.test(e.message)) throw e; await new Promise((r) => setTimeout(r, 15000 * (i + 1))); }
+  }
+}
+
 async function claude(prompt) {
   const key = process.env.ANTHROPIC_API_KEY; if (!key) return null;
   const r = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST', headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({ model: process.env.PANEL_CLAUDE_MODEL || 'claude-fable-5-2', max_tokens: 8000, messages: [{ role: 'user', content: prompt }] }),
+    body: JSON.stringify({ model: process.env.PANEL_CLAUDE_MODEL || 'claude-fable-5-2', max_tokens: 16000, messages: [{ role: 'user', content: prompt }] }),
   });
   if (!r.ok) throw new Error(`claude ${r.status} ${(await r.text()).slice(0, 200)}`);
   return (await r.json()).content.map((c) => c.text || '').join('');
@@ -103,7 +109,7 @@ const run = (cmd, input) => { try { return execSync(cmd, { input, encoding: 'utf
 
 async function main() {
   const prompt = PROMPT(await briefing());
-  const [c, g] = await Promise.allSettled([claude(prompt), gemini(prompt)]);
+  const [c, g] = await Promise.allSettled([retry(() => claude(prompt)), retry(() => gemini(prompt))]);
   const errs = [c, g].filter((x) => x.status === 'rejected').map((x) => String(x.reason.message));
   const A = c.status === 'fulfilled' ? parse(c.value) : null, B = g.status === 'fulfilled' ? parse(g.value) : null;
   const both = A && B && !A.bad && !B.bad;
