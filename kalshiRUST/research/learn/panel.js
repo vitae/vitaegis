@@ -61,7 +61,7 @@ ${b}
 Answer with ONLY this JSON (no code fences, no prose, keep it under 1500 words):
 {"findings":[{"headline":"<=140 chars, numbers first","evidence":"<=400 chars, counts and ranges"}],
  "skips":[{"skip":{"id":"short-id","rule":"<rule name as above or *>","when":[{"field":"<one of ${FIELDS.join(', ')}>","op":"<" or ">","value":0}]},"why":"one line"}]}
-3 to 6 findings, at most 2 skips, none if the data does not support one.`;
+3 to 6 findings. The owner does not want more windows skipped (skipped windows are lost profit): prefer findings about entry timing, price, side or size, and propose a skip only when it is overwhelming.`;
 
 async function retry(fn) {
   for (let i = 0; ; i++) {
@@ -113,7 +113,7 @@ async function main() {
   const errs = [c, g].filter((x) => x.status === 'rejected').map((x) => String(x.reason.message));
   const A = c.status === 'fulfilled' ? parse(c.value) : null, B = g.status === 'fulfilled' ? parse(g.value) : null;
   const both = A && B && !A.bad && !B.bad;
-  const hit = both ? agreed(A, B) : [];
+  const hit = both && process.env.PANEL_SUBMIT_SKIPS === '1' ? agreed(A, B) : [];
   const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 13).replace('T', '-');
   const sec = (name, x) => `## ${name}\n` + (!x ? 'sat out (no key or call failed)\n' : x.bad ? 'unreadable answer\n' : x.findings.map((f) => `- ${f.headline}: ${f.evidence}`).join('\n') + '\n' + x.skips.map((s) => `- skip proposed: ${JSON.stringify(s.skip)} (${s.why})`).join('\n') + '\n');
   let out = `# Panel ${stamp}${DRY ? ' (dry)' : ''}\n\n${sec('Claude', A)}\n${sec('Gemini', B)}\n## Agreed skips\n${hit.length ? hit.map((s) => JSON.stringify(s.skip)).join('\n') : 'none'}\n`;

@@ -27,7 +27,7 @@ function neighbours(loss, all) {
   return { line: `Closest 25 earlier ${loss.rule} ${loss.side} trades by chart: ${won} won, ${near.length - won} lost, ${usd(near.reduce((s, r) => s + (r.pnl_cents || 0), 0))}`, rows: near.slice(0, 8).map(desc).join('\n') };
 }
 
-const prompt = (loss, n, sameWindow) => `You review one LOSING trade of a bot that trades Kalshi's 15-minute Bitcoin up/down market (a $1 contract that pays if BTC closes the window above the strike; taker fees; fill = ask + 1c). The owner's goal is losses near zero: skipping a window is always better than losing.
+const prompt = (loss, n, sameWindow) => `You review one LOSING trade of a bot that trades Kalshi's 15-minute Bitcoin up/down market (a $1 contract that pays if BTC closes the window above the strike; taker fees; fill = ask + 1c). The owner's goal is losses near zero, but he does NOT want more windows skipped (skipped windows are lost profit). Suggest fixes other than skipping: a different entry time, a price cap or better price, the other side, a smaller or staged size, a different confirmation before buying.
 
 THE LOSS
 ${desc(loss)}
@@ -37,8 +37,8 @@ ${n.line}
 Nearest examples:
 ${n.rows}
 
-Say, using the fields above and real reasoning (distance to strike in sigmas, reflection-principle crossing risk, momentum vs reversal, order-flow and book imbalance, whether the price over-stated the win chance): 1) the most likely reason this one lost, and whether it was a loss the entry data could have warned about or plain variance; 2) ONE concrete change that would have prevented it, stated as a skip or limit on fields (${FIELDS.join(', ')}) with a threshold, and how many of the 25 nearest trades it would also have avoided. Never suggest more risk. If it was variance, say so.
-Answer ONLY with JSON: {"why":"<=300 chars","avoidable":true|false,"change":"<=250 chars, or 'none: variance'","skip":{"rule":"<rule or *>","when":[{"field":"","op":"<" or ">","value":0}]} or null}`;
+Say, using the fields above and real reasoning (distance to strike in sigmas, reflection-principle crossing risk, momentum vs reversal, order-flow and book imbalance, whether the price over-stated the win chance): 1) the most likely reason this one lost, and whether it was a loss the entry data could have warned about or plain variance; 2) ONE concrete change that would have prevented it, NOT a plain skip of the window: for example enter later or earlier (secs_left), cap the price, require a field to confirm (${FIELDS.join(', ')}) with a threshold, or cut the size; say how the 25 nearest trades would have fared under it. Never suggest more risk. If it was variance, say so.
+Answer ONLY with JSON: {"why":"<=300 chars","avoidable":true|false,"change":"<=250 chars, or 'none: variance'","kind":"timing|price|side|size|confirmation|none"}`;
 
 async function ask(p) {
   const key = process.env.ANTHROPIC_API_KEY; if (!key) throw new Error('no ANTHROPIC_API_KEY');
