@@ -38,6 +38,21 @@ struct CbBook {
     at: i64,
 }
 
+/// One second of unconfirmed Bitcoin transactions: count, BTC in their outputs, and the transactions of BIG_TX_BTC or more.
+#[derive(Clone, Copy, Default)]
+struct MempoolSecond {
+    ts: i64,
+    n: u32,
+    btc: f64,
+    big_n: u32,
+    big_btc: f64,
+    max_btc: f64,
+}
+
+/// Dec 24, owner: "add unconfirmed bitcoin transactions straight from the block chain". A transaction whose outputs total
+/// this many BTC counts as a large transfer (the sum includes change, so it overstates what moved).
+const BIG_TX_BTC: f64 = 100.0;
+
 /// One second of Coinbase `matches`: high, low, trade count, largest trade.
 #[derive(Clone, Copy)]
 struct CbSecond {
@@ -59,6 +74,8 @@ struct State {
     /// Coinbase top of book after the last update (bid, bid size, ask, ask size), and order flow imbalance per second.
     top: Option<(i64, f64, i64, f64)>,
     ofi: VecDeque<(i64, f64)>,
+    /// Unconfirmed Bitcoin transactions per second, from blockchain.info's websocket.
+    mempool: VecDeque<MempoolSecond>,
     /// Deribit's BTC implied volatility index (annualised, as a fraction) and when it was read.
     dvol: Option<(f64, i64)>,
     /// US high-impact economic releases (unix seconds, title), from the weekly calendar.
@@ -383,6 +400,33 @@ fn on_gemini(v: &Value) {
     }
 }
 
+/// blockchain.info `utx`: one unconfirmed transaction; `out[].value` is in satoshi.
+fn on_mempool(v: &Value) {
+    if v["op"] != "utx" {
+        return;
+    }
+    let btc: f64 = v["x"]["out"].as_array().into_iter().flatten().filter_map(|o| o["value"].as_f64()).sum::<f64>() / 1e8;
+    if btc <= 0.0 {
+        return;
+    }
+    let ts = now();
+    let mut s = state().lock().unwrap();
+    if s.mempool.back().map_or(true, |m| m.ts != ts) {
+        s.mempool.push_back(MempoolSecond { ts, ..Default::default() });
+    }
+    let m = s.mempool.back_mut().unwrap();
+    m.n += 1;
+    m.btc += btc;
+    m.max_btc = m.max_btc.max(btc);
+    if btc >= BIG_TX_BTC {
+        m.big_n += 1;
+        m.big_btc += btc;
+    }
+    while s.mempool.front().map_or(false, |m| ts - m.ts > 120) {
+        s.mempool.pop_front();
+    }
+}
+
 /// Kalshi `trade` on the window's market: `taker_side` "yes" bought YES. Contracts; the price is YES in dollars.
 pub fn on_kalshi_trade(v: &Value) {
     let m = &v["msg"];
@@ -500,6 +544,7 @@ pub fn spawn() {
         vec![],
         on_gemini,
     ));
+    tokio::spawn(feed("bitcoin mempool", "wss://ws.blockchain.info/inv", vec![json!({ "op": "unconfirmed_sub" })], on_mempool));
     tokio::spawn(feed(
         "hyperliquid",
         "wss://api.hyperliquid.xyz/ws",
@@ -590,7 +635,7 @@ pub const TICK_COLUMNS: &[&str] = &[
     "cb_spread", "cb_bid10", "cb_ask10", "cb_bid25", "cb_ask25", "cb_bid50", "cb_ask50", "cb_ofi", "kraken_bid10",
     "kraken_ask10", "kraken_bid25", "kraken_ask25", "kraken_bid50", "kraken_ask50", "bitstamp_bid10", "bitstamp_ask10",
     "bitstamp_bid25", "bitstamp_ask25", "bitstamp_bid50", "bitstamp_ask50", "k_yes_top", "k_no_top", "k_yes_depth5",
-    "k_no_depth5", "eth_px", "eth_net", "eth_vol", "dvol", "news_next_secs",
+    "k_no_depth5", "eth_px", "eth_net", "eth_vol", "dvol", "news_next_secs", "mp_n", "mp_btc", "mp_big_n", "mp_big_btc", "mp_max_btc",
 ];
 
 /// Adds each venue's last price (under 60 s old) and taker flow during second `s`, and the perpetual's state.
@@ -628,6 +673,14 @@ pub fn second_fields(s: i64, out: &mut serde_json::Map<String, Value>) {
             }
         }
     }
+    let mp = st.mempool.iter().rev().find(|m| m.ts == s).copied().unwrap_or_default();
+    if st.mempool.back().map_or(false, |m| s - m.ts < 60) {
+        out.insert("mp_n".into(), json!(mp.n));
+        out.insert("mp_btc".into(), json!(mp.btc));
+        out.insert("mp_big_n".into(), json!(mp.big_n));
+        out.insert("mp_big_btc".into(), json!(mp.big_btc));
+        out.insert("mp_max_btc".into(), json!(mp.max_btc));
+    }
     if let Some((d, _)) = st.dvol.filter(|(_, at)| s - at < 600) {
         out.insert("dvol".into(), json!(d));
     }
@@ -649,6 +702,20 @@ pub fn tick_row(mut m: serde_json::Map<String, Value>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unconfirmed_transactions_are_counted_per_second_and_large_ones_split_out() {
+        let t = now();
+        on_mempool(&json!({"op": "utx", "x": {"out": [{"value": 5_000_000_000u64}, {"value": 100_000_000u64}]}}));
+        on_mempool(&json!({"op": "utx", "x": {"out": [{"value": 30_000_000_000u64}]}}));
+        on_mempool(&json!({"op": "pong"}));
+        on_mempool(&json!({"op": "utx", "x": {"out": []}}));
+        let st = state().lock().unwrap();
+        let (n, btc, big_n, big_btc, max) = st.mempool.iter().filter(|m| m.ts >= t).fold((0, 0.0, 0, 0.0, 0.0_f64), |a, m| (a.0 + m.n, a.1 + m.btc, a.2 + m.big_n, a.3 + m.big_btc, a.4.max(m.max_btc)));
+        assert_eq!(n, 2);
+        assert!((btc - 351.0).abs() < 1e-6);
+        assert_eq!((big_n, big_btc, max), (1, 300.0, 300.0));
+    }
 
     #[test]
     fn parses_each_feed_and_fills_the_features() {

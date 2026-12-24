@@ -1538,3 +1538,12 @@ ask and fee by 5c, once a window, paper only. Dec 10-12 evidence: in 21 windows 
 - Dec 24 00:04 UTC, owner: dip rule thresholds changed to a 10c fall and a 5c recovery (was 3c and 1c). Replay Dec 15-23 (same first-buy proxy): 494 windows, 64.2% won at 61.7c, +2.45c/contract before fees (3c/1c: 648 windows, 70.7% at 68.5c, +2.14c). Still paper only; needs a restart.
 - Dec 24 00:09 UTC, owner: "make only the best winning rules live and we are betting live at $10 now": REAL_RULES = Fitted only (record 91 of 105 before the Dec 22 reset, 8 of 9 after), flat $10 (LIVE_STAKE_DOLLARS 10, REAL_MAX_SHARE 1.0, capped at 94% of balance), real Fitted also needs the 1.25-sigma gate (real_gate_ok, fail closed). Learn and Chart real orders off (paper stays). Needs LIVE_TRADING=true (the paper.conf drop-in), a funded Kalshi account (5 dollar minimum) and a restart. Late and Hermes never live.
 - Dec 24 00:16 UTC, owner: dip rule buys only when BTC is 0.30+ sigmas ahead on its side (own line, not the 1.0 gate that would block ~99% of dip buys; bot sigma scale checked equal to the test's). Replay Dec 16-24, 10c/5c dips: 220 buys, 69% won at 67c, +2.7c/contract before fees, positive in both halves; 0.40+ got worse. Not guaranteed wins: 68 of 220 lost. Paper only, judge after 100 dip buys.
+
+## Dec 24: unconfirmed Bitcoin transactions logged per second (logging only)
+
+Owner: "add unconfirmed bitcoin transactions straight from the block chain to help us predict bitcoin price movement".
+ext.rs reads blockchain.info's unconfirmed-transaction websocket and writes mp_n (transactions), mp_btc (BTC in their
+outputs, change included), mp_big_n / mp_big_btc (transactions of 100+ BTC) and mp_max_btc to kalshirust_ticks_1s each second
+(migration 20261224012000). No rule reads it. Test after 7 days: residual correlation of 1-5 minute mp_* sums with the outcome
+beyond Kalshi's price, earlier vs later half. Transfers into exchanges cannot be told from other large transfers without
+address labels, so this is a slow, weak signal by design.
