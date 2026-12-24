@@ -6,6 +6,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Calm from './Calm';
+import WinGauge from './WinGauge';
 import OtherPaper from './OtherPaper';
 import Combos from './Combos';
 import Nfl from './Nfl';
@@ -318,6 +319,15 @@ export default function Hud() {
             </Section>
 
             <WindowsSection data={data} now={now} config={config} index="03" />
+
+            <Section
+              id="gauge"
+              index="GAUGE"
+              title="Win gauge"
+              note="The sigma score is how far BTC is past the strike for the leading side, in sigmas of the move still to come. The chance is how often a leader that far ahead with that much time left went on to win over 1,306 windows (Dec 10 to 24); the multiplier is wins per loss at that chance, 10x at most. Volatility is BTC's last 5 minutes against its last hour: calm under 0.8, choppy from 1.25. The win-streak zone is 2 or more Forecast paper wins in a row in a calm market: in the replay, bets placed there won 70 of 77, against 27 of 37 with under two wins behind them. It describes the market only: no rule or stake reads it."
+            >
+              <WinGauge />
+            </Section>
 
             <Section
               id="calm"

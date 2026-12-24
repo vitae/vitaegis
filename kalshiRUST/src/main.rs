@@ -14,7 +14,7 @@ use tokio_tungstenite::{connect_async, tungstenite::protocol::Message};
 use analytics::{ExecutionSignal, KalshiBookTop, KxBtc15mEngine};
 use models::{best_edge, clamp_binding, clamp_prob, prob_above, taker_fee, tradable_price, v2_fill_cost, v2_order_terms, Side};
 use paper::{Trade, TradeBook};
-use kalshi_btc_bot::{analog, breaker, combo, ext, fairvalue, replay, gold, learn, maker_loop, online, reconcile, regime, topup, ufc, watch};
+use kalshi_btc_bot::{analog, breaker, combo, ext, fairvalue, replay, gauge, gold, learn, maker_loop, online, reconcile, regime, topup, ufc, watch};
 use scanner::ScanConfig;
 use std::collections::VecDeque;
 use supa::Supa;
@@ -923,6 +923,8 @@ struct Ctx {
     strikes: std::sync::Mutex<Strikes>,
     /// Strike crosses of recent windows, for the paper learn calm-hour skip.
     chop: std::sync::Mutex<ChopHistory>,
+    /// The win gauge's newest reading for the open window (gauge.rs), for the HUD. Nothing trades on it.
+    gauge: std::sync::Mutex<Option<serde_json::Value>>,
     /// Refills the BTC exchange from the main balance; None unless AUTO_TOPUP=true.
     topup: Option<topup::TopUp>,
     /// The open window's top of book, for the site's Buy buttons.
@@ -3152,6 +3154,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         balance: std::sync::Mutex::new(balance),
         strikes: std::sync::Mutex::new(strikes),
         chop: std::sync::Mutex::new(ChopHistory::new()),
+        gauge: std::sync::Mutex::new(None),
         topup: topup::TopUp::from_env(),
         quote: std::sync::Mutex::new(None),
         learner: std::sync::Mutex::new(online::Learner::load(LEARNER_FILE)),
@@ -3642,6 +3645,9 @@ fn live_quote(ctx: &Ctx, st: &serde_json::Value, open_ts: i64) -> serde_json::Va
         q["predicted_strike_sd"] = json!((p.sd * 100.0).round() / 100.0);
         q["predicted_close_time"] = json!(chrono::DateTime::from_timestamp(open_ts + WINDOW_SECS, 0).map(|d| d.to_rfc3339()));
     }
+    if let Some(g) = ctx.gauge.lock().unwrap().clone().filter(|g| g["ticker"] == q["ticker"]) {
+        q["gauge"] = g;
+    }
     q["strike_source"] = if q["strike"].is_number() { json!("official") } else { json!(predicted.map(|_| "predicted")) };
     q
 }
@@ -4015,6 +4021,8 @@ async fn run_window(
     let mut strike_side: Option<i8> = None;
     let mut strike_crosses = 0u32;
     let mut chop_told: Option<u32> = None;
+    let (mut gauge_at, mut gauge_streak, mut gauge_streak_at, mut gauge_saved_at, mut gauge_final) = (0i64, 0u32, 0i64, 0i64, false);
+    let mut gauge_peak: Option<serde_json::Value> = None;
     let mut quote_samples: VecDeque<(i64, f64, f64)> = VecDeque::new();
     if let Some(s) = &ctx.supa {
         let tune = fs::read_to_string(env::var("HERMES_TUNE_PATH").unwrap_or_else(|_| HERMES_TUNE_PATH.into())).ok();
@@ -4231,6 +4239,45 @@ async fn run_window(
             h.insert(close_ts, strike_crosses);
             while h.len() > 12 {
                 h.pop_first();
+            }
+        }
+        // The HUD's win gauge, once a second: sigma score, volatility state, measured win chance, streak zone. Display only.
+        if now != gauge_at && rem > 0.0 && spot > 0.0 && strike > 0.0 {
+            gauge_at = now;
+            if now - gauge_streak_at >= 60 {
+                if let Ok(b) = ctx.book.try_lock() {
+                    gauge_streak = gauge::trailing_wins(&sim_results(&b.trades, "forecast"));
+                    gauge_streak_at = now;
+                }
+            }
+            let (s5, s60) = { let v = ctx.vol.lock().unwrap(); (v.sigma_per_sec_over(now, 5, 3), v.sigma_per_sec(now)) };
+            if let Some((s5, s60)) = s5.zip(s60) {
+                if let Some(up) = side_sigmas_ahead(spot, strike, rem, s5, s60, Side::Yes) {
+                    let g = gauge::snapshot(&ticker, up, rem, s5, s60, spot, strike_crosses, gauge_streak, sigma_gate("forecast", ctx.mode().name == "RISK"));
+                    let in_entry = (FORECAST_MIN_SECS_LEFT..=FORECAST_MAX_SECS_LEFT).contains(&rem);
+                    if in_entry && gauge_peak.as_ref().map_or(true, |p| g["sigma"].as_f64() > p["sigma"].as_f64()) {
+                        gauge_peak = Some(g.clone());
+                    }
+                    let last_call = rem < FORECAST_MIN_SECS_LEFT && !gauge_final;
+                    if let (Some(p), Some(s), true) = (&gauge_peak, &ctx.supa, last_call || (in_entry && now - gauge_saved_at >= 30)) {
+                        gauge_saved_at = now;
+                        gauge_final = gauge_final || last_call;
+                        let mut row = p.clone();
+                        row["sigma_peak"] = row["sigma"].take();
+                        row["strike"] = json!(strike);
+                        row["close_time"] = json!(chrono::DateTime::from_timestamp(close_ts, 0).map(|d| d.to_rfc3339()));
+                        if let Some(o) = row.as_object_mut() {
+                            o.remove("sigma");
+                        }
+                        let s = s.clone();
+                        tokio::spawn(async move {
+                            if let Err(e) = s.upsert_into("kalshirust_window_scores", &[row], "close_time").await {
+                                eprintln!("[!] window score not saved: {}", e);
+                            }
+                        });
+                    }
+                    *ctx.gauge.lock().unwrap() = Some(g);
+                }
             }
         }
         let mode = ctx.mode();

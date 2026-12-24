@@ -4,6 +4,7 @@ pub mod combo;
 pub mod breaker;
 pub mod ext;
 pub mod fairvalue;
+pub mod gauge;
 pub mod gold;
 pub mod guard;
 pub mod learn;
