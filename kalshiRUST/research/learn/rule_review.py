@@ -6,7 +6,7 @@ Dec 24 settings. Counts each rule's settled paper bets since then and gives a ve
 import json, sys
 
 START = 1798137000  # Dec 24 18:30 UTC, after the restart that installed the settings
-RULES = (("learn", "0.6+ sigmas ahead, 70-79c", 100), ("chart", "50-59c or 80-89c, calm market, no sigma line", 100), ("analog", "1.0+ sigmas ahead, unchanged", 30))
+RULES = (("learn", "0.6+ sigmas ahead, 70-79c", 100), ("chart", "50-59c or 80-89c, calm market; also real money since Dec 24 (paper bets counted here)", 100), ("analog", "1.0+ sigmas ahead, unchanged", 30))
 
 
 def main(src):

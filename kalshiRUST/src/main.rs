@@ -421,7 +421,9 @@ const GAP_LIVE: bool = true;
 /// buy a window 81%, repeat buys 33 of 33); chart under 65c 56 of 73 (+28%), 65c and up lost. Both added, chart capped at
 /// CHART_REAL_MAX_PRICE.
 /// Dec 21 20:40 UTC, owner: "remove any rule that isn't profitable": sharp rise and late leave real money (see SIM_DROPPED_RULES).
-const REAL_RULES: &[&str] = &["fitted", "forecast"];
+/// Dec 24 18:13 UTC, owner: "Move chart live and keep learn on paper". Real Chart buys only what paper Chart just bought (50-59c or
+/// 80-89c, calm market, leading side), at the flat real stake; its old 0.5-sigma cushion is dropped so both books take the same bets.
+const REAL_RULES: &[&str] = &["fitted", "forecast", "chart"];
 /// Dec 16 23:19 UTC, the owner: "Fitted and chart should be live and real money", after a review of the rules since Dec 12
 /// (research: fitted 87 buys 93% +30% of the stake, chart 74 buys 84% +23%). Every chart and fitted paper signal now also
 /// goes to real money: chart's real cap went from 64c to CHART_MAX_PRICE and fitted's 55c-64c real skip is off
@@ -1841,7 +1843,6 @@ const BASIS_ALLOW_DOLLARS: f64 = 10.0;
 fn min_cushion_z(tag: &str) -> f64 {
     match tag {
         "fitted" => 0.75,
-        "chart" => 0.5,
         _ => 0.0,
     }
 }
@@ -4520,10 +4521,8 @@ async fn run_window(
                 // Paper only since Dec 8, 11:00 UTC: its one real trade lost $14.12 and the weeks it was not chosen on lost.
                 shadow(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "chart", &format!("paper {}", note)).await;
                 let chart_calm = { let v = ctx.vol.lock().unwrap(); chart_paper_calm(v.sigma_per_sec_over(now, 5, 3), v.sigma_per_sec(now)) };
-                if leg_on(ctx, true) && chart_paper_price_ok(edge.price) && chart_calm {
-                    sim_record(ctx, &ticker, strike, close_ts, spot, edge, SIM_STAKE_DOLLARS, "chart", &note).await;
-                }
-                if REAL_RULES.contains(&"chart") && edge.price <= CHART_REAL_MAX_PRICE + 1e-9 && leg_on(ctx, false) && window_side.map_or(true, |w| w == edge.side.as_str()) {
+                let chart_papered = leg_on(ctx, true) && chart_paper_price_ok(edge.price) && chart_calm && sim_record(ctx, &ticker, strike, close_ts, spot, edge, SIM_STAKE_DOLLARS, "chart", &note).await;
+                if chart_papered && REAL_RULES.contains(&"chart") && edge.price <= CHART_REAL_MAX_PRICE + 1e-9 && leg_on(ctx, false) && window_side.map_or(true, |w| w == edge.side.as_str()) && real_gate_ok(ctx, "chart", spot, strike, rem, edge.side) {
                     let real_ok = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
                     let real = live_flat_stake(*ctx.balance.lock().unwrap());
                     if real_ok && (real / edge.price).floor() >= 1.0 && enter(ctx, &ticker, strike, close_ts, spot, edge.p_yes, edge.p_yes, 0.0, edge, real, "BTC 15 min (chart)", "chart", &note).await {
@@ -7138,7 +7137,8 @@ mod tests {
 
     #[test]
     fn only_the_learning_model_trades_real_money() {
-        assert_eq!(REAL_RULES, &["fitted", "forecast"]);
+        assert_eq!(REAL_RULES, &["fitted", "forecast", "chart"]);
+        assert_eq!(min_cushion_z("chart"), 0.0);
     }
 
     #[test]
