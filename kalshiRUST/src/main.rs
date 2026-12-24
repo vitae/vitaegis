@@ -6915,9 +6915,9 @@ mod tests {
     }
 
     #[test]
-    fn every_real_order_is_thirty_percent_of_the_balance_less_fee_room() {
-        assert!((live_flat_stake(250.0) - 250.0 * 0.94 * 0.3).abs() < 1e-9);
-        assert!((live_flat_stake(10.0) - 2.82).abs() < 1e-9);
+    fn every_real_order_is_a_flat_ten_dollars_capped_at_the_balance_less_fee_room() {
+        assert!((live_flat_stake(250.0) - 10.0).abs() < 1e-9);
+        assert!((live_flat_stake(10.0) - 9.4).abs() < 1e-9);
         assert!(live_flat_stake(-1.0).abs() < 1e-9);
     }
 
