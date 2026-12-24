@@ -4,6 +4,7 @@
 // magenta, with one line per trade: when it bought, which way, what it paid and what it made.
 // Paper trades (the $10,000 simulated account the bot trades beside the real one) are cyan.
 
+import { useRiskBets } from './useRisk';
 import { record, ruleOf } from '@/lib/kalshirust-scoreboard';
 import { useMemo, useState } from 'react';
 import {
@@ -100,28 +101,42 @@ function windowTotal(trades: Trade[]): number | null {
 }
 
 /** Profit or loss for one window in a box: green when it made money, red when it lost. */
-function TotalBox({ pnlCents, paper }: { pnlCents: number; paper?: boolean }) {
+function TotalBox({
+  pnlCents,
+  paper,
+  risk,
+}: {
+  pnlCents: number;
+  paper?: boolean;
+  risk?: boolean;
+}) {
   const won = pnlCents > 0;
   const even = pnlCents === 0;
-  const look = paper
-    ? 'border-vitae-cyan/60 bg-vitae-cyan/10 text-vitae-cyan'
-    : even
-      ? 'border-white/30 bg-white/5 text-white/70'
-      : won
-        ? 'border-vitae-green/60 bg-vitae-green/10 text-vitae-green'
-        : 'border-vitae-red/60 bg-vitae-red/10 text-vitae-red';
+  const look = risk
+    ? 'border-vitae-yellow/60 bg-vitae-yellow/10 text-vitae-yellow'
+    : paper
+      ? 'border-vitae-cyan/60 bg-vitae-cyan/10 text-vitae-cyan'
+      : even
+        ? 'border-white/30 bg-white/5 text-white/70'
+        : won
+          ? 'border-vitae-green/60 bg-vitae-green/10 text-vitae-green'
+          : 'border-vitae-red/60 bg-vitae-red/10 text-vitae-red';
   return (
     <span
       className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${look}`}
       title={
-        paper
-          ? 'what this window’s paper trades made together on the $10,000 paper account, not real money'
-          : 'this window’s trades together, after fees'
+        risk
+          ? 'what this window’s paper trades plus the extra paper bets RISK mode would have placed, a projection, not real money'
+          : paper
+            ? 'what this window’s paper trades made together on the $10,000 paper account, not real money'
+            : 'this window’s trades together, after fees'
       }
     >
       {even ? 'Even' : won ? 'Profit' : 'Loss'} {signedDollars(pnlCents)}
-      {paper && (
-        <span className="text-[9px] font-normal uppercase tracking-[0.15em] opacity-80">paper</span>
+      {(paper || risk) && (
+        <span className="text-[9px] font-normal uppercase tracking-[0.15em] opacity-80">
+          {risk ? 'risk' : 'paper'}
+        </span>
       )}
     </span>
   );
@@ -139,6 +154,12 @@ export default function Ledger({
   paper: PaperAccount | null;
 }) {
   const [filter, setFilter] = useState<Filter>('all');
+  const riskBets = useRiskBets();
+  const riskExtra = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const b of riskBets ?? []) m.set(b.ticker, (m.get(b.ticker) ?? 0) + b.pnlCents);
+    return m;
+  }, [riskBets]);
   const shown = useMemo(() => rows.filter(SHOW[filter]), [rows, filter]);
   const stats = useMemo(() => {
     const closed = rows.filter((r) => !r.open && r.outcome != null);
@@ -402,10 +423,16 @@ export default function Ledger({
                         {clock(r.openMs)} – {clock(r.closeMs)}
                       </span>
                       <span className="ml-1.5 text-[10px] text-white/60">{day(r.closeMs)}</span>
-                      {(realTotal != null || paperTotal != null) && (
+                      {(realTotal != null || paperTotal != null || riskExtra.has(r.ticker)) && (
                         <div className="mt-1.5 flex flex-wrap gap-1.5">
                           {realTotal != null && <TotalBox pnlCents={realTotal} />}
                           {paperTotal != null && <TotalBox pnlCents={paperTotal} paper />}
+                          {(paperTotal != null || riskExtra.has(r.ticker)) && (
+                            <TotalBox
+                              pnlCents={(paperTotal ?? 0) + (riskExtra.get(r.ticker) ?? 0)}
+                              risk
+                            />
+                          )}
                         </div>
                       )}
                     </td>

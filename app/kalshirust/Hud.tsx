@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Calm from './Calm';
 import WinGauge from './WinGauge';
+import { useRiskBets } from './useRisk';
 import type { GaugeNow } from '@/lib/kalshirust-gauge';
 import OtherPaper from './OtherPaper';
 import Combos from './Combos';
@@ -492,6 +493,10 @@ function Score({
     .reduce((a, t) => a + (t.costCents ?? 0) + (t.feeCents ?? 0), 0);
   const liveExpect = expectedOpen(liveTrades);
   const paperExpect = expectedOpen(paperTrades);
+  const riskBets = useRiskBets();
+  const riskExtra = (riskBets ?? []).reduce((a, b) => a + b.pnlCents, 0);
+  const riskPnl = paperAll.pnlCents + riskExtra;
+  const riskWins = (riskBets ?? []).filter((b) => b.won).length;
 
   return (
     <section id="score" aria-label="Score" className="mt-6 scroll-mt-20 space-y-3">
@@ -568,6 +573,34 @@ function Score({
           </div>
         }
       />
+      <div className="glass-panel relative overflow-hidden rounded-2xl border border-vitae-yellow/40 p-5 shadow-[0_0_40px_rgba(255,255,0,0.10)]">
+        <p className="text-[11px] uppercase tracking-[0.2em] text-vitae-yellow/90">
+          Risk account · paper as if RISK mode were on · {dollars(PAPER_BANKROLL_CENTS)} from{' '}
+          {hst(since && since > PAPER_START ? since : PAPER_START)}
+        </p>
+        <p className="mt-2 text-4xl font-semibold text-vitae-yellow [text-shadow:0_0_18px_rgba(255,255,0,0.45)] sm:text-5xl">
+          {usd((PAPER_BANKROLL_CENTS + riskPnl) / 100)}
+        </p>
+        <p className="mt-1 text-sm text-vitae-yellow">
+          {signedDollars(riskPnl)} ({riskPnl >= 0 ? '+' : '−'}
+          {((Math.abs(riskPnl) / PAPER_BANKROLL_CENTS) * 100).toFixed(1)}%) since start
+          <span className="text-white/60">
+            {' '}
+            · the paper account {signedDollars(paperAll.pnlCents)}, plus{' '}
+            {riskBets == null
+              ? 'extra bets loading'
+              : riskBets.length === 0
+                ? 'no extra bets yet'
+                : `${riskBets.length} extra bet${riskBets.length === 1 ? '' : 's'} (${riskWins} won) ${signedDollars(riskExtra)}`}
+          </span>
+        </p>
+        <p className="mt-2 text-xs text-white/60">
+          A projection, not money. RISK lets Forecast buy with BTC 0.9 sigmas ahead instead of 1.0,
+          so each extra bet is a window where the leader peaked between 0.9 and 1.0 while Forecast
+          could buy, at the book price that second and the paper $100 stake. It only covers windows
+          scored since Dec 24 19:15 UTC.
+        </p>
+      </div>
     </section>
   );
 }
