@@ -236,6 +236,22 @@ fn real_gate_ok(ctx: &Ctx, rule: &str, spot: f64, strike: f64, secs_left: f64, s
     }
     ok
 }
+/// Paper rule "no loss" (owner, Dec 24 17:38 UTC: "a rule on paper called no loss ... keep losses to near zero while still winning as
+/// much as possible"). It buys the leading side once a window when BTC is NO_LOSS_MIN_SIGMA or more ahead of the strike with
+/// 5 to 14 minutes left and the ask is 80c to 97c. Replay on 2 s quotes Dec 10-24 ($100 a bet, fees in): 76-2 (97.4%), +$140,
+/// average price 95.4c; Dec 10-19 42-0 +$187, Dec 19-24 34-2 -$48; with 1c worse fills +$62. One loss costs about 21 wins and it
+/// needs about 95.7% to break even, so 78 bets do not prove it. Paper only; never in REAL_RULES without the owner.
+const NO_LOSS_ON: bool = true;
+const NO_LOSS_MIN_SIGMA: f64 = 2.5;
+const NO_LOSS_MIN_SECS_LEFT: f64 = 300.0;
+const NO_LOSS_MAX_SECS_LEFT: f64 = 840.0;
+const NO_LOSS_MIN_PRICE: f64 = 0.80;
+const NO_LOSS_MAX_PRICE: f64 = 0.97;
+fn no_loss_entry(spot: f64, strike: f64, secs_left: f64, sigma_short: f64, sigma_long: f64, yes_bid: f64, yes_ask: f64) -> Option<(Side, f64, f64)> {
+    let up = side_sigmas_ahead(spot, strike, secs_left, sigma_short, sigma_long, Side::Yes)?;
+    let (side, price) = if up >= 0.0 { (Side::Yes, yes_ask) } else { (Side::No, 1.0 - yes_bid) };
+    ((NO_LOSS_MIN_SECS_LEFT..=NO_LOSS_MAX_SECS_LEFT).contains(&secs_left) && up.abs() >= NO_LOSS_MIN_SIGMA && (NO_LOSS_MIN_PRICE - 1e-9..=NO_LOSS_MAX_PRICE + 1e-9).contains(&price)).then_some((side, price, up.abs()))
+}
 fn one_sigma_gate_blocks(rule: &str, z: f64) -> bool {
     matches!(rule, "learn" | "learn wait" | "fitted" | "forecast" | "final" | "chart" | "analog" | "diprule") && z < match rule { "fitted" => FITTED_GATE, "diprule" => DIP_RULE_MIN_SIGMA, _ => ONE_SIGMA_GATE }
 }
@@ -3945,6 +3961,7 @@ async fn run_window(
     let mut wait_sig: Option<(Side, f64, i64)> = None;
     let mut wait_done = false;
     let mut forecast_done = false;
+    let mut no_loss_done = false;
     let mut rebuy_low: Option<f64> = None;
     let mut learn_p: Option<f64> = None;
     let mut strike_side: Option<i8> = None;
@@ -4609,7 +4626,7 @@ async fn run_window(
                         let held = {
                             let b = ctx.book.lock().await;
                             b.window_side(&ticker, true).map(str::to_string).map(|side| {
-                                let mine: Vec<&paper::Trade> = b.trades.iter().filter(|t| t.ticker == ticker && t.client_order_id.starts_with("sim-")).collect();
+                                let mine: Vec<&paper::Trade> = b.trades.iter().filter(|t| t.ticker == ticker && t.client_order_id.starts_with("sim-") && !t.client_order_id.starts_with("sim-noloss-")).collect();
                                 let first = mine.iter().filter(|t| t.side == side).min_by_key(|t| t.placed_ts).map_or(0.0, |t| t.price);
                                 (side, first, mine.len())
                             })
@@ -4680,6 +4697,18 @@ async fn run_window(
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+                    if NO_LOSS_ON && !no_loss_done && leg_on(ctx, true) {
+                        let (s5, s60) = { let v = ctx.vol.lock().unwrap(); (v.sigma_per_sec_over(now, 5, 3), v.sigma_per_sec(now)) };
+                        if let Some((side, price, z)) = s5.zip(s60).and_then(|(a, b)| no_loss_entry(spot, strike, rem, a, b, bid, ask)) {
+                            no_loss_done = true;
+                            let (balance, allowed) = sim_state(ctx).await;
+                            let note = format!("no loss | {:.0}s left | BTC {:+.0} from the strike, {:.2} sigmas ahead, ask {:.0}c | sim balance ${:.2}", rem, spot - strike, z, price * 100.0, balance);
+                            if allowed {
+                                let edge = models::Edge { side, price, cents: 0.0, p_yes: if side == Side::Yes { price } else { 1.0 - price } };
+                                sim_record(ctx, &ticker, strike, close_ts, spot, edge, LEARN_STAKE_DOLLARS.min(balance), "noloss", &note).await;
                             }
                         }
                     }
@@ -6942,6 +6971,20 @@ mod tests {
     fn discovery_is_fast_only_right_after_a_close() {
         let close = 1_797_894_000;
         assert_eq!([0, 14, 15, 59, 60, 899].map(|s| discovery_wait(close + s).as_millis()), [500, 500, 1000, 1000, 3000, 3000]);
+    }
+
+    #[test]
+    fn no_loss_buys_only_a_far_ahead_leader_at_80_to_97c() {
+        // sigma 0.00002 a root-second, 600 s left: one sigma is about $24.5 at 50,000.
+        let go = |spot: f64, secs: f64, bid: f64, ask: f64| no_loss_entry(spot, 50_000.0, secs, 0.00002, 0.00002, bid, ask);
+        let (side, price, z) = go(50_070.0, 600.0, 0.94, 0.95).unwrap();
+        assert!(side == Side::Yes && (price - 0.95).abs() < 1e-9 && z > 2.8);
+        let (side, price, _) = go(49_930.0, 600.0, 0.05, 0.06).unwrap();
+        assert!(side == Side::No && (price - 0.95).abs() < 1e-9);
+        assert!(go(50_050.0, 600.0, 0.94, 0.95).is_none(), "2.0 sigmas is not far enough");
+        assert!(go(50_070.0, 600.0, 0.97, 0.98).is_none() && go(50_070.0, 600.0, 0.78, 0.79).is_none(), "price outside 80-97c");
+        assert!(go(50_070.0, 299.0, 0.94, 0.95).is_none() && go(50_150.0, 841.0, 0.94, 0.95).is_none(), "outside 5 to 14 minutes left");
+        assert!(!REAL_RULES.contains(&"noloss"));
     }
 
     #[test]
