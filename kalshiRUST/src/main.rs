@@ -1221,13 +1221,13 @@ const DOUBLE_DOWN_MIN_PRICE: f64 = 0.05;
 /// Dec 22 02:17 UTC, after window 26DEC212115 (Analog NO at 40c with BTC $45 above the strike, then 7 Double Down NO buys down to 7c, about -$840):
 /// Double Down rebuys only while the close forecast still gives the side at least 25%.
 const DOUBLE_DOWN_FORECAST_MIN: f64 = 0.25;
-/// Dip rule (owner Dec 22 18:37 UTC): paper only. After the window's first paper buy, if the held side's price falls DIP_RULE_DROP or more under that
+/// Dip rule (owner Dec 22 18:37 UTC, thresholds set to 10c and 5c Dec 24 00:04 UTC): paper only. After the window's first paper buy, if the held side's price falls DIP_RULE_DROP or more under that
 /// buy and then recovers DIP_RULE_BOUNCE off its low, buy the side once more at the recovered price, 3 paper bets a window at most with the first.
 /// Replay (BTC quotes Dec 14-22, 557 windows, first buy proxied as the first 72-92c side with 4-14 min left): dip buys won 70% at 68c, +2.0c a contract
 /// before fees, against +1.9c for the proxy's first buys alone, so it adds no edge yet and is a paper trial. Not the older 70-75c rule "dip".
 const DIP_RULE_ON: bool = true;
-const DIP_RULE_DROP: f64 = 0.03;
-const DIP_RULE_BOUNCE: f64 = 0.01;
+const DIP_RULE_DROP: f64 = 0.10;
+const DIP_RULE_BOUNCE: f64 = 0.05;
 const DIP_RULE_MIN_SECS: f64 = 60.0;
 const DIP_RULE_MAX_PRICE: f64 = 0.95;
 const DIP_RULE_MAX_BETS: usize = 3;
@@ -6934,7 +6934,7 @@ mod tests {
         assert!(one_sigma_gate_blocks("learn", 0.9) && !one_sigma_gate_blocks("learn", 1.0) && one_sigma_gate_blocks("chart", -0.5));
         assert!(one_sigma_gate_blocks("fitted", 1.2) && !one_sigma_gate_blocks("fitted", 1.3) && !one_sigma_gate_blocks("learn", 1.0));
         assert!(one_sigma_gate_blocks("analog", 0.5) && !one_sigma_gate_blocks("analog", 1.2) && !one_sigma_gate_blocks("doubledown", 0.0) && one_sigma_gate_blocks("diprule", 0.5));
-        assert!(dip_rule_trigger(0.75, 0.70, 0.71) && !dip_rule_trigger(0.75, 0.73, 0.74) && !dip_rule_trigger(0.75, 0.70, 0.70) && !dip_rule_trigger(0.75, 0.70, 0.76) && !dip_rule_trigger(0.97, 0.90, 0.96));
+        assert!(dip_rule_trigger(0.80, 0.68, 0.73) && !dip_rule_trigger(0.80, 0.75, 0.80) && !dip_rule_trigger(0.80, 0.68, 0.70) && !dip_rule_trigger(0.80, 0.68, 0.81) && !dip_rule_trigger(0.99, 0.80, 0.96));
     }
 
     #[test]
