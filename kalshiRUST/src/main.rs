@@ -1838,7 +1838,8 @@ const LATE_LIVE: bool = false;
 /// Dec 19 21:05 UTC, the owner: "bet 30% of our max, each time for btc 15 min markets". The max is the whole usable balance
 /// (94%), so every real BTC bet is REAL_MAX_SHARE of that, sized fresh on each bet.
 /// Dec 24 01:14 UTC, owner: "make a 30% bet of our max amount in exchange 2 each time live": each real bet is REAL_MAX_SHARE of the max, not a flat $10.
-const LIVE_STAKE_DOLLARS: f64 = f64::INFINITY;
+/// Dec 24 18:56 UTC, owner: "bet 100 each time": every real bet is $100, or 94% of the balance when that is less.
+const LIVE_STAKE_DOLLARS: f64 = 100.0;
 const LIVE_FEE_ROOM: f64 = 0.94;
 
 fn live_flat_stake(balance: f64) -> f64 {
@@ -1866,7 +1867,7 @@ fn min_cushion_z(tag: &str) -> f64 {
 /// Dec 16 02:12 UTC, the owner: "Bet 20% of the maximum each time". 0.5 became 0.2.
 /// 06:48 UTC, the owner: "restart the bot and do max bets". 0.2 became 1.0: the whole max stake (94% of the balance).
 /// Dec 19 21:05 UTC, the owner: "bet 30% of our max". 1.0 became 0.3, applied inside live_flat_stake so every rule uses it.
-const REAL_MAX_SHARE: f64 = 0.3;
+const REAL_MAX_SHARE: f64 = 1.0;
 
 /// Dec 24 17:24 UTC, owner: "I don't want the first real loss to drop bets to 10%, keep it at 30%". Real bets are flat
 /// REAL_MAX_SHARE of the balance, before and after losses; this replaces the Dec 24 02:03 UTC switch to quarter Kelly after
@@ -7118,14 +7119,15 @@ mod tests {
         let ts = 1_798_140_000;
         for trades in [vec![], vec![mk(ts, 5.0)], vec![mk(ts, -9.0)], vec![mk(ts, -9.0), mk(ts + 900, -9.0)]] {
             let d = real_stake(&trades, "forecast", 100.0, 0.9, 0.79);
-            assert!((d - live_flat_stake(100.0)).abs() < 1e-9 && (d - 28.2).abs() < 1e-9, "{}", d);
+            assert!((d - live_flat_stake(100.0)).abs() < 1e-9 && (d - 94.0).abs() < 1e-9, "{}", d);
         }
     }
 
     #[test]
-    fn every_real_order_is_thirty_percent_of_the_balance_less_fee_room() {
-        assert!((live_flat_stake(250.0) - 250.0 * 0.94 * 0.3).abs() < 1e-9);
-        assert!((live_flat_stake(10.0) - 2.82).abs() < 1e-9);
+    fn every_real_order_is_one_hundred_dollars_or_the_balance_less_fee_room() {
+        assert!((live_flat_stake(250.0) - 100.0).abs() < 1e-9);
+        assert!((live_flat_stake(118.0) - 100.0).abs() < 1e-9);
+        assert!((live_flat_stake(10.0) - 9.4).abs() < 1e-9);
         assert!(live_flat_stake(-1.0).abs() < 1e-9);
     }
 
