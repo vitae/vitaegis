@@ -1547,3 +1547,4 @@ outputs, change included), mp_big_n / mp_big_btc (transactions of 100+ BTC) and 
 (migration 20261224012000). No rule reads it. Test after 7 days: residual correlation of 1-5 minute mp_* sums with the outcome
 beyond Kalshi's price, earlier vs later half. Transfers into exchanges cannot be told from other large transfers without
 address labels, so this is a slow, weak signal by design.
+- Dec 24 01:19 UTC, owner: "all of the rules that won recently on paper ... i want those same results live": Forecast added to REAL_RULES (real path built beside its paper bet: same sim_record filters, real_gate_ok 1.0-sigma gate, fail closed, 30% of balance stake, one-side window lock). Paper Forecast since Dec 22 03:45 UTC: 23 of 24, +$524. Analog and Learn stay paper. Needs go-live.
