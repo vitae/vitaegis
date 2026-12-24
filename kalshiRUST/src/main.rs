@@ -362,7 +362,7 @@ const LEARN_LIVE_TRIES: u32 = 3;
 /// 36 of 46 (+21% on stake), buy 2 2 of 3, gap 6 of 8 (+32%); gap lost $959 on Dec 9 before it was cut to one buy a window.
 /// Dec 13 03:44 UTC, the owner: "whenever a paper bet is made, make a live bet at the same time": all three buys. On from
 /// the 04:15 UTC restart (owner 03:52: "leave late and hermes on paper, never live", "restart the bot").
-const LEARN_LIVE_MAX_BUYS: u32 = 3;
+const LEARN_LIVE_MAX_BUYS: u32 = 1;
 const GAP_LIVE: bool = true;
 /// Dec 15 01:36 UTC, the owner: "let's only keep the learning model, remove gap, and remove sure... our goal is to make small
 /// guaranteed profits over time while minimizing losses". Every real-money BTC 15-minute order goes through enter(), which
@@ -373,7 +373,7 @@ const GAP_LIVE: bool = true;
 /// buy a window 81%, repeat buys 33 of 33); chart under 65c 56 of 73 (+28%), 65c and up lost. Both added, chart capped at
 /// CHART_REAL_MAX_PRICE.
 /// Dec 21 20:40 UTC, owner: "remove any rule that isn't profitable": sharp rise and late leave real money (see SIM_DROPPED_RULES).
-const REAL_RULES: &[&str] = &["fitted", "forecast"];
+const REAL_RULES: &[&str] = &["fitted", "forecast", "learn", "analog"];
 /// Dec 16 23:19 UTC, the owner: "Fitted and chart should be live and real money", after a review of the rules since Dec 12
 /// (research: fitted 87 buys 93% +30% of the stake, chart 74 buys 84% +23%). Every chart and fitted paper signal now also
 /// goes to real money: chart's real cap went from 64c to CHART_MAX_PRICE and fitted's 55c-64c real skip is off
@@ -1766,8 +1766,8 @@ const LATE_LIVE: bool = false;
 /// Dec 19 18:53 UTC, the owner: "set our bets to $20". BTC 10 became 20 (combos and paper unchanged until the owner says).
 /// Dec 19 21:05 UTC, the owner: "bet 30% of our max, each time for btc 15 min markets". The max is the whole usable balance
 /// (94%), so every real BTC bet is REAL_MAX_SHARE of that, sized fresh on each bet.
-/// Dec 24 00:09 UTC, owner: "make only the best winning rules live and we are betting live at $10 now": real money is Fitted only, flat $10 (capped at 94% of the balance).
-const LIVE_STAKE_DOLLARS: f64 = 10.0;
+/// Dec 24 01:14 UTC, owner: "make a 30% bet of our max amount in exchange 2 each time live": each real bet is REAL_MAX_SHARE of the max, not a flat $10.
+const LIVE_STAKE_DOLLARS: f64 = f64::INFINITY;
 const LIVE_FEE_ROOM: f64 = 0.94;
 
 fn live_flat_stake(balance: f64) -> f64 {
@@ -1796,7 +1796,7 @@ fn min_cushion_z(tag: &str) -> f64 {
 /// Dec 16 02:12 UTC, the owner: "Bet 20% of the maximum each time". 0.5 became 0.2.
 /// 06:48 UTC, the owner: "restart the bot and do max bets". 0.2 became 1.0: the whole max stake (94% of the balance).
 /// Dec 19 21:05 UTC, the owner: "bet 30% of our max". 1.0 became 0.3, applied inside live_flat_stake so every rule uses it.
-const REAL_MAX_SHARE: f64 = 1.0;
+const REAL_MAX_SHARE: f64 = 0.3;
 
 fn real_stake(trades: &[paper::Trade], tag: &str, balance: f64, p_side: f64, price: f64) -> f64 {
     match env::var("REAL_SIZING").as_deref() {
@@ -4557,7 +4557,17 @@ async fn run_window(
                                     let p_side = match edge.side { Side::Yes => edge.p_yes, Side::No => 1.0 - edge.p_yes };
                                     let note = format!("analog matcher | {:.0}s left | {:.0}% of similar past moments against an ask of {:.0}c | BTC {:+.0} from the strike | sim balance ${:.2}", rem, p_side * 100.0, edge.price * 100.0, spot - strike, balance);
                                     if allowed {
-                                        sim_record(ctx, &ticker, strike, close_ts, spot, edge, LEARN_STAKE_DOLLARS.min(balance), "analog", &note).await;
+                                        if sim_record(ctx, &ticker, strike, close_ts, spot, edge, LEARN_STAKE_DOLLARS.min(balance), "analog", &note).await
+                                            && leg_on(ctx, false) && window_side.map_or(true, |w| w == edge.side.as_str()) && real_gate_ok(ctx, "analog", spot, strike, rem, edge.side) {
+                                            let real_ok = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
+                                            let real = live_flat_stake(*ctx.balance.lock().unwrap());
+                                            if real_ok && (real / edge.price).floor() >= 1.0 {
+                                                let rnote = format!("{} | real", note.split(" | sim balance").next().unwrap_or(&note));
+                                                if enter(ctx, &ticker, strike, close_ts, spot, edge.p_yes, edge.p_yes, 0.0, edge, real, "BTC 15 min (analog)", "analog", &rnote).await {
+                                                    window_side = Some(edge.side.as_str());
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -4700,9 +4710,9 @@ async fn run_window(
                         if let Some(edge) = learn_entry(p, bid, ask).filter(|e| learn_far(eval_spot, strike, learn_z) && e.price >= LEARN_PAPER_MIN_PRICE - 1e-9).filter(|e| learn_live_buys == 0 || (held == Some(e.side.as_str()) && learn_net_edge(p, e) >= learn_live_best + LEARN_REBUY_STEP - 1e-9)) {
                             let net = learn_net_edge(p, &edge);
                             let balance = *ctx.balance.lock().unwrap();
-                            let dollars = live_stake(LEARN_LIVE_STAKE_DOLLARS.min(mode.max_order_dollars), true, ctx.stake_fraction, balance);
+                            let dollars = live_flat_stake(balance);
                             let allowed = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
-                            if (dollars / edge.price).floor() >= 1.0 && allowed {
+                            if (dollars / edge.price).floor() >= 1.0 && allowed && real_gate_ok(ctx, "learn", spot, strike, rem, edge.side) {
                                 let p_side = match edge.side { Side::Yes => p, Side::No => 1.0 - p };
                                 let note = format!("learning model buy {} | {:.0}s left | model {:.0}% against an ask of {:.0}c (market mid {:.0}c), {:.1}c over ask and fee | BTC {:+.0} from the strike | strike crossed {} times",
                                     learn_live_buys + 1, rem, p_side * 100.0, edge.price * 100.0, (bid + ask) / 2.0 * 100.0, net * 100.0, spot - strike, strike_crosses);
@@ -6925,9 +6935,9 @@ mod tests {
     }
 
     #[test]
-    fn every_real_order_is_a_flat_ten_dollars_capped_at_the_balance_less_fee_room() {
-        assert!((live_flat_stake(250.0) - 10.0).abs() < 1e-9);
-        assert!((live_flat_stake(10.0) - 9.4).abs() < 1e-9);
+    fn every_real_order_is_thirty_percent_of_the_balance_less_fee_room() {
+        assert!((live_flat_stake(250.0) - 250.0 * 0.94 * 0.3).abs() < 1e-9);
+        assert!((live_flat_stake(10.0) - 2.82).abs() < 1e-9);
         assert!(live_flat_stake(-1.0).abs() < 1e-9);
     }
 
@@ -7014,7 +7024,7 @@ mod tests {
 
     #[test]
     fn only_the_learning_model_trades_real_money() {
-        assert_eq!(REAL_RULES, &["fitted", "forecast"]);
+        assert_eq!(REAL_RULES, &["fitted", "forecast", "learn", "analog"]);
     }
 
     #[test]
