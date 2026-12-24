@@ -41,3 +41,6 @@ every level. Read ../../STRATEGY.md for the whole record before testing anything
   BTC chart regime from candles.csv) and answer with findings and at most 2 skips. A skip goes to `skip.js` only when both models
   propose the same rule on the same fields (the tighter threshold is used) and it still has to pass the day-split gate. Paper only.
   Needs ANTHROPIC_API_KEY and GEMINI_API_KEY on the Hermes box; `node panel.js --dry` writes `panel/<stamp>.md` and submits nothing.
+
+## After-every-loss review (Dec 24)
+- `postmortem.js`: cron every 10 minutes on the Hermes box. For each new losing bot trade (real or paper) it builds the chart at entry, the 25 closest earlier trades of the same rule and side, and the other trades in that window, asks Claude for the cause and one change, saves it to `postmortem/postmortems.jsonl`, and posts the newest 6 to the HUD's Hermes section. Suggestions only; nothing here changes the bot. `--dry` prints the briefing.
