@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Calm from './Calm';
 import WinGauge from './WinGauge';
+import type { GaugeNow } from '@/lib/kalshirust-gauge';
 import OtherPaper from './OtherPaper';
 import Combos from './Combos';
 import Nfl from './Nfl';
@@ -141,15 +142,18 @@ export default function Hud() {
   }, []);
 
   useEffect(() => {
-    const tick = window.setInterval(() => {
+    let timer: number | undefined;
+    const beat = () => {
       setNow(Date.now());
       const quote = liveQuote()?.quote ?? null;
       setData((d) => (d ? withLiveQuote(d, quote) : d));
-    }, 1000);
+      timer = window.setTimeout(beat, 1000 - (Date.now() % 1000) + 5);
+    };
+    beat();
     const onVisible = () => document.visibilityState === 'visible' && void load();
     document.addEventListener('visibilitychange', onVisible);
     return () => {
-      window.clearInterval(tick);
+      window.clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [load]);
@@ -326,7 +330,7 @@ export default function Hud() {
               title="Win gauge"
               note="The sigma score is how far BTC is past the strike for the leading side, in sigmas of the move still to come. The chance is how often a leader that far ahead with that much time left went on to win over 1,306 windows (Dec 10 to 24); the multiplier is wins per loss at that chance, 10x at most. Volatility is BTC's last 5 minutes against its last hour: calm under 0.8, choppy from 1.25. The win-streak zone is 2 or more Forecast paper wins in a row in a calm market: in the replay, bets placed there won 70 of 77, against 27 of 37 with under two wins behind them. It describes the market only: no rule or stake reads it."
             >
-              <WinGauge />
+              <WinGauge live={(status as { gauge?: GaugeNow } | null)?.gauge ?? null} />
             </Section>
 
             <Section
@@ -846,7 +850,7 @@ function NowPanel({
     );
   }
   const closeMs = status.close_time ? Date.parse(status.close_time) : null;
-  const left = closeMs != null ? Math.max(0, Math.round((closeMs - now) / 1000)) : null;
+  const left = closeMs != null ? Math.max(0, Math.ceil((closeMs - now) / 1000)) : null;
   const into = left != null ? Math.min(WINDOW_SECS, WINDOW_SECS - left) : null;
   const gap = gapRead(status);
   const diff = status.spot != null && status.strike != null ? status.spot - status.strike : null;

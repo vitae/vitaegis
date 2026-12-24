@@ -537,7 +537,7 @@ export default function LiveChart({
   const ghost = pendingProj ?? nextProj;
   const ghostMid = ghost?.mid ?? null;
   const up = gap == null ? null : gap >= 0;
-  const left = Math.max(0, Math.round((windowClose - now) / 1000));
+  const left = Math.max(0, Math.ceil((windowClose - now) / 1000));
   const upCents = book?.yesAsk ?? liveStatus?.yes_ask_cents ?? null;
   const downCents =
     book?.noAsk ?? (liveStatus?.yes_bid_cents == null ? null : 100 - liveStatus.yes_bid_cents);

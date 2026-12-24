@@ -92,7 +92,7 @@ function Dial({ now }: { now: GaugeNow }) {
   );
 }
 
-export default function WinGauge() {
+export default function WinGauge({ live = null }: { live?: GaugeNow | null }) {
   const [data, setData] = useState<GaugeData | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -122,7 +122,7 @@ export default function WinGauge() {
 
   if (error) return <p className="text-sm text-vitae-red">{error}</p>;
   if (!data) return <p className="text-sm text-white/60">Loading…</p>;
-  const now = data.now;
+  const now = live ?? data.now;
 
   return (
     <div className="space-y-4">
