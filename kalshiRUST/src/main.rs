@@ -233,7 +233,7 @@ fn real_gate_ok(ctx: &Ctx, rule: &str, spot: f64, strike: f64, secs_left: f64, s
     ok
 }
 fn one_sigma_gate_blocks(rule: &str, z: f64) -> bool {
-    matches!(rule, "learn" | "learn wait" | "fitted" | "forecast" | "final" | "chart" | "analog" | "diprule") && z < if rule == "fitted" { FITTED_GATE } else { ONE_SIGMA_GATE }
+    matches!(rule, "learn" | "learn wait" | "fitted" | "forecast" | "final" | "chart" | "analog" | "diprule") && z < match rule { "fitted" => FITTED_GATE, "diprule" => DIP_RULE_MIN_SIGMA, _ => ONE_SIGMA_GATE }
 }
 fn forecast_veto(sim_rule: &str, p_side: Option<f64>) -> bool {
     let floor = if sim_rule == "doubledown" { DOUBLE_DOWN_FORECAST_MIN } else { FORECAST_VETO_MIN };
@@ -1240,6 +1240,9 @@ const DIP_RULE_BOUNCE: f64 = 0.05;
 const DIP_RULE_MIN_SECS: f64 = 60.0;
 const DIP_RULE_MAX_PRICE: f64 = 0.95;
 const DIP_RULE_MAX_BETS: usize = 3;
+/// Dec 24 owner: only mostly-sure trades. Dip buys (10c/5c, Dec 16-24, 514) with BTC 0.30+ sigmas ahead of the strike: 220 buys, 69% won, +2.7c a contract before fees,
+/// positive in both halves; the 1.0 gate would block about 99% of them, so this rule has its own line.
+const DIP_RULE_MIN_SIGMA: f64 = 0.30;
 fn dip_rule_trigger(first_buy: f64, low: f64, price: f64) -> bool {
     first_buy - low >= DIP_RULE_DROP - 1e-9 && price >= low + DIP_RULE_BOUNCE - 1e-9 && price <= DIP_RULE_MAX_PRICE + 1e-9 && price < first_buy
 }
@@ -6943,7 +6946,7 @@ mod tests {
         assert!(z > 0.0 && (side_sigmas_ahead(45_100.0, 45_000.0, 300.0, 5e-5, 5e-5, Side::No).unwrap() + z).abs() < 1e-9);
         assert!(one_sigma_gate_blocks("learn", 0.9) && !one_sigma_gate_blocks("learn", 1.0) && one_sigma_gate_blocks("chart", -0.5));
         assert!(one_sigma_gate_blocks("fitted", 1.2) && !one_sigma_gate_blocks("fitted", 1.3) && !one_sigma_gate_blocks("learn", 1.0));
-        assert!(one_sigma_gate_blocks("analog", 0.5) && !one_sigma_gate_blocks("analog", 1.2) && !one_sigma_gate_blocks("doubledown", 0.0) && one_sigma_gate_blocks("diprule", 0.5));
+        assert!(one_sigma_gate_blocks("analog", 0.5) && !one_sigma_gate_blocks("analog", 1.2) && !one_sigma_gate_blocks("doubledown", 0.0) && one_sigma_gate_blocks("diprule", 0.2) && !one_sigma_gate_blocks("diprule", 0.5));
         assert!(dip_rule_trigger(0.80, 0.68, 0.73) && !dip_rule_trigger(0.80, 0.75, 0.80) && !dip_rule_trigger(0.80, 0.68, 0.70) && !dip_rule_trigger(0.80, 0.68, 0.81) && !dip_rule_trigger(0.99, 0.80, 0.96));
     }
 
