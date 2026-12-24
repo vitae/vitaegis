@@ -545,6 +545,8 @@ const HERMES_LIVE: bool = true;
 /// percentage". Hermes won 18% on the paper account (11 buys, -$110) and 19% of 138 research buys (-$259) since Dec 9, so its
 /// real-money leg is off; the paper account keeps trading it.
 const HERMES_REAL: bool = false;
+/// Dec 24 02:24 UTC, owner: "remove the hermes rule completely and restart". Hermes's rule won 12 of 106 (11%, -$364) on research buys since Dec 21.
+const HERMES_ON: bool = false;
 /// Dec 7 study of the comeback's entries over 1,686 windows (train, test and the last 7 days agree on each point).
 /// Asks of 30c to 49c lost on both halves (-$8 then -$82) and are out of both comeback rules: the same money on a
 /// third fewer trades. BTC in the top fifth of its 60-minute range against the trade lost on both halves (-$50, -$38)
@@ -4324,7 +4326,7 @@ async fn run_window(
         }
 
         // ---- Hermes's paper rule: the comeback with the constants its research last got past the gates ---
-        if let Some(t) = hermes.as_ref() {
+        if let Some(t) = hermes.as_ref().filter(|_| HERMES_ON) {
             if rem >= t.min_secs && rem <= t.max_secs && !t.quiet_hours.contains(&comeback_hour) && hermes_last.map_or(true, |x| now - x >= COMEBACK_REPEAT_SECS) {
                 let (sigma, turn, sigma60, range60, range15, streak) = { let v = ctx.vol.lock().unwrap(); (v.sigma_per_sec_over(now, COMEBACK_VOL_MINUTES, COMEBACK_MIN_RETURNS), v.momentum(COMEBACK_TURN_SECS), v.sigma_per_sec_over(now, COMEBACK_RANGE_MINUTES, COMEBACK_RANGE_MIN_CLOSES), v.range_over(now, COMEBACK_RANGE_MINUTES, COMEBACK_RANGE_MIN_CLOSES), v.range_over(now, COMEBACK_EXHAUST_RANGE_MINUTES, COMEBACK_EXHAUST_MIN_CLOSES), v.streak(now)) };
                 let entry = yes_bid.zip(yes_ask).zip(sigma).zip(turn).and_then(|(((bid, ask), s), m)| {
