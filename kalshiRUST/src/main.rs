@@ -223,6 +223,15 @@ fn side_sigmas_ahead(spot: f64, strike: f64, secs_left: f64, sigma_short: f64, s
         match side { Side::Yes => z, Side::No => -z }
     })
 }
+fn real_gate_ok(ctx: &Ctx, rule: &str, spot: f64, strike: f64, secs_left: f64, side: Side) -> bool {
+    let now_ts = chrono::Utc::now().timestamp();
+    let (s5, s60) = { let v = ctx.vol.lock().unwrap(); (v.sigma_per_sec_over(now_ts, 5, 3), v.sigma_per_sec(now_ts)) };
+    let ok = s5.zip(s60).and_then(|(a, b)| side_sigmas_ahead(spot, strike, secs_left, a, b, side)).map_or(false, |z| !one_sigma_gate_blocks(rule, z));
+    if !ok {
+        println!("[LIVE] {} real bet skipped: the side is not {:.2}+ sigmas ahead of the strike (or volatility is not measured yet)", rule, if rule == "fitted" { FITTED_GATE } else { ONE_SIGMA_GATE });
+    }
+    ok
+}
 fn one_sigma_gate_blocks(rule: &str, z: f64) -> bool {
     matches!(rule, "learn" | "learn wait" | "fitted" | "forecast" | "final" | "chart" | "analog" | "diprule") && z < if rule == "fitted" { FITTED_GATE } else { ONE_SIGMA_GATE }
 }
@@ -364,7 +373,7 @@ const GAP_LIVE: bool = true;
 /// buy a window 81%, repeat buys 33 of 33); chart under 65c 56 of 73 (+28%), 65c and up lost. Both added, chart capped at
 /// CHART_REAL_MAX_PRICE.
 /// Dec 21 20:40 UTC, owner: "remove any rule that isn't profitable": sharp rise and late leave real money (see SIM_DROPPED_RULES).
-const REAL_RULES: &[&str] = &["learn", "fitted", "chart"];
+const REAL_RULES: &[&str] = &["fitted"];
 /// Dec 16 23:19 UTC, the owner: "Fitted and chart should be live and real money", after a review of the rules since Dec 12
 /// (research: fitted 87 buys 93% +30% of the stake, chart 74 buys 84% +23%). Every chart and fitted paper signal now also
 /// goes to real money: chart's real cap went from 64c to CHART_MAX_PRICE and fitted's 55c-64c real skip is off
@@ -1754,7 +1763,8 @@ const LATE_LIVE: bool = false;
 /// Dec 19 18:53 UTC, the owner: "set our bets to $20". BTC 10 became 20 (combos and paper unchanged until the owner says).
 /// Dec 19 21:05 UTC, the owner: "bet 30% of our max, each time for btc 15 min markets". The max is the whole usable balance
 /// (94%), so every real BTC bet is REAL_MAX_SHARE of that, sized fresh on each bet.
-const LIVE_STAKE_DOLLARS: f64 = f64::INFINITY;
+/// Dec 24 00:09 UTC, owner: "make only the best winning rules live and we are betting live at $10 now": real money is Fitted only, flat $10 (capped at 94% of the balance).
+const LIVE_STAKE_DOLLARS: f64 = 10.0;
 const LIVE_FEE_ROOM: f64 = 0.94;
 
 fn live_flat_stake(balance: f64) -> f64 {
@@ -1783,7 +1793,7 @@ fn min_cushion_z(tag: &str) -> f64 {
 /// Dec 16 02:12 UTC, the owner: "Bet 20% of the maximum each time". 0.5 became 0.2.
 /// 06:48 UTC, the owner: "restart the bot and do max bets". 0.2 became 1.0: the whole max stake (94% of the balance).
 /// Dec 19 21:05 UTC, the owner: "bet 30% of our max". 1.0 became 0.3, applied inside live_flat_stake so every rule uses it.
-const REAL_MAX_SHARE: f64 = 0.3;
+const REAL_MAX_SHARE: f64 = 1.0;
 
 fn real_stake(trades: &[paper::Trade], tag: &str, balance: f64, p_side: f64, price: f64) -> f64 {
     match env::var("REAL_SIZING").as_deref() {
@@ -4393,7 +4403,7 @@ async fn run_window(
                             let sim_note = format!("fitted | {:.0}s left | bought at {:.0}c | fitted chance {:.0}% | edge {:+.1}c after 1c and the fee | BTC {:+.3}% from the strike | entry {} this window", rem, price * 100.0, p_side * 100.0, edge, (spot / strike - 1.0) * 100.0, st.2);
                             sim_record(ctx, &ticker, strike, close_ts, spot, sim_edge, SIM_STAKE_DOLLARS, "fitted", &sim_note).await;
                         }
-                        if !fitted_mid_skip(price) && leg_on(ctx, false) && window_side.map_or(true, |w| w == side.as_str()) {
+                        if !fitted_mid_skip(price) && leg_on(ctx, false) && window_side.map_or(true, |w| w == side.as_str()) && real_gate_ok(ctx, "fitted", spot, strike, rem, side) {
                             let real_ok = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
                             let real = live_flat_stake(*ctx.balance.lock().unwrap());
                             if real_ok && (real / price).floor() >= 1.0 {
@@ -6991,7 +7001,7 @@ mod tests {
 
     #[test]
     fn only_the_learning_model_trades_real_money() {
-        assert_eq!(REAL_RULES, &["learn", "fitted", "chart"]);
+        assert_eq!(REAL_RULES, &["fitted"]);
     }
 
     #[test]
