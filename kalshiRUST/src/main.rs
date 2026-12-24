@@ -206,6 +206,18 @@ const FORECAST_MIN_SECS_LEFT: f64 = 405.0;
 /// Replay Dec 10-24 (1,306 windows, $100 a bet, fees in): 208-39 +$2,017 against 125-24 +$1,051, better in Dec 10-15, Dec 16-21 and after.
 const FORECAST_MAX_SECS_LEFT: f64 = 840.0;
 const FORECAST_MAX_CROSSES: u32 = 3;
+/// Dec 24 18:32 UTC, owner "Yes" to a second Forecast bet, paper and real: the same side once more when, FORECAST_REBUY_GAP_SECS or
+/// more after the first, Forecast still signals it with BTC 1.0+ sigmas ahead (1.0 in RISK too) at 79c or less. Replay Dec 10-24,
+/// $100 a bet, fees in: 238-41 +$2,612 against 208-39 +$2,017; the 32 second bets won 30 (+$210 / +$313 / +$79 by period). Small sample.
+const FORECAST_MAX_BUYS: u32 = 2;
+const FORECAST_REBUY_GAP_SECS: i64 = 120;
+fn forecast_buy_due(buys: u32, first_side: Option<Side>, side: Side, secs_since_last: i64, sigmas_ahead: Option<f64>) -> bool {
+    match buys {
+        0 => true,
+        n if n < FORECAST_MAX_BUYS => first_side == Some(side) && secs_since_last >= FORECAST_REBUY_GAP_SECS && sigmas_ahead.map_or(false, |z| z >= ONE_SIGMA_GATE),
+        _ => false,
+    }
+}
 /// Dec 21 20:36 UTC, owner: "don't select up when it is an obvious down". Every paper rule except forecast and final skips a
 /// buy whose side the whole-window forecast gives under this chance of finishing right. Replay Dec 10-21 (constant volatility
 /// approximation): 94 paper bets sat under 35% and 25 won (27%), about their price, so this removes bets that were priced fairly; it
@@ -447,7 +459,7 @@ const FITTED_REAL_MAX_BUYS: usize = 2;
 fn real_slot_open(held_ids: &[String], tag: &str) -> bool {
     let prefix = format!("{}-", tag);
     let own = held_ids.iter().filter(|id| id.starts_with(&prefix)).count();
-    let cap = if tag == "fitted" { FITTED_REAL_MAX_BUYS } else { REAL_MAX_BETS_PER_WINDOW };
+    let cap = match tag { "fitted" => FITTED_REAL_MAX_BUYS, "forecast" => FORECAST_MAX_BUYS as usize, _ => REAL_MAX_BETS_PER_WINDOW };
     own < cap
 }
 /// Dec 15 (owner: "can we increase that percentage of wins while maintaining optimal profit?"): fitted's real leg skips
@@ -3994,7 +4006,9 @@ async fn run_window(
     let mut rebuy_done = false;
     let mut wait_sig: Option<(Side, f64, i64)> = None;
     let mut wait_done = false;
-    let mut forecast_done = false;
+    let mut forecast_buys = 0u32;
+    let mut forecast_last = 0i64;
+    let mut forecast_side: Option<Side> = None;
     let mut no_loss_done = false;
     let mut rebuy_low: Option<f64> = None;
     let mut learn_p: Option<f64> = None;
@@ -4708,16 +4722,18 @@ async fn run_window(
                             }
                         }
                     }
-                    if FORECAST_ON && !forecast_done && strike_crosses < FORECAST_MAX_CROSSES && leg_on(ctx, true) && (FORECAST_MIN_SECS_LEFT..=FORECAST_MAX_SECS_LEFT).contains(&rem) {
+                    if FORECAST_ON && forecast_buys < FORECAST_MAX_BUYS && strike_crosses < FORECAST_MAX_CROSSES && leg_on(ctx, true) && (FORECAST_MIN_SECS_LEFT..=FORECAST_MAX_SECS_LEFT).contains(&rem) {
                         let (s5, s60) = { let v = ctx.vol.lock().unwrap(); (v.sigma_per_sec_over(now, 5, 3), v.sigma_per_sec(now)) };
                         if let (Some(s5), Some(s60)) = (s5, s60) {
                             if let Some(pf) = forecast_p_up(spot, strike, rem, s5, s60) {
-                                if let Some(edge) = learn_entry(pf, bid, ask) {
+                                if let Some(edge) = learn_entry(pf, bid, ask).filter(|e| forecast_buy_due(forecast_buys, forecast_side, e.side, now - forecast_last, side_sigmas_ahead(spot, strike, rem, s5, s60, e.side))) {
                                     let (balance, allowed) = sim_state(ctx).await;
                                     let note = format!("forecast | {:.0}s left | BTC {:+.0} from the strike, close forecast {:.0}% up against an ask of {:.0}c | volatility {:.2}/{:.2} per sqrt-second x {:.1} | sim balance ${:.2}",
                                         rem, spot - strike, pf * 100.0, edge.price * 100.0, s5 * spot, s60 * spot, FORECAST_VOL_SCALE, balance);
                                     if allowed && sim_record(ctx, &ticker, strike, close_ts, spot, edge, LEARN_STAKE_DOLLARS.min(balance), "forecast", &note).await {
-                                        forecast_done = true;
+                                        forecast_buys += 1;
+                                        forecast_last = now;
+                                        forecast_side = Some(edge.side);
                                         if leg_on(ctx, false) && window_side.map_or(true, |w| w == edge.side.as_str()) && real_gate_ok(ctx, "forecast", spot, strike, rem, edge.side) {
                                             let real_ok = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
                                             let real = live_flat_stake(*ctx.balance.lock().unwrap());
@@ -7014,6 +7030,18 @@ mod tests {
     fn discovery_is_fast_only_right_after_a_close() {
         let close = 1_797_894_000;
         assert_eq!([0, 14, 15, 59, 60, 899].map(|s| discovery_wait(close + s).as_millis()), [500, 500, 1000, 1000, 3000, 3000]);
+    }
+
+    #[test]
+    fn forecast_takes_one_more_bet_on_the_same_side_after_two_minutes() {
+        assert!(forecast_buy_due(0, None, Side::Yes, 0, None));
+        assert!(forecast_buy_due(1, Some(Side::Yes), Side::Yes, 120, Some(1.0)));
+        assert!(!forecast_buy_due(1, Some(Side::Yes), Side::Yes, 119, Some(1.5)), "too soon");
+        assert!(!forecast_buy_due(1, Some(Side::Yes), Side::No, 300, Some(1.5)), "other side");
+        assert!(!forecast_buy_due(1, Some(Side::Yes), Side::Yes, 300, Some(0.95)) && !forecast_buy_due(1, Some(Side::Yes), Side::Yes, 300, None), "needs 1.0 sigma, RISK or not");
+        assert!(!forecast_buy_due(2, Some(Side::Yes), Side::Yes, 300, Some(2.0)));
+        let one = vec!["forecast-T-1".to_string()];
+        assert!(real_slot_open(&one, "forecast") && !real_slot_open(&[one.clone(), vec!["forecast-T-2".to_string()]].concat(), "forecast") && !real_slot_open(&["chart-T-1".to_string()], "chart"));
     }
 
     #[test]
