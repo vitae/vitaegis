@@ -202,7 +202,10 @@ fn learn_paper_dist_ok(spot: f64, strike: f64) -> bool {
 const FORECAST_ON: bool = true;
 const FORECAST_VOL_SCALE: f64 = 0.8;
 const FORECAST_MIN_SECS_LEFT: f64 = 405.0;
-const FORECAST_MAX_SECS_LEFT: f64 = 615.0;
+/// Dec 24 17:20 UTC, owner: Forecast buys from 14 minutes left (was 615 s) and after up to 2 strike crosses (was 1), paper and real.
+/// Replay Dec 10-24 (1,306 windows, $100 a bet, fees in): 208-39 +$2,017 against 125-24 +$1,051, better in Dec 10-15, Dec 16-21 and after.
+const FORECAST_MAX_SECS_LEFT: f64 = 840.0;
+const FORECAST_MAX_CROSSES: u32 = 3;
 /// Dec 21 20:36 UTC, owner: "don't select up when it is an obvious down". Every paper rule except forecast and final skips a
 /// buy whose side the whole-window forecast gives under this chance of finishing right. Replay Dec 10-21 (constant volatility
 /// approximation): 94 paper bets sat under 35% and 25 won (27%), about their price, so this removes bets that were priced fairly; it
@@ -4662,7 +4665,7 @@ async fn run_window(
                             }
                         }
                     }
-                    if FORECAST_ON && !forecast_done && strike_crosses < CHOPPY_MAX_CROSSES && leg_on(ctx, true) && (FORECAST_MIN_SECS_LEFT..=FORECAST_MAX_SECS_LEFT).contains(&rem) {
+                    if FORECAST_ON && !forecast_done && strike_crosses < FORECAST_MAX_CROSSES && leg_on(ctx, true) && (FORECAST_MIN_SECS_LEFT..=FORECAST_MAX_SECS_LEFT).contains(&rem) {
                         let (s5, s60) = { let v = ctx.vol.lock().unwrap(); (v.sigma_per_sec_over(now, 5, 3), v.sigma_per_sec(now)) };
                         if let (Some(s5), Some(s60)) = (s5, s60) {
                             if let Some(pf) = forecast_p_up(spot, strike, rem, s5, s60) {
