@@ -1766,8 +1766,8 @@ const LATE_LIVE: bool = false;
 /// Dec 19 18:53 UTC, the owner: "set our bets to $20". BTC 10 became 20 (combos and paper unchanged until the owner says).
 /// Dec 19 21:05 UTC, the owner: "bet 30% of our max, each time for btc 15 min markets". The max is the whole usable balance
 /// (94%), so every real BTC bet is REAL_MAX_SHARE of that, sized fresh on each bet.
-/// Dec 24 00:09 UTC, owner: "make only the best winning rules live and we are betting live at $10 now": real money is Fitted only, flat $10 (capped at 94% of the balance).
-const LIVE_STAKE_DOLLARS: f64 = 10.0;
+/// Dec 24 00:09 UTC, owner: "make only the best winning rules live": real money is Fitted only. Dec 24 01:14 UTC, owner: "make a 30% bet of our max amount in exchange 2 each time live": each real bet is REAL_MAX_SHARE of the max, not a flat $10.
+const LIVE_STAKE_DOLLARS: f64 = f64::INFINITY;
 const LIVE_FEE_ROOM: f64 = 0.94;
 
 fn live_flat_stake(balance: f64) -> f64 {
@@ -1796,7 +1796,7 @@ fn min_cushion_z(tag: &str) -> f64 {
 /// Dec 16 02:12 UTC, the owner: "Bet 20% of the maximum each time". 0.5 became 0.2.
 /// 06:48 UTC, the owner: "restart the bot and do max bets". 0.2 became 1.0: the whole max stake (94% of the balance).
 /// Dec 19 21:05 UTC, the owner: "bet 30% of our max". 1.0 became 0.3, applied inside live_flat_stake so every rule uses it.
-const REAL_MAX_SHARE: f64 = 1.0;
+const REAL_MAX_SHARE: f64 = 0.3;
 
 fn real_stake(trades: &[paper::Trade], tag: &str, balance: f64, p_side: f64, price: f64) -> f64 {
     match env::var("REAL_SIZING").as_deref() {
@@ -6915,9 +6915,9 @@ mod tests {
     }
 
     #[test]
-    fn every_real_order_is_a_flat_ten_dollars_capped_at_the_balance_less_fee_room() {
-        assert!((live_flat_stake(250.0) - 10.0).abs() < 1e-9);
-        assert!((live_flat_stake(10.0) - 9.4).abs() < 1e-9);
+    fn every_real_order_is_thirty_percent_of_the_balance_less_fee_room() {
+        assert!((live_flat_stake(250.0) - 250.0 * 0.94 * 0.3).abs() < 1e-9);
+        assert!((live_flat_stake(10.0) - 2.82).abs() < 1e-9);
         assert!(live_flat_stake(-1.0).abs() < 1e-9);
     }
 
