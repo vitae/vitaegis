@@ -1798,11 +1798,20 @@ fn min_cushion_z(tag: &str) -> f64 {
 /// Dec 19 21:05 UTC, the owner: "bet 30% of our max". 1.0 became 0.3, applied inside live_flat_stake so every rule uses it.
 const REAL_MAX_SHARE: f64 = 0.3;
 
+/// Dec 24 02:03 UTC, owner: "yes but only after we lose one real bet, switch to kelly sizing based on each window performance data".
+/// Real bets are flat REAL_MAX_SHARE of the balance until the first settled real bot loss since the Dec 24 01:51 UTC go-live, then quarter Kelly
+/// (capped at 10% of the balance, guard.rs) for good. REAL_SIZING=max or kelly in the environment still forces either one.
+const REAL_KELLY_AFTER_LOSS_SINCE: i64 = 1_798_077_000;
+fn real_loss_since(trades: &[paper::Trade], since: i64) -> bool {
+    trades.iter().any(|t| t.live() && t.source == "bot" && t.placed_ts >= since && t.pnl.map_or(false, |p| p < 0.0))
+}
+
 fn real_stake(trades: &[paper::Trade], tag: &str, balance: f64, p_side: f64, price: f64) -> f64 {
     match env::var("REAL_SIZING").as_deref() {
         Ok("max") => return live_flat_stake(balance),
         Ok("kelly") => {}
-        _ => return live_flat_stake(balance),
+        _ if !real_loss_since(trades, REAL_KELLY_AFTER_LOSS_SINCE) => return live_flat_stake(balance),
+        _ => {}
     }
     let rec = live_results(trades, tag);
     let prior = REAL_PRIOR_RECORD.iter().find(|(r, _)| *r == tag).map_or((0, 0), |(_, p)| *p);
@@ -6932,6 +6941,22 @@ mod tests {
     fn discovery_is_fast_only_right_after_a_close() {
         let close = 1_797_894_000;
         assert_eq!([0, 14, 15, 59, 60, 899].map(|s| discovery_wait(close + s).as_millis()), [500, 500, 1000, 1000, 3000, 3000]);
+    }
+
+    #[test]
+    fn real_sizing_switches_to_kelly_after_the_first_real_loss_since_go_live() {
+        let mk = |ts: i64, pnl: f64| -> paper::Trade {
+            serde_json::from_value(json!({
+                "mode": "LIVE-NORMAL", "source": "bot", "ticker": "T", "title": "BTC 15 min (fitted)", "side": "yes", "price": 0.8, "count": 10,
+                "cost": 8.0, "fee": 0.1, "model_prob": 0.8, "spot": 1.0, "strike": 1.0, "placed_ts": ts, "close_ts": ts + 900,
+                "client_order_id": "fitted-T-1", "pnl": pnl,
+            }))
+            .unwrap()
+        };
+        let since = REAL_KELLY_AFTER_LOSS_SINCE;
+        assert!(!real_loss_since(&[mk(since + 60, 5.0)], since));
+        assert!(real_loss_since(&[mk(since + 60, -9.0)], since));
+        assert!(!real_loss_since(&[mk(since - 60, -9.0)], since), "older losses do not count");
     }
 
     #[test]
