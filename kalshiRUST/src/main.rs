@@ -233,6 +233,12 @@ const CHART_PAPER_GATE: f64 = 0.0;
 fn chart_paper_price_ok(price: f64) -> bool {
     !(0.595..0.795).contains(&price)
 }
+/// Dec 24 18:07 UTC, owner: "optimizing them for a higher win rate". Of the Chart bets kept above, those placed with 5-minute
+/// volatility under the 1-hour one won 19 of 21 (90%, +41% on stake; 15-2 Dec 10-17, 4-0 after); the rest won 16 of 21 (76%, +7%).
+/// 21 bets is thin. Unknown volatility (just after a restart) does not pass.
+fn chart_paper_calm(sigma_5m: Option<f64>, sigma_1h: Option<f64>) -> bool {
+    sigma_5m.zip(sigma_1h).map_or(false, |(a, b)| a < b)
+}
 fn sigma_gate(rule: &str, risk: bool) -> f64 {
     match rule { "fitted" => FITTED_GATE, "diprule" => DIP_RULE_MIN_SIGMA, "learn" => LEARN_PAPER_GATE, "chart" => CHART_PAPER_GATE, "forecast" if risk => RISK_FORECAST_GATE, _ => ONE_SIGMA_GATE }
 }
@@ -485,7 +491,9 @@ const CHOPPY_BAND_DOLLARS: f64 = 10.0;
 /// Dec 15 (owner chose "Yes, paper trial of 60c floor"): paper learning-model buys need an ask of 60c or more. Learn buys
 /// at 50-59c won 3 of 6 (-14c per $1) before Dec 13 and 8 of 25 (-15c) after. Real buys keep LEARN_MIN_PRICE.
 /// 11:52 UTC, the owner: "Yes both on real money": real learn buys also need 60c+ and skip windows with 2+ crosses.
-const LEARN_PAPER_MIN_PRICE: f64 = 0.60;
+/// Dec 24 18:07 UTC, owner: "update these rules after optimizing them for a higher win rate": 0.70 (was 0.60). Learn bets 0.6+ sigmas
+/// ahead won 69 of 83 at 70-79c (83%, +10% on stake; 81% Dec 10-17, 93% after) against 4 of 7 at 60-69c.
+const LEARN_PAPER_MIN_PRICE: f64 = 0.70;
 const CHOPPY_MAX_CROSSES: u32 = 2;
 
 /// Dec 15 18:56 UTC (owner chose "Yes, paper trial"): in a calm hour (the 4 windows before averaged CALM_MAX_CROSSES
@@ -4511,7 +4519,8 @@ async fn run_window(
                 let note = format!("chart rule | {:.0}s left | chart {:.0}% against an ask of {:.0}c | BTC {:+.3}% from the strike", rem, p_side * 100.0, edge.price * 100.0, (spot / strike - 1.0) * 100.0);
                 // Paper only since Dec 8, 11:00 UTC: its one real trade lost $14.12 and the weeks it was not chosen on lost.
                 shadow(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "chart", &format!("paper {}", note)).await;
-                if leg_on(ctx, true) && chart_paper_price_ok(edge.price) {
+                let chart_calm = { let v = ctx.vol.lock().unwrap(); chart_paper_calm(v.sigma_per_sec_over(now, 5, 3), v.sigma_per_sec(now)) };
+                if leg_on(ctx, true) && chart_paper_price_ok(edge.price) && chart_calm {
                     sim_record(ctx, &ticker, strike, close_ts, spot, edge, SIM_STAKE_DOLLARS, "chart", &note).await;
                 }
                 if REAL_RULES.contains(&"chart") && edge.price <= CHART_REAL_MAX_PRICE + 1e-9 && leg_on(ctx, false) && window_side.map_or(true, |w| w == edge.side.as_str()) {
@@ -7060,6 +7069,7 @@ mod tests {
         assert!(one_sigma_gate_blocks("learn", 0.59, false) && !one_sigma_gate_blocks("learn", 0.6, false) && one_sigma_gate_blocks("chart", -0.5, false) && !one_sigma_gate_blocks("chart", 0.1, false));
         assert!(one_sigma_gate_blocks("learn wait", 0.9, false) && one_sigma_gate_blocks("final", 0.9, false));
         assert!(chart_paper_price_ok(0.55) && chart_paper_price_ok(0.59) && !chart_paper_price_ok(0.60) && !chart_paper_price_ok(0.79) && chart_paper_price_ok(0.80) && chart_paper_price_ok(0.89));
+        assert!(chart_paper_calm(Some(1.0), Some(2.0)) && !chart_paper_calm(Some(2.0), Some(2.0)) && !chart_paper_calm(None, Some(2.0)) && !chart_paper_calm(Some(1.0), None));
         assert!(one_sigma_gate_blocks("fitted", 0.98, false) && !one_sigma_gate_blocks("fitted", 0.99, false) && !one_sigma_gate_blocks("analog", 1.0, false));
         assert!(one_sigma_gate_blocks("analog", 0.5, false) && !one_sigma_gate_blocks("analog", 1.2, false) && !one_sigma_gate_blocks("doubledown", 0.0, false) && one_sigma_gate_blocks("diprule", 0.2, false) && !one_sigma_gate_blocks("diprule", 0.5, false));
         // RISK lowers Forecast's line to 0.9 and nothing else.

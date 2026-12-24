@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 """Paper review of Learn, Chart and Analog (owner, Dec 24): all three left real money and run on the $100 paper account under their
-Dec 24 settings. Counts each rule's settled paper bets since then and gives a verdict at 100. Reads trades only; changes nothing.
+Dec 24 settings. Counts each rule's settled paper bets since then and gives a verdict at 100 (Analog at 30). Reads trades only; changes nothing.
   python3 rule_review.py history.jsonl
 """
 import json, sys
 
-START = 1798136400  # Dec 24 18:20 UTC, after the restart that installed the settings
-TARGET = 100
-RULES = (("learn", "0.6+ sigmas ahead, 60-79c"), ("chart", "50-59c or 80-89c, no sigma line"), ("analog", "1.0+ sigmas ahead, unchanged"))
+START = 1798137000  # Dec 24 18:30 UTC, after the restart that installed the settings
+RULES = (("learn", "0.6+ sigmas ahead, 70-79c", 100), ("chart", "50-59c or 80-89c, calm market, no sigma line", 100), ("analog", "1.0+ sigmas ahead, unchanged", 30))
 
 
 def main(src):
@@ -18,12 +17,12 @@ def main(src):
         except ValueError:
             continue
         cid = r.get("client_order_id") or ""
-        for rule, _ in RULES:
+        for rule, _, _ in RULES:
             if cid.startswith(f"sim-{rule}-") and (r.get("placed_ts") or 0) >= START:
                 rows[cid] = (rule, r)
-    print(f"Paper only, $100 a bet, counted from Dec 24 08:20 HST. Verdict at {TARGET} settled bets a rule. No trade is changed.")
+    print("Paper only, $100 a bet, counted from Dec 24 08:30 HST. Verdict at 100 settled bets for Learn and Chart, 30 for Analog. No trade is changed.")
     print("rule | settings | settled | won-lost | win% | avg price (win% needed) | profit after fees | open | verdict")
-    for rule, what in RULES:
+    for rule, what, TARGET in RULES:
         v = [r for k, r in rows.values() if k == rule]
         done = [r for r in v if r.get("result") is not None and r.get("pnl") is not None]
         n = len(done)
