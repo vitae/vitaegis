@@ -43,3 +43,5 @@ every level. Read ../../STRATEGY.md for the whole record before testing anything
   Needs ANTHROPIC_API_KEY and GEMINI_API_KEY on the Hermes box; `node panel.js --dry` writes `panel/<stamp>.md` and submits nothing.
 - `choppy.py`: the choppy-filter test on Forecast bets (logging only). Runs on the Hermes box from
   `~/.hermes/scripts/kalshi_optreport_pull.sh` as `~/kalshi-reports/choppy.py`; writes `data/choppy_log.jsonl`.
+- `rule_review.py`: the 100-bet paper review of Learn, Chart and Analog (Dec 24). Runs on the Hermes box from the same
+  pull as `~/kalshi-reports/rule_review.py`.

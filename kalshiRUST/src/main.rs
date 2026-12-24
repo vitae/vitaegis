@@ -219,8 +219,22 @@ const ONE_SIGMA_GATE: f64 = 1.0;
 /// HUD's RISK button on, Forecast needs 0.9 sigmas ahead (paper and real); SAFE keeps 1.0 and no other rule changes. Replay
 /// Dec 10-24, $100 a bet, fees in: 381-83 +$2,828 against 208-39 +$2,017; the 217 extra bets won 80% at about +$3.70 each.
 const RISK_FORECAST_GATE: f64 = 0.9;
+/// Dec 24 18:00 UTC, owner: "Fix analog and chart and learn, optimize them for more profit and less losses. Send them to paper and
+/// review them on Hermes after 100 trades". All three are paper only (REAL_RULES). Records Dec 10-23, first bet a window, sigmas
+/// recomputed from the 1 s ticks, return on stake after fees, earlier half / later half split at Dec 18:
+/// - Learn (204 paper and real bets): 0.6+ sigmas ahead at 60-79c won 73 of 90 (+8%; +5% / +21%); 0.75-1.0 alone lost 4%; the
+///   1.0 line left 7 bets in two weeks. Paper Learn needs LEARN_PAPER_GATE.
+/// - Chart (118 research and real bets): asks of 60-79c won 55 of 76 (+3%; +10% / -22%); 50-59c and 80-89c won 35 of 42 (+24%;
+///   +25% / +19%), and its bets under 0.5 sigmas were its best (+20% / +18%). Paper Chart skips 60-79c and has no sigma line.
+/// - Analog: 49 bets in three days under rules since changed; nothing to tune on. It keeps the 1.0 line.
+/// Small samples picked and checked on the same days: the Hermes review (research/learn/rule_review.py) judges each at 100 bets.
+const LEARN_PAPER_GATE: f64 = 0.6;
+const CHART_PAPER_GATE: f64 = 0.0;
+fn chart_paper_price_ok(price: f64) -> bool {
+    !(0.595..0.795).contains(&price)
+}
 fn sigma_gate(rule: &str, risk: bool) -> f64 {
-    match rule { "fitted" => FITTED_GATE, "diprule" => DIP_RULE_MIN_SIGMA, "forecast" if risk => RISK_FORECAST_GATE, _ => ONE_SIGMA_GATE }
+    match rule { "fitted" => FITTED_GATE, "diprule" => DIP_RULE_MIN_SIGMA, "learn" => LEARN_PAPER_GATE, "chart" => CHART_PAPER_GATE, "forecast" if risk => RISK_FORECAST_GATE, _ => ONE_SIGMA_GATE }
 }
 /// Dec 23 23:44 UTC, owner: "remove ... fitted buys close to the strike, we don't want to lose money". Paper Fitted since the Dec 22 reset: 8 of 9 won, the one loss
 /// (NO at 68c, $57 from the strike) was the closest; every bet 1.09+ sigmas ahead on the replay measure won. Fitted now needs 1.25 sigmas ahead.
@@ -401,7 +415,7 @@ const GAP_LIVE: bool = true;
 /// buy a window 81%, repeat buys 33 of 33); chart under 65c 56 of 73 (+28%), 65c and up lost. Both added, chart capped at
 /// CHART_REAL_MAX_PRICE.
 /// Dec 21 20:40 UTC, owner: "remove any rule that isn't profitable": sharp rise and late leave real money (see SIM_DROPPED_RULES).
-const REAL_RULES: &[&str] = &["fitted", "forecast", "learn", "analog"];
+const REAL_RULES: &[&str] = &["fitted", "forecast"];
 /// Dec 16 23:19 UTC, the owner: "Fitted and chart should be live and real money", after a review of the rules since Dec 12
 /// (research: fitted 87 buys 93% +30% of the stake, chart 74 buys 84% +23%). Every chart and fitted paper signal now also
 /// goes to real money: chart's real cap went from 64c to CHART_MAX_PRICE and fitted's 55c-64c real skip is off
@@ -4497,10 +4511,10 @@ async fn run_window(
                 let note = format!("chart rule | {:.0}s left | chart {:.0}% against an ask of {:.0}c | BTC {:+.3}% from the strike", rem, p_side * 100.0, edge.price * 100.0, (spot / strike - 1.0) * 100.0);
                 // Paper only since Dec 8, 11:00 UTC: its one real trade lost $14.12 and the weeks it was not chosen on lost.
                 shadow(ctx, &ticker, strike, close_ts, spot, edge.side, edge.price, Some(p_side), "chart", &format!("paper {}", note)).await;
-                if leg_on(ctx, true) {
+                if leg_on(ctx, true) && chart_paper_price_ok(edge.price) {
                     sim_record(ctx, &ticker, strike, close_ts, spot, edge, SIM_STAKE_DOLLARS, "chart", &note).await;
                 }
-                if edge.price <= CHART_REAL_MAX_PRICE + 1e-9 && leg_on(ctx, false) && window_side.map_or(true, |w| w == edge.side.as_str()) {
+                if REAL_RULES.contains(&"chart") && edge.price <= CHART_REAL_MAX_PRICE + 1e-9 && leg_on(ctx, false) && window_side.map_or(true, |w| w == edge.side.as_str()) {
                     let real_ok = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
                     let real = live_flat_stake(*ctx.balance.lock().unwrap());
                     if real_ok && (real / edge.price).floor() >= 1.0 && enter(ctx, &ticker, strike, close_ts, spot, edge.p_yes, edge.p_yes, 0.0, edge, real, "BTC 15 min (chart)", "chart", &note).await {
@@ -4594,7 +4608,7 @@ async fn run_window(
                                     let note = format!("analog matcher | {:.0}s left | {:.0}% of similar past moments against an ask of {:.0}c | BTC {:+.0} from the strike | sim balance ${:.2}", rem, p_side * 100.0, edge.price * 100.0, spot - strike, balance);
                                     if allowed {
                                         if sim_record(ctx, &ticker, strike, close_ts, spot, edge, LEARN_STAKE_DOLLARS.min(balance), "analog", &note).await
-                                            && leg_on(ctx, false) && window_side.map_or(true, |w| w == edge.side.as_str()) && real_gate_ok(ctx, "analog", spot, strike, rem, edge.side) {
+                                            && REAL_RULES.contains(&"analog") && leg_on(ctx, false) && window_side.map_or(true, |w| w == edge.side.as_str()) && real_gate_ok(ctx, "analog", spot, strike, rem, edge.side) {
                                             let real_ok = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
                                             let real = live_flat_stake(*ctx.balance.lock().unwrap());
                                             if real_ok && (real / edge.price).floor() >= 1.0 {
@@ -4753,7 +4767,7 @@ async fn run_window(
                         }
                     }
                     let live_try = if learn_live_buys == 0 { learn_live_tries < LEARN_LIVE_TRIES } else { learn_live_buys < LEARN_LIVE_MAX_BUYS };
-                    if live_try && strike_crosses < CHOPPY_MAX_CROSSES && now - learn_live_last >= LEARN_REBUY_GAP_SECS && leg_on(ctx, false) && learn_bet_secs_ok(rem) {
+                    if REAL_RULES.contains(&"learn") && live_try && strike_crosses < CHOPPY_MAX_CROSSES && now - learn_live_last >= LEARN_REBUY_GAP_SECS && leg_on(ctx, false) && learn_bet_secs_ok(rem) {
                         let held = window_side;
                         if let Some(edge) = learn_entry(p, bid, ask).filter(|e| learn_far(eval_spot, strike, learn_z) && e.price >= LEARN_PAPER_MIN_PRICE - 1e-9).filter(|e| learn_live_buys == 0 || (held == Some(e.side.as_str()) && learn_net_edge(p, e) >= learn_live_best + LEARN_REBUY_STEP - 1e-9)) {
                             let net = learn_net_edge(p, &edge);
@@ -7043,12 +7057,14 @@ mod tests {
     fn the_one_sigma_gate_only_binds_the_market_side_rules() {
         let z = side_sigmas_ahead(45_100.0, 45_000.0, 300.0, 5e-5, 5e-5, Side::Yes).unwrap();
         assert!(z > 0.0 && (side_sigmas_ahead(45_100.0, 45_000.0, 300.0, 5e-5, 5e-5, Side::No).unwrap() + z).abs() < 1e-9);
-        assert!(one_sigma_gate_blocks("learn", 0.9, false) && !one_sigma_gate_blocks("learn", 1.0, false) && one_sigma_gate_blocks("chart", -0.5, false));
-        assert!(one_sigma_gate_blocks("fitted", 0.98, false) && !one_sigma_gate_blocks("fitted", 0.99, false) && !one_sigma_gate_blocks("learn", 1.0, false));
+        assert!(one_sigma_gate_blocks("learn", 0.59, false) && !one_sigma_gate_blocks("learn", 0.6, false) && one_sigma_gate_blocks("chart", -0.5, false) && !one_sigma_gate_blocks("chart", 0.1, false));
+        assert!(one_sigma_gate_blocks("learn wait", 0.9, false) && one_sigma_gate_blocks("final", 0.9, false));
+        assert!(chart_paper_price_ok(0.55) && chart_paper_price_ok(0.59) && !chart_paper_price_ok(0.60) && !chart_paper_price_ok(0.79) && chart_paper_price_ok(0.80) && chart_paper_price_ok(0.89));
+        assert!(one_sigma_gate_blocks("fitted", 0.98, false) && !one_sigma_gate_blocks("fitted", 0.99, false) && !one_sigma_gate_blocks("analog", 1.0, false));
         assert!(one_sigma_gate_blocks("analog", 0.5, false) && !one_sigma_gate_blocks("analog", 1.2, false) && !one_sigma_gate_blocks("doubledown", 0.0, false) && one_sigma_gate_blocks("diprule", 0.2, false) && !one_sigma_gate_blocks("diprule", 0.5, false));
         // RISK lowers Forecast's line to 0.9 and nothing else.
         assert!(one_sigma_gate_blocks("forecast", 0.95, false) && !one_sigma_gate_blocks("forecast", 0.95, true) && one_sigma_gate_blocks("forecast", 0.89, true));
-        assert!(one_sigma_gate_blocks("learn", 0.95, true) && one_sigma_gate_blocks("analog", 0.95, true) && one_sigma_gate_blocks("fitted", 0.95, true) && !one_sigma_gate_blocks("fitted", 0.99, true));
+        assert!(one_sigma_gate_blocks("final", 0.95, true) && one_sigma_gate_blocks("analog", 0.95, true) && one_sigma_gate_blocks("fitted", 0.95, true) && !one_sigma_gate_blocks("fitted", 0.99, true));
         assert!(dip_rule_trigger(0.80, 0.68, 0.73) && !dip_rule_trigger(0.80, 0.75, 0.80) && !dip_rule_trigger(0.80, 0.68, 0.70) && !dip_rule_trigger(0.80, 0.68, 0.81) && !dip_rule_trigger(0.99, 0.80, 0.96));
     }
 
@@ -7112,7 +7128,7 @@ mod tests {
 
     #[test]
     fn only_the_learning_model_trades_real_money() {
-        assert_eq!(REAL_RULES, &["fitted", "forecast", "learn", "analog"]);
+        assert_eq!(REAL_RULES, &["fitted", "forecast"]);
     }
 
     #[test]
