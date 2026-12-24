@@ -215,6 +215,13 @@ const FORECAST_VETO_MIN: f64 = 0.35;
 /// Paper bets Dec 10-21 (Learn, Fitted, Forecast, Final, Chart, Late, Analog): 1-1.5 sigmas ahead won 88% (56) and 86% (29), +26% and +10% a dollar in the two halves;
 /// 0-0.5 ahead lost both halves (27%, 50%); 0.5-1 faded from +23% to +0.5%.
 const ONE_SIGMA_GATE: f64 = 1.0;
+/// Dec 24 17:50 UTC, owner: "change sigma on risk to .9 and put it on paper and live, only if I switch it to risk mode". With the
+/// HUD's RISK button on, Forecast needs 0.9 sigmas ahead (paper and real); SAFE keeps 1.0 and no other rule changes. Replay
+/// Dec 10-24, $100 a bet, fees in: 381-83 +$2,828 against 208-39 +$2,017; the 217 extra bets won 80% at about +$3.70 each.
+const RISK_FORECAST_GATE: f64 = 0.9;
+fn sigma_gate(rule: &str, risk: bool) -> f64 {
+    match rule { "fitted" => FITTED_GATE, "diprule" => DIP_RULE_MIN_SIGMA, "forecast" if risk => RISK_FORECAST_GATE, _ => ONE_SIGMA_GATE }
+}
 /// Dec 23 23:44 UTC, owner: "remove ... fitted buys close to the strike, we don't want to lose money". Paper Fitted since the Dec 22 reset: 8 of 9 won, the one loss
 /// (NO at 68c, $57 from the strike) was the closest; every bet 1.09+ sigmas ahead on the replay measure won. Fitted now needs 1.25 sigmas ahead.
 /// Paper Hermes was already dropped on Dec 21 (SIM_DROPPED_RULES), so nothing runs under 30c with under 5 minutes left.
@@ -229,10 +236,11 @@ fn side_sigmas_ahead(spot: f64, strike: f64, secs_left: f64, sigma_short: f64, s
 }
 fn real_gate_ok(ctx: &Ctx, rule: &str, spot: f64, strike: f64, secs_left: f64, side: Side) -> bool {
     let now_ts = chrono::Utc::now().timestamp();
+    let risk = ctx.mode().name == "RISK";
     let (s5, s60) = { let v = ctx.vol.lock().unwrap(); (v.sigma_per_sec_over(now_ts, 5, 3), v.sigma_per_sec(now_ts)) };
-    let ok = s5.zip(s60).and_then(|(a, b)| side_sigmas_ahead(spot, strike, secs_left, a, b, side)).map_or(false, |z| !one_sigma_gate_blocks(rule, z));
+    let ok = s5.zip(s60).and_then(|(a, b)| side_sigmas_ahead(spot, strike, secs_left, a, b, side)).map_or(false, |z| !one_sigma_gate_blocks(rule, z, risk));
     if !ok {
-        println!("[LIVE] {} real bet skipped: the side is not {:.2}+ sigmas ahead of the strike (or volatility is not measured yet)", rule, if rule == "fitted" { FITTED_GATE } else { ONE_SIGMA_GATE });
+        println!("[LIVE] {} real bet skipped: the side is not {:.2}+ sigmas ahead of the strike (or volatility is not measured yet)", rule, sigma_gate(rule, risk));
     }
     ok
 }
@@ -252,8 +260,8 @@ fn no_loss_entry(spot: f64, strike: f64, secs_left: f64, sigma_short: f64, sigma
     let (side, price) = if up >= 0.0 { (Side::Yes, yes_ask) } else { (Side::No, 1.0 - yes_bid) };
     ((NO_LOSS_MIN_SECS_LEFT..=NO_LOSS_MAX_SECS_LEFT).contains(&secs_left) && up.abs() >= NO_LOSS_MIN_SIGMA && (NO_LOSS_MIN_PRICE - 1e-9..=NO_LOSS_MAX_PRICE + 1e-9).contains(&price)).then_some((side, price, up.abs()))
 }
-fn one_sigma_gate_blocks(rule: &str, z: f64) -> bool {
-    matches!(rule, "learn" | "learn wait" | "fitted" | "forecast" | "final" | "chart" | "analog" | "diprule") && z < match rule { "fitted" => FITTED_GATE, "diprule" => DIP_RULE_MIN_SIGMA, _ => ONE_SIGMA_GATE }
+fn one_sigma_gate_blocks(rule: &str, z: f64, risk: bool) -> bool {
+    matches!(rule, "learn" | "learn wait" | "fitted" | "forecast" | "final" | "chart" | "analog" | "diprule") && z < sigma_gate(rule, risk)
 }
 fn forecast_veto(sim_rule: &str, p_side: Option<f64>) -> bool {
     let floor = if sim_rule == "doubledown" { DOUBLE_DOWN_FORECAST_MIN } else { FORECAST_VETO_MIN };
@@ -1362,13 +1370,14 @@ async fn sim_record(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, sp
         let (s5, s60) = { let v = ctx.vol.lock().unwrap(); (v.sigma_per_sec_over(now_ts, 5, 3), v.sigma_per_sec(now_ts)) };
         let p_up = s5.zip(s60).and_then(|(a, b)| forecast_p_up(spot, strike, secs_left as f64, a, b));
         let p_side = p_up.map(|p| match edge.side { Side::Yes => p, Side::No => 1.0 - p });
-        if s5.zip(s60).is_none() && (rule == "doubledown" || one_sigma_gate_blocks(rule, f64::NEG_INFINITY)) {
+        if s5.zip(s60).is_none() && (rule == "doubledown" || one_sigma_gate_blocks(rule, f64::NEG_INFINITY, false)) {
             println!("[SIM] {} | {} {} @ {:.0}c skipped: volatility not measured yet (after a restart), so the gate and the forecast cannot judge it", ticker, rule, edge.side.as_str().to_uppercase(), edge.price * 100.0);
             return false;
         }
         if let Some(z) = s5.zip(s60).and_then(|(a, b)| side_sigmas_ahead(spot, strike, secs_left as f64, a, b, edge.side)) {
-            if one_sigma_gate_blocks(rule, z) {
-                println!("[SIM] {} | {} {} @ {:.0}c skipped: only {:.2} sigmas ahead of the strike, the gate wants {:.1}", ticker, rule, edge.side.as_str().to_uppercase(), edge.price * 100.0, z, ONE_SIGMA_GATE);
+            let risk = ctx.mode().name == "RISK";
+            if one_sigma_gate_blocks(rule, z, risk) {
+                println!("[SIM] {} | {} {} @ {:.0}c skipped: only {:.2} sigmas ahead of the strike, the gate wants {:.2}", ticker, rule, edge.side.as_str().to_uppercase(), edge.price * 100.0, z, sigma_gate(rule, risk));
                 return false;
             }
         }
@@ -7034,9 +7043,12 @@ mod tests {
     fn the_one_sigma_gate_only_binds_the_market_side_rules() {
         let z = side_sigmas_ahead(45_100.0, 45_000.0, 300.0, 5e-5, 5e-5, Side::Yes).unwrap();
         assert!(z > 0.0 && (side_sigmas_ahead(45_100.0, 45_000.0, 300.0, 5e-5, 5e-5, Side::No).unwrap() + z).abs() < 1e-9);
-        assert!(one_sigma_gate_blocks("learn", 0.9) && !one_sigma_gate_blocks("learn", 1.0) && one_sigma_gate_blocks("chart", -0.5));
-        assert!(one_sigma_gate_blocks("fitted", 0.98) && !one_sigma_gate_blocks("fitted", 0.99) && !one_sigma_gate_blocks("learn", 1.0));
-        assert!(one_sigma_gate_blocks("analog", 0.5) && !one_sigma_gate_blocks("analog", 1.2) && !one_sigma_gate_blocks("doubledown", 0.0) && one_sigma_gate_blocks("diprule", 0.2) && !one_sigma_gate_blocks("diprule", 0.5));
+        assert!(one_sigma_gate_blocks("learn", 0.9, false) && !one_sigma_gate_blocks("learn", 1.0, false) && one_sigma_gate_blocks("chart", -0.5, false));
+        assert!(one_sigma_gate_blocks("fitted", 0.98, false) && !one_sigma_gate_blocks("fitted", 0.99, false) && !one_sigma_gate_blocks("learn", 1.0, false));
+        assert!(one_sigma_gate_blocks("analog", 0.5, false) && !one_sigma_gate_blocks("analog", 1.2, false) && !one_sigma_gate_blocks("doubledown", 0.0, false) && one_sigma_gate_blocks("diprule", 0.2, false) && !one_sigma_gate_blocks("diprule", 0.5, false));
+        // RISK lowers Forecast's line to 0.9 and nothing else.
+        assert!(one_sigma_gate_blocks("forecast", 0.95, false) && !one_sigma_gate_blocks("forecast", 0.95, true) && one_sigma_gate_blocks("forecast", 0.89, true));
+        assert!(one_sigma_gate_blocks("learn", 0.95, true) && one_sigma_gate_blocks("analog", 0.95, true) && one_sigma_gate_blocks("fitted", 0.95, true) && !one_sigma_gate_blocks("fitted", 0.99, true));
         assert!(dip_rule_trigger(0.80, 0.68, 0.73) && !dip_rule_trigger(0.80, 0.75, 0.80) && !dip_rule_trigger(0.80, 0.68, 0.70) && !dip_rule_trigger(0.80, 0.68, 0.81) && !dip_rule_trigger(0.99, 0.80, 0.96));
     }
 

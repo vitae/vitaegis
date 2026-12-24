@@ -494,8 +494,8 @@ export function Controls({
           onClick={() => act('mode')}
           aria-label={
             risk
-              ? 'Switch to SAFE: BTC 0.30% past the strike'
-              : 'Switch to RISK: more trades, BTC 0.25% past the strike'
+              ? 'Switch to SAFE: Forecast needs BTC 1.0 sigma past the strike'
+              : 'Switch to RISK: more trades, Forecast needs BTC 0.9 sigma past the strike'
           }
           className={`rounded-2xl px-4 py-2.5 text-base font-bold sm:px-6 sm:py-3 sm:text-lg uppercase tracking-[0.2em] transition disabled:opacity-60 ${
             risk
@@ -550,9 +550,10 @@ export function Controls({
           for good once the run is $100 down; after that only <Paper /> trades are recorded.
         </p>
         <p className="mt-2 max-w-xs text-[11px] leading-snug text-white/60">
-          RISK: the same stakes with more trades a window. The pullback buys with BTC only 0.25%
-          past the strike, up to 9 buys a window and 12 on an 85%+ read. It trades about half again
-          as often, wins less often and has larger losing days. Press SAFE to go back.
+          RISK: the same stakes with more trades. The Forecast rule buys with BTC 0.9 sigma past
+          the strike in place of 1.0, on real money and <Paper />. On two weeks of replay it bet
+          about twice as often and won 82% against 84%, with larger losing runs. The research
+          pullback also buys at 0.25%. Press SAFE to go back.
         </p>
       </details>
     </div>
