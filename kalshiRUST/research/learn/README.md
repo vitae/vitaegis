@@ -41,3 +41,5 @@ every level. Read ../../STRATEGY.md for the whole record before testing anything
   BTC chart regime from candles.csv) and answer with findings and at most 2 skips. A skip goes to `skip.js` only when both models
   propose the same rule on the same fields (the tighter threshold is used) and it still has to pass the day-split gate. Paper only.
   Needs ANTHROPIC_API_KEY and GEMINI_API_KEY on the Hermes box; `node panel.js --dry` writes `panel/<stamp>.md` and submits nothing.
+- `choppy.py`: the choppy-filter test on Forecast bets (logging only). Runs on the Hermes box from
+  `~/.hermes/scripts/kalshi_optreport_pull.sh` as `~/kalshi-reports/choppy.py`; writes `data/choppy_log.jsonl`.
