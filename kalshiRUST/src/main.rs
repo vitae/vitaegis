@@ -268,7 +268,7 @@ fn real_gate_ok(ctx: &Ctx, rule: &str, spot: f64, strike: f64, secs_left: f64, s
 /// much as possible"). It buys the leading side once a window when BTC is NO_LOSS_MIN_SIGMA or more ahead of the strike with
 /// 5 to 14 minutes left and the ask is 80c to 97c. Replay on 2 s quotes Dec 10-24 ($100 a bet, fees in): 76-2 (97.4%), +$140,
 /// average price 95.4c; Dec 10-19 42-0 +$187, Dec 19-24 34-2 -$48; with 1c worse fills +$62. One loss costs about 21 wins and it
-/// needs about 95.7% to break even, so 78 bets do not prove it. Paper only; never in REAL_RULES without the owner.
+/// needs about 95.7% to break even, so 78 bets do not prove it. Real money since Dec 24 18:27 UTC on the owner's words.
 const NO_LOSS_ON: bool = true;
 const NO_LOSS_MIN_SIGMA: f64 = 2.5;
 const NO_LOSS_MIN_SECS_LEFT: f64 = 300.0;
@@ -423,7 +423,9 @@ const GAP_LIVE: bool = true;
 /// Dec 21 20:40 UTC, owner: "remove any rule that isn't profitable": sharp rise and late leave real money (see SIM_DROPPED_RULES).
 /// Dec 24 18:13 UTC, owner: "Move chart live and keep learn on paper". Real Chart buys only what paper Chart just bought (50-59c or
 /// 80-89c, calm market, leading side), at the flat real stake; its old 0.5-sigma cushion is dropped so both books take the same bets.
-const REAL_RULES: &[&str] = &["fitted", "forecast", "chart"];
+/// Dec 24 18:27 UTC, owner: "Don't cap real money at one bet per window. Add no loss to real money". No Loss orders for real when
+/// its paper bet was just recorded, one a window in its own slot, at the flat real stake.
+const REAL_RULES: &[&str] = &["fitted", "forecast", "chart", "noloss"];
 /// Dec 16 23:19 UTC, the owner: "Fitted and chart should be live and real money", after a review of the rules since Dec 12
 /// (research: fitted 87 buys 93% +30% of the stake, chart 74 buys 84% +23%). Every chart and fitted paper signal now also
 /// goes to real money: chart's real cap went from 64c to CHART_MAX_PRICE and fitted's 55c-64c real skip is off
@@ -4739,7 +4741,17 @@ async fn run_window(
                             let note = format!("no loss | {:.0}s left | BTC {:+.0} from the strike, {:.2} sigmas ahead, ask {:.0}c | sim balance ${:.2}", rem, spot - strike, z, price * 100.0, balance);
                             if allowed {
                                 let edge = models::Edge { side, price, cents: 0.0, p_yes: if side == Side::Yes { price } else { 1.0 - price } };
-                                sim_record(ctx, &ticker, strike, close_ts, spot, edge, LEARN_STAKE_DOLLARS.min(balance), "noloss", &note).await;
+                                if sim_record(ctx, &ticker, strike, close_ts, spot, edge, LEARN_STAKE_DOLLARS.min(balance), "noloss", &note).await
+                                    && REAL_RULES.contains(&"noloss") && leg_on(ctx, false) && window_side.map_or(true, |w| w == edge.side.as_str()) {
+                                    let real_ok = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
+                                    let real = live_flat_stake(*ctx.balance.lock().unwrap());
+                                    if real_ok && (real / edge.price).floor() >= 1.0 {
+                                        let rnote = format!("{} | real", note.split(" | sim balance").next().unwrap_or(&note));
+                                        if enter(ctx, &ticker, strike, close_ts, spot, edge.p_yes, edge.p_yes, 0.0, edge, real, "BTC 15 min (no loss)", "noloss", &rnote).await {
+                                            window_side = Some(edge.side.as_str());
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -7015,7 +7027,7 @@ mod tests {
         assert!(go(50_050.0, 600.0, 0.94, 0.95).is_none(), "2.0 sigmas is not far enough");
         assert!(go(50_070.0, 600.0, 0.97, 0.98).is_none() && go(50_070.0, 600.0, 0.78, 0.79).is_none(), "price outside 80-97c");
         assert!(go(50_070.0, 299.0, 0.94, 0.95).is_none() && go(50_150.0, 841.0, 0.94, 0.95).is_none(), "outside 5 to 14 minutes left");
-        assert!(!REAL_RULES.contains(&"noloss"));
+        assert!(REAL_RULES.contains(&"noloss") && real_slot_open(&[], "noloss") && !real_slot_open(&["noloss-T-1".to_string()], "noloss"));
     }
 
     #[test]
@@ -7137,7 +7149,7 @@ mod tests {
 
     #[test]
     fn only_the_learning_model_trades_real_money() {
-        assert_eq!(REAL_RULES, &["fitted", "forecast", "chart"]);
+        assert_eq!(REAL_RULES, &["fitted", "forecast", "chart", "noloss"]);
         assert_eq!(min_cushion_z("chart"), 0.0);
     }
 
