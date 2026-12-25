@@ -34,6 +34,7 @@ const GREEN = '#00ff00';
 const ORANGE = '#ff8000';
 const GHOST = '#c084fc';
 import BuyPanel from './BuyPanel';
+import { isVps } from './useVpsTrades';
 import { liveQuote, useLiveQuote } from './liveQuote';
 import { PUSH_STALE_MS, useKalshiBook } from './useKalshiBook';
 import {
@@ -168,38 +169,6 @@ const History = memo(function History({
   );
 });
 
-const VPS_POLL_MS = 3_000;
-
-function useVpsMarks(): Trade[] {
-  const [marks, setMarks] = useState<Trade[]>([]);
-  useEffect(() => {
-    let dead = false;
-    const load = async () => {
-      if (document.visibilityState !== 'visible') return;
-      try {
-        const res = await fetch('/api/kalshirust/kalshi-vps', { cache: 'no-store' });
-        if (!res.ok || dead) return;
-        const body = (await res.json()) as { trades?: Trade[]; paperTrades?: Trade[] };
-        if (dead) return;
-        setMarks(
-          [...(body.trades ?? []), ...(body.paperTrades ?? [])].map((t) => ({
-            ...t,
-            id: `vps-${t.id}`,
-          })),
-        );
-      } catch {}
-    };
-    void load();
-    const timer = window.setInterval(load, VPS_POLL_MS);
-    return () => {
-      dead = true;
-      window.clearInterval(timer);
-    };
-  }, []);
-  return marks;
-}
-
-const isVps = (t: Trade) => t.id.startsWith('vps-');
 const markTone = (t: Trade) =>
   t.source === 'manual' ? 'magenta' : t.live ? (isVps(t) ? 'orange' : 'green') : 'cyan';
 
@@ -208,6 +177,7 @@ export default function LiveChart({
   ledger,
   trades,
   paperTrades = [],
+  vpsTrades = [],
   appBets = [],
   now,
 }: {
@@ -215,6 +185,7 @@ export default function LiveChart({
   ledger: LedgerRow[];
   trades: Trade[];
   paperTrades?: Trade[];
+  vpsTrades?: Trade[];
   appBets?: {
     ticker: string | null;
     side: 'yes' | 'no';
@@ -227,7 +198,6 @@ export default function LiveChart({
 }) {
   const id = useId();
   const pushed = useLiveQuote();
-  const vpsMarks = useVpsMarks();
   const status =
     pushed &&
     now - pushed.at <= QUOTE_MAX_AGE_MS &&
@@ -654,9 +624,9 @@ export default function LiveChart({
     return [
       ...paperTrades.filter((t) => !t.live && inView(t)),
       ...trades.filter((t) => (t.source === 'bot' || t.source === 'manual') && inView(t)),
-      ...vpsMarks.filter((t) => t.source !== 'manual' && inView(t)),
+      ...vpsTrades.filter(inView),
     ];
-  }, [trades, paperTrades, vpsMarks, x0, x1]);
+  }, [trades, paperTrades, vpsTrades, x0, x1]);
 
   const bounds = useMemo(() => {
     const strikes = windows
