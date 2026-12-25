@@ -172,6 +172,8 @@ const History = memo(function History({
 const markTone = (t: Trade) =>
   t.source === 'manual' ? 'magenta' : t.live ? (isVps(t) ? 'orange' : 'green') : 'cyan';
 
+const markRank = (t: Trade) => (t.source === 'manual' ? 3 : t.live ? 2 : 0);
+
 export default function LiveChart({
   status: polledStatus,
   ledger,
@@ -625,7 +627,7 @@ export default function LiveChart({
       ...paperTrades.filter((t) => !t.live && inView(t)),
       ...trades.filter((t) => (t.source === 'bot' || t.source === 'manual') && inView(t)),
       ...vpsTrades.filter(inView),
-    ];
+    ].sort((x, y) => markRank(x) - markRank(y));
   }, [trades, paperTrades, vpsTrades, x0, x1]);
 
   const bounds = useMemo(() => {
