@@ -88,12 +88,18 @@ const CYAN = 'text-vitae-cyan';
 const ACCENT_VALUE = {
   green: 'text-vitae-green [text-shadow:0_0_18px_rgba(0,255,0,0.45)]',
   cyan: 'text-vitae-cyan [text-shadow:0_0_18px_rgba(0,255,255,0.5)]',
+  orange: 'text-vitae-orange [text-shadow:0_0_18px_rgba(255,128,0,0.5)]',
 };
 const ACCENT_BOX = {
   green: 'border border-vitae-green/40 shadow-[0_0_40px_rgba(0,255,0,0.12)]',
   cyan: 'border border-vitae-cyan/30 shadow-[0_0_40px_rgba(0,255,255,0.12)]',
+  orange: 'border border-vitae-orange/40 shadow-[0_0_40px_rgba(255,128,0,0.12)]',
 };
-const ACCENT_LABEL = { green: 'text-vitae-green/90', cyan: 'text-vitae-cyan/80' };
+const ACCENT_LABEL = {
+  green: 'text-vitae-green/90',
+  cyan: 'text-vitae-cyan/80',
+  orange: 'text-vitae-orange/90',
+};
 
 const NAV = [
   { id: 'score', title: 'Score' },
@@ -500,6 +506,7 @@ function Score({
 
   return (
     <section id="score" aria-label="Score" className="mt-6 scroll-mt-20 space-y-3">
+      <h2 className="text-sm font-semibold uppercase tracking-[0.2em] text-white">Hermes VPS</h2>
       <AccountRow
         name="Live"
         accent="green"
@@ -601,7 +608,87 @@ function Score({
           scored since Dec 24 19:15 UTC.
         </p>
       </div>
+      <KalshiVps now={now} />
     </section>
+  );
+}
+
+interface KalshiVpsPayload {
+  config: Config;
+  trades: Trade[];
+  liveStop: string | null;
+}
+
+/** The second bot host, on its own Kalshi key and its own records: never mixed into the Hermes totals. */
+function KalshiVps({ now }: { now: number }) {
+  const [data, setData] = useState<KalshiVpsPayload | null>(null);
+  const [problem, setProblem] = useState('');
+  const load = useCallback(async (fresh = false) => {
+    try {
+      const res = await fetch(`/api/kalshirust/kalshi-vps${fresh ? `?fresh=${Date.now()}` : ''}`, {
+        cache: 'no-store',
+      });
+      const body = (await res.json()) as KalshiVpsPayload & { error?: string };
+      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+      setData(body);
+      setProblem('');
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : 'Could not load the Kalshi VPS records.');
+    }
+  }, []);
+  useEffect(() => {
+    void load();
+    const timer = window.setInterval(
+      () => document.visibilityState === 'visible' && void load(),
+      POLL_MS,
+    );
+    return () => window.clearInterval(timer);
+  }, [load]);
+  const onChanged = useCallback(
+    async (patch: Partial<Config>) => {
+      setData((d) => (d ? { ...d, config: { ...d.config, ...patch } } : d));
+      await load(true);
+    },
+    [load],
+  );
+
+  const trades = useMemo(() => data?.trades ?? [], [data]);
+  const all = record(trades);
+  const curve = useMemo(() => balanceCurve(trades, 0), [trades]);
+  return (
+    <div id="kalshi-vps" className="scroll-mt-20 space-y-3 pt-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-2">
+          <h2 className="text-sm font-semibold uppercase tracking-[0.2em] text-vitae-orange">
+            Kalshi VPS
+          </h2>
+          <HostPill config={data?.config ?? null} now={now} trades={trades} />
+        </div>
+        {data && <Controls host="kalshi" config={data.config} onChanged={onChanged} />}
+      </div>
+      <AccountRow
+        name="Kalshi VPS"
+        accent="orange"
+        trades={trades}
+        now={now}
+        hero={
+          <div className="glass-panel relative overflow-hidden rounded-2xl border border-vitae-orange/40 p-5 shadow-[0_0_40px_rgba(255,128,0,0.12)]">
+            <p className="text-[11px] uppercase tracking-[0.2em] text-vitae-orange/90">
+              Live account · real money, separate records
+            </p>
+            <p className="mt-2 text-4xl font-semibold text-vitae-orange [text-shadow:0_0_18px_rgba(255,128,0,0.55)] sm:text-5xl">
+              {signedDollars(all.pnlCents)}
+            </p>
+            <p className="mt-1 text-sm text-white/60">
+              {trades.length ? 'Bot profit after fees' : 'No trades recorded yet'}
+            </p>
+            {data?.liveStop && <p className="mt-1 text-sm text-vitae-red">{data.liveStop}</p>}
+            {problem && <p className="mt-1 text-sm text-vitae-red">{problem}</p>}
+            <Sparkline points={curve} start={0} color="#ff8000" />
+          </div>
+        }
+      />
+    </div>
   );
 }
 
@@ -718,8 +805,8 @@ function AccountRow({
   extra,
   accent,
 }: {
-  name: 'Live' | 'Paper';
-  accent?: 'green' | 'cyan';
+  name: 'Live' | 'Paper' | 'Kalshi VPS';
+  accent?: 'green' | 'cyan' | 'orange';
   trades: Trade[];
   now: number;
   hero: React.ReactNode;
@@ -794,7 +881,7 @@ function BigStat({
   lines,
   accent,
 }: {
-  accent?: 'green' | 'cyan';
+  accent?: 'green' | 'cyan' | 'orange';
   label: string;
   value: string;
   valueClass: string;

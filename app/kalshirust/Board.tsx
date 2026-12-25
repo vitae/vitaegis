@@ -16,6 +16,7 @@ import {
   WINDOW_SECS,
   type BacktestSummary,
   type BacktestTrade,
+  type BotHost,
   type HostConfig,
   type Prediction,
   type RustMode,
@@ -395,7 +396,9 @@ type AdminCall = 'mode' | 'control';
 export function Controls({
   config,
   onChanged,
+  host = 'hermes',
 }: {
+  host?: BotHost;
   config: Config;
   onChanged: (patch: Partial<Config>) => Promise<void>;
 }) {
@@ -415,12 +418,12 @@ export function Controls({
   const calls: Record<AdminCall, { path: string; body: object; patch: Partial<Config> }> = {
     mode: {
       path: '/api/kalshirust/mode',
-      body: { mode: risk ? 'NORMAL' : 'RISK' },
+      body: { host, mode: risk ? 'NORMAL' : 'RISK' },
       patch: { mode: risk ? 'NORMAL' : 'RISK' },
     },
     control: {
       path: '/api/kalshirust/control',
-      body: { action: running ? 'stop' : 'run' },
+      body: { host, action: running ? 'stop' : 'run' },
       patch: { desiredState: running ? 'stopped' : 'running' },
     },
   };
@@ -538,29 +541,32 @@ export function Controls({
         </form>
       )}
       {err && <p className="text-xs text-vitae-red">{err}</p>}
-      <details className="max-w-xs text-[11px] text-white/60 sm:text-right">
-        <summary className="cursor-pointer uppercase tracking-[0.2em] hover:text-white">
-          How the controls and rules work
-        </summary>
-        <p className="mt-2 max-w-xs text-[11px] leading-snug text-white/60">
-          RUN starts the bot on the VPS; STOP sends it a clean shutdown. Changes take up to 10 s.
-          RISK and SAFE switch within 2 s.
-        </p>
-        <p className="mt-2 max-w-xs text-[11px] leading-snug text-white/60">
-          SAFE: the pullback buys the leading side when it asks 55–90¢ with 2 to 14.5 minutes left,
-          BTC is 0.30% or more past the strike and on that side of its 30-minute average, and the
-          bot reads a 75%+ win chance. Up to 6 buys a window, 9 on an 85%+ read; stakes are x2 from
-          a 75% read and x3 from 85%. A loss at 90¢ costs about nine wins. Comebacks trade one $5
-          bet a window, only at 20¢ or more with BTC within 0.15% of the strike. Live trading stops
-          for good once the run is $100 down; after that only <Paper /> trades are recorded.
-        </p>
-        <p className="mt-2 max-w-xs text-[11px] leading-snug text-white/60">
-          RISK: the same stakes with more trades. The Forecast rule buys with BTC 0.9 sigma past the
-          strike in place of 1.0, on real money and <Paper />. On two weeks of replay it bet about
-          twice as often and won 82% against 84%, with larger losing runs. The research pullback
-          also buys at 0.25%. Press SAFE to go back.
-        </p>
-      </details>
+      {host === 'hermes' && (
+        <details className="max-w-xs text-[11px] text-white/60 sm:text-right">
+          <summary className="cursor-pointer uppercase tracking-[0.2em] hover:text-white">
+            How the controls and rules work
+          </summary>
+          <p className="mt-2 max-w-xs text-[11px] leading-snug text-white/60">
+            RUN starts the bot on the VPS; STOP sends it a clean shutdown. Changes take up to 10 s.
+            RISK and SAFE switch within 2 s.
+          </p>
+          <p className="mt-2 max-w-xs text-[11px] leading-snug text-white/60">
+            SAFE: the pullback buys the leading side when it asks 55–90¢ with 2 to 14.5 minutes
+            left, BTC is 0.30% or more past the strike and on that side of its 30-minute average,
+            and the bot reads a 75%+ win chance. Up to 6 buys a window, 9 on an 85%+ read; stakes
+            are x2 from a 75% read and x3 from 85%. A loss at 90¢ costs about nine wins. Comebacks
+            trade one $5 bet a window, only at 20¢ or more with BTC within 0.15% of the strike. Live
+            trading stops for good once the run is $100 down; after that only <Paper /> trades are
+            recorded.
+          </p>
+          <p className="mt-2 max-w-xs text-[11px] leading-snug text-white/60">
+            RISK: the same stakes with more trades. The Forecast rule buys with BTC 0.9 sigma past
+            the strike in place of 1.0, on real money and <Paper />. On two weeks of replay it bet
+            about twice as often and won 82% against 84%, with larger losing runs. The research
+            pullback also buys at 0.25%. Press SAFE to go back.
+          </p>
+        </details>
+      )}
     </div>
   );
 }

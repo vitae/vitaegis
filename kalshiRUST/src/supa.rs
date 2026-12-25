@@ -2,11 +2,29 @@
 /// Writes go to kalshirust_events; the mode (NORMAL / RISK) is read from kalshirust_config.
 use serde_json::Value;
 
+/// Tables a second bot host keeps its own copy of, as kalshirust2_*; everything else is market data the main bot writes.
+const OWN_TABLES: [&str; 5] = ["kalshirust_config", "kalshirust_events", "kalshirust_orders", "kalshirust_app_trades", "kalshirust_combos"];
+
+fn owns(path: &str) -> bool {
+    OWN_TABLES.contains(&path.split('?').next().unwrap_or(path))
+}
+
+/// The path a host writes to or reads from: a second host's own tables, or the shared ones.
+fn records_path(second: bool, path: &str) -> String {
+    if second && owns(path) {
+        path.replacen("kalshirust_", "kalshirust2_", 1)
+    } else {
+        path.to_string()
+    }
+}
+
 #[derive(Clone)]
 pub struct Supa {
     client: reqwest::Client,
     url: String,
     key: String,
+    /// KALSHIRUST_RECORDS=2: this host records apart from the main bot and leaves market data to it.
+    second: bool,
 }
 
 impl Supa {
@@ -17,12 +35,13 @@ impl Supa {
         if url.is_empty() || key.is_empty() {
             return None;
         }
-        Some(Self { client: client.clone(), url: url.trim_end_matches('/').to_string(), key })
+        let second = std::env::var("KALSHIRUST_RECORDS").is_ok_and(|v| v.trim() == "2");
+        Some(Self { client: client.clone(), url: url.trim_end_matches('/').to_string(), key, second })
     }
 
     fn req(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
         self.client
-            .request(method, format!("{}/rest/v1/{}", self.url, path))
+            .request(method, format!("{}/rest/v1/{}", self.url, records_path(self.second, path)))
             .header("apikey", &self.key)
             .header("Authorization", format!("Bearer {}", self.key))
             .header("Content-Type", "application/json")
@@ -52,7 +71,7 @@ impl Supa {
 
     /// Insert many rows into `table`; with `skip_dupes`, rows whose primary key exists are skipped.
     pub async fn insert_into(&self, table: &str, rows: &[Value], skip_dupes: bool) -> Result<(), String> {
-        if rows.is_empty() {
+        if rows.is_empty() || (self.second && !owns(table)) {
             return Ok(());
         }
         let r = self
@@ -72,7 +91,7 @@ impl Supa {
 
     /// Insert or update rows of `table` by `conflict` (the primary key column).
     pub async fn upsert_into(&self, table: &str, rows: &[Value], conflict: &str) -> Result<(), String> {
-        if rows.is_empty() {
+        if rows.is_empty() || (self.second && !owns(table)) {
             return Ok(());
         }
         let r = self
@@ -92,6 +111,9 @@ impl Supa {
 
     /// Delete rows of `table` older than `ts` (RFC 3339).
     pub async fn delete_before(&self, table: &str, ts: &str) -> Result<(), String> {
+        if self.second && !owns(table) {
+            return Ok(());
+        }
         let r = self
             .req(reqwest::Method::DELETE, &format!("{}?ts=lt.{}", table, ts.replace('+', "%2B")))
             .header("Prefer", "return=minimal")
@@ -130,6 +152,9 @@ impl Supa {
 
     /// Fire-and-forget Realtime Broadcast: open HUD tabs get the payload without a database write.
     pub fn broadcast(&self, topic: &str, event: &str, payload: &Value) {
+        if self.second {
+            return;
+        }
         let me = self.clone();
         let body = serde_json::json!({ "messages": [{ "topic": topic, "event": event, "payload": payload }] });
         tokio::spawn(async move {
@@ -160,6 +185,9 @@ impl Supa {
 
     /// Update the rows a PostgREST path selects and return them, or None on any failure.
     pub async fn patch_returning(&self, path: &str, row: Value) -> Option<Value> {
+        if self.second && !owns(path) {
+            return None;
+        }
         let resp = self.req(reqwest::Method::PATCH, path).header("Prefer", "return=representation").json(&row).send().await.ok()?;
         if !resp.status().is_success() {
             return None;
@@ -178,5 +206,25 @@ impl Supa {
             .await
             .ok()?;
         v.get(0)?.get("mode")?.as_str().map(|s| s.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_second_host_reads_and_writes_its_own_tables() {
+        assert_eq!(records_path(true, "kalshirust_events"), "kalshirust2_events");
+        assert_eq!(records_path(true, "kalshirust_config?id=eq.1&select=mode"), "kalshirust2_config?id=eq.1&select=mode");
+        assert_eq!(records_path(true, "kalshirust_orders?status=eq.pending"), "kalshirust2_orders?status=eq.pending");
+        assert_eq!(records_path(true, "kalshirust_combos?on_conflict=id"), "kalshirust2_combos?on_conflict=id");
+    }
+
+    #[test]
+    fn market_data_and_the_main_host_keep_the_shared_tables() {
+        assert_eq!(records_path(true, "kalshirust_ticks_1s"), "kalshirust_ticks_1s");
+        assert_eq!(records_path(true, "kalshirust_combo_picks?hit=is.null"), "kalshirust_combo_picks?hit=is.null");
+        assert_eq!(records_path(false, "kalshirust_events"), "kalshirust_events");
     }
 }

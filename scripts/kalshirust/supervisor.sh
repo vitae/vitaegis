@@ -21,7 +21,9 @@ set -a; . "$ENV_FILE"; set +a
 URL="${SUPABASE_URL:-${NEXT_PUBLIC_SUPABASE_URL:-}}"
 KEY="${SUPABASE_SERVICE_ROLE_KEY:-}"
 if [ -z "$URL" ] || [ -z "$KEY" ]; then echo "Supabase URL or service role key missing in $ENV_FILE"; exit 1; fi
-CFG="${URL%/}/rest/v1/kalshirust_config?id=eq.1"
+TABLE=kalshirust_config
+[ "${KALSHIRUST_RECORDS:-}" = "2" ] && TABLE=kalshirust2_config
+CFG="${URL%/}/rest/v1/$TABLE?id=eq.1"
 
 desired() {
   curl -sS -m 15 "$CFG&select=desired_state" -H "apikey: $KEY" -H "Authorization: Bearer $KEY" \

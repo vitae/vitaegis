@@ -24,6 +24,12 @@ export interface KalshirustConfig {
   live_status?: (Partial<KalshirustEvent> & { created_at?: string }) | null;
 }
 
+/** Which bot host a HUD control is for: Hermes keeps the original tables, the Kalshi VPS its own. */
+export type BotHost = 'hermes' | 'kalshi';
+
+export const configTable = (host: unknown) =>
+  host === 'kalshi' ? 'kalshirust2_config' : 'kalshirust_config';
+
 /** The slice of kalshirust_config the host pill and the RUN / STOP button read, as /api/kalshirust names it. */
 export interface HostConfig {
   desiredState: DesiredState;
