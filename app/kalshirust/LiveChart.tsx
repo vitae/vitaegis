@@ -172,7 +172,7 @@ const History = memo(function History({
 const markTone = (t: Trade) =>
   t.source === 'manual' ? 'magenta' : t.live ? (isVps(t) ? 'orange' : 'green') : 'cyan';
 
-const markRank = (t: Trade) => (t.source === 'manual' ? 3 : t.live ? 2 : 0);
+const markRank = (t: Trade) => (t.source === 'manual' ? 1 : t.live ? (isVps(t) ? 2 : 3) : 0);
 
 export default function LiveChart({
   status: polledStatus,
