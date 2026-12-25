@@ -1220,7 +1220,7 @@ describe('withLiveQuote', () => {
 });
 
 describe('paperAccount', () => {
-  const NOW9 = Date.parse('2026-12-25T20:45:00Z');
+  const NOW9 = Date.parse('2026-12-25T23:00:00Z');
   const at9 = (secondsAgo: number) => new Date(NOW9 - secondsAgo * 1000).toISOString();
   it('starts at $1,000, adds settled P&L and holds back what open trades cost', () => {
     const sig = (id: string, secondsAgo: number) =>
