@@ -208,12 +208,9 @@ impl Supa {
         v.get(0)?.get("mode")?.as_str().map(|s| s.to_string())
     }
 
-    /// The second host's bet size set from the HUD (kalshirust2_config.real_flat_dollars). The outer None is the main host or a
-    /// failed read, which leave the current size alone; Some(None) is no size set; Some(Some(d)) is d dollars, 1 to 1000.
+    /// This host's bet size set from the HUD (real_flat_dollars on its own config table). The outer None is a failed read,
+    /// which leaves the current size alone; Some(None) is no size set; Some(Some(d)) is d dollars, 1 to 1000.
     pub async fn flat_dollars(&self) -> Option<Option<f64>> {
-        if !self.second {
-            return None;
-        }
         let v: Value = self
             .req(reqwest::Method::GET, "kalshirust_config?id=eq.1&select=real_flat_dollars")
             .send()
