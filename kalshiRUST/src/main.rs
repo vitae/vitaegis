@@ -1839,7 +1839,8 @@ const LATE_LIVE: bool = false;
 /// (94%), so every real BTC bet is REAL_MAX_SHARE of that, sized fresh on each bet.
 /// Dec 24 01:14 UTC, owner: "make a 30% bet of our max amount in exchange 2 each time live": each real bet is REAL_MAX_SHARE of the max, not a flat $10.
 /// Dec 24 18:56 UTC, owner: "bet 100 each time": every real bet is $100, or 94% of the balance when that is less.
-const LIVE_STAKE_DOLLARS: f64 = 100.0;
+/// Dec 25 00:23 UTC, owner: "Change live bets to 102": 100 became 102, same 94% cap.
+const LIVE_STAKE_DOLLARS: f64 = 102.0;
 const LIVE_FEE_ROOM: f64 = 0.94;
 
 fn live_flat_stake(balance: f64) -> f64 {
@@ -7124,9 +7125,9 @@ mod tests {
     }
 
     #[test]
-    fn every_real_order_is_one_hundred_dollars_or_the_balance_less_fee_room() {
-        assert!((live_flat_stake(250.0) - 100.0).abs() < 1e-9);
-        assert!((live_flat_stake(118.0) - 100.0).abs() < 1e-9);
+    fn every_real_order_is_the_flat_stake_or_the_balance_less_fee_room() {
+        assert!((live_flat_stake(250.0) - 102.0).abs() < 1e-9);
+        assert!((live_flat_stake(118.0) - 102.0).abs() < 1e-9);
         assert!((live_flat_stake(10.0) - 9.4).abs() < 1e-9);
         assert!(live_flat_stake(-1.0).abs() < 1e-9);
     }
