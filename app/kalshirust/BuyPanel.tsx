@@ -7,7 +7,7 @@
 // bet, and what the position pays if it is held and wins.
 
 import { useEffect, useState } from 'react';
-import { KEY_STORAGE } from '@/components/admin/AdminShell';
+import { HUD_HEADER, clearHudToken, readHudToken, unlockHud } from './hudKey';
 import { kalshiFeeCents } from '@/lib/kalshi';
 import { signedDollars } from '@/lib/kalshirust';
 import { cents } from './ui';
@@ -123,11 +123,7 @@ export default function BuyPanel({
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
-    try {
-      setKey(localStorage.getItem(KEY_STORAGE));
-    } catch {
-      /* private mode */
-    }
+    setKey(readHudToken());
   }, []);
 
   const [limitText, setLimitText] = useState('');
@@ -140,7 +136,7 @@ export default function BuyPanel({
     const timer = setInterval(async () => {
       try {
         const poll = await fetch(`/api/kalshirust/order?id=${waiting.id}`, {
-          headers: { 'x-admin-key': key },
+          headers: { [HUD_HEADER]: key },
         });
         const next = (await poll.json()) as { order?: Order };
         const order = poll.ok ? next.order : undefined;
@@ -171,7 +167,7 @@ export default function BuyPanel({
     const read = async () => {
       try {
         const res = await fetch(`/api/kalshirust/order?ticker=${encodeURIComponent(ticker)}`, {
-          headers: { 'x-admin-key': key },
+          headers: { [HUD_HEADER]: key },
         });
         const body = (await res.json()) as { sold?: Record<Side, number> };
         if (!stopped && res.ok && body.sold) setSold(body.sold);
@@ -193,7 +189,7 @@ export default function BuyPanel({
     setBusy(true);
     const label = `Cash out ${h.side === 'yes' ? 'UP' : 'DOWN'}`;
     setNote({ ok: true, text: `${label}: selling ${h.count} contracts…` });
-    const headers = { 'Content-Type': 'application/json', 'x-admin-key': key };
+    const headers = { 'Content-Type': 'application/json', [HUD_HEADER]: key };
     try {
       const res = await fetch('/api/kalshirust/order', {
         method: 'POST',
@@ -202,9 +198,14 @@ export default function BuyPanel({
       });
       const reply = (await res.json()) as { order?: Order; error?: string };
       if (!res.ok || !reply.order) {
-        if (res.status === 403) setKey(null);
+        if (res.status === 403) {
+          clearHudToken();
+          setKey(null);
+        }
         throw new Error(
-          res.status === 403 ? 'Admin key rejected (403)' : reply.error || `HTTP ${res.status}`,
+          res.status === 403
+            ? 'Locked: enter the password again'
+            : reply.error || `HTTP ${res.status}`,
         );
       }
       const started = Date.now();
@@ -234,7 +235,7 @@ export default function BuyPanel({
     if (!waiting || !key) return;
     const res = await fetch(`/api/kalshirust/order?id=${waiting.id}`, {
       method: 'DELETE',
-      headers: { 'x-admin-key': key },
+      headers: { [HUD_HEADER]: key },
     }).catch(() => null);
     if (res?.ok) {
       setNote({ ok: false, text: `${waiting.label}: cancelled` });
@@ -249,7 +250,7 @@ export default function BuyPanel({
     setBusy(true);
     const label = `${side === 'yes' ? 'UP' : 'DOWN'} $${stake}${limit == null ? '' : ` at ${limit}c or less`}`;
     setNote({ ok: true, text: `Sending ${label}…` });
-    const headers = { 'Content-Type': 'application/json', 'x-admin-key': key };
+    const headers = { 'Content-Type': 'application/json', [HUD_HEADER]: key };
     try {
       const res = await fetch('/api/kalshirust/order', {
         method: 'POST',
@@ -263,9 +264,14 @@ export default function BuyPanel({
       });
       const reply = (await res.json()) as { order?: Order; error?: string };
       if (!res.ok || !reply.order) {
-        if (res.status === 403) setKey(null);
+        if (res.status === 403) {
+          clearHudToken();
+          setKey(null);
+        }
         throw new Error(
-          res.status === 403 ? 'Admin key rejected (403)' : reply.error || `HTTP ${res.status}`,
+          res.status === 403
+            ? 'Locked: enter the password again'
+            : reply.error || `HTTP ${res.status}`,
         );
       }
       const started = Date.now();
@@ -325,19 +331,21 @@ export default function BuyPanel({
           className="flex flex-wrap items-center gap-2"
           onSubmit={(e) => {
             e.preventDefault();
-            const k = draft.trim();
-            if (!k) return;
-            setKey(k);
-            setDraft('');
-            try {
-              localStorage.setItem(KEY_STORAGE, k);
-            } catch {
-              /* private mode */
-            }
+            const typed = draft.trim();
+            if (!typed) return;
+            setNote(null);
+            void unlockHud(typed)
+              .then((token) => {
+                setKey(token);
+                setDraft('');
+              })
+              .catch((e) =>
+                setNote({ ok: false, text: e instanceof Error ? e.message : 'Wrong password' }),
+              );
           }}
         >
           <label htmlFor="buy-admin-key" className="text-xs text-white/60">
-            Admin key to trade from here
+            Password to cash out from here
           </label>
           <input
             id="buy-admin-key"
@@ -353,6 +361,7 @@ export default function BuyPanel({
           >
             Unlock
           </button>
+          {note && !note.ok && <p className="w-full text-xs text-vitae-red">{note.text}</p>}
         </form>
       ) : (
         <div className="flex flex-wrap items-center gap-3">

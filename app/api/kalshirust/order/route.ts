@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
-import { adminAuthed } from '@/lib/admin-auth';
+import { hudAuthed } from '@/lib/hud-auth';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,7 +17,7 @@ const ID = /^[0-9a-f-]{36}$/;
 const HUD_BUYS = false;
 
 export async function POST(req: NextRequest) {
-  if (!adminAuthed(req)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  if (!hudAuthed(req)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   const db = supabaseAdmin();
   if (!db) return NextResponse.json({ error: 'Supabase is not configured' }, { status: 503 });
 
@@ -72,7 +72,7 @@ export async function POST(req: NextRequest) {
 
 /** Cancels a limit buy that is still waiting for its price. One the bot is already placing is not touched. */
 export async function DELETE(req: NextRequest) {
-  if (!adminAuthed(req)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  if (!hudAuthed(req)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   const db = supabaseAdmin();
   if (!db) return NextResponse.json({ error: 'Supabase is not configured' }, { status: 503 });
 
@@ -92,7 +92,7 @@ export async function DELETE(req: NextRequest) {
 }
 
 export async function GET(req: NextRequest) {
-  if (!adminAuthed(req)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  if (!hudAuthed(req)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   const db = supabaseAdmin();
   if (!db) return NextResponse.json({ error: 'Supabase is not configured' }, { status: 503 });
 

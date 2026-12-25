@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase';
-import { adminAuthed } from '@/lib/admin-auth';
+import { hudAuthed } from '@/lib/hud-auth';
 
 export const dynamic = 'force-dynamic';
 
 /** RUN / STOP for the Rust bot: writes kalshirust_config.desired_state, which the host's supervisor polls every 10 s. */
 export async function POST(req: NextRequest) {
-  if (!adminAuthed(req)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  if (!hudAuthed(req)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   const db = supabaseAdmin();
   if (!db) return NextResponse.json({ error: 'Supabase is not configured' }, { status: 503 });
 

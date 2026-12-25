@@ -5,7 +5,7 @@
 // (the host's supervisor does the rest) and RISK flips kalshirust_config.mode through /api/kalshirust/mode.
 
 import { Fragment, useEffect, useMemo, useState } from 'react';
-import { KEY_STORAGE } from '@/components/admin/AdminShell';
+import { HUD_HEADER, clearHudToken, readHudToken, unlockHud } from './hudKey';
 import {
   dollars,
   hostLabel,
@@ -406,11 +406,7 @@ export function Controls({
   const [err, setErr] = useState('');
 
   useEffect(() => {
-    try {
-      setKey(localStorage.getItem(KEY_STORAGE));
-    } catch {
-      /* private mode */
-    }
+    setKey(readHudToken());
   }, []);
 
   const risk = config.mode === 'RISK';
@@ -436,24 +432,24 @@ export function Controls({
     try {
       const res = await fetch(path, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-admin-key': k },
+        headers: { 'Content-Type': 'application/json', [HUD_HEADER]: k },
         body: JSON.stringify(body),
       });
       const reply = (await res.json()) as { error?: string };
       if (!res.ok) {
-        if (res.status === 403) setKey(null);
+        if (res.status === 403) {
+          clearHudToken();
+          setKey(null);
+        }
         throw new Error(
-          res.status === 403 ? 'Admin key rejected (403)' : reply.error || `HTTP ${res.status}`,
+          res.status === 403
+            ? 'Locked: enter the password again'
+            : reply.error || `HTTP ${res.status}`,
         );
       }
       setKey(k);
       setArmed(null);
       setDraft('');
-      try {
-        localStorage.setItem(KEY_STORAGE, k);
-      } catch {
-        /* private mode */
-      }
       await onChanged(patch);
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Request failed.');
@@ -511,7 +507,16 @@ export function Controls({
           className="flex gap-2"
           onSubmit={(e) => {
             e.preventDefault();
-            if (draft.trim()) void send(armed, draft.trim());
+            const typed = draft.trim();
+            if (!typed) return;
+            setBusy(true);
+            setErr('');
+            void unlockHud(typed)
+              .then((token) => send(armed, token))
+              .catch((e) => {
+                setErr(e instanceof Error ? e.message : 'Request failed.');
+                setBusy(false);
+              });
           }}
         >
           <input
@@ -519,8 +524,8 @@ export function Controls({
             autoComplete="off"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder="admin key"
-            aria-label="Admin key"
+            placeholder="password"
+            aria-label="Password"
             className="w-40 rounded-lg border border-white/20 bg-black px-3 py-1.5 text-sm text-white outline-none focus:border-vitae-red"
           />
           <button
@@ -550,10 +555,10 @@ export function Controls({
           for good once the run is $100 down; after that only <Paper /> trades are recorded.
         </p>
         <p className="mt-2 max-w-xs text-[11px] leading-snug text-white/60">
-          RISK: the same stakes with more trades. The Forecast rule buys with BTC 0.9 sigma past
-          the strike in place of 1.0, on real money and <Paper />. On two weeks of replay it bet
-          about twice as often and won 82% against 84%, with larger losing runs. The research
-          pullback also buys at 0.25%. Press SAFE to go back.
+          RISK: the same stakes with more trades. The Forecast rule buys with BTC 0.9 sigma past the
+          strike in place of 1.0, on real money and <Paper />. On two weeks of replay it bet about
+          twice as often and won 82% against 84%, with larger losing runs. The research pullback
+          also buys at 0.25%. Press SAFE to go back.
         </p>
       </details>
     </div>
