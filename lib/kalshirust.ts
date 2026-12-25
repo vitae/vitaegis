@@ -519,7 +519,7 @@ export interface PaperAccount {
 }
 
 /** The simulated account restarted at $10,000 here (SIM_START_TS on the VPS); older paper trades no longer count. */
-export const PAPER_START = '2026-12-25T17:30:00Z';
+export const PAPER_START = '2026-12-25T22:45:00Z';
 
 /** The simulated account from its trades, newest first as `summarize` returns them. */
 export function paperAccount(events: KalshirustEvent[], now = Date.now()): PaperAccount {
