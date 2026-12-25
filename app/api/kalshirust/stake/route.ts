@@ -8,7 +8,12 @@ export const dynamic = 'force-dynamic';
 const WINDOW_MS = 15 * 60_000;
 const SIZES = [1, 10, 20, 50, 100, 500, 1000];
 
-/** Sets the Kalshi VPS bot's flat real bet size (kalshirust2_config.real_flat_dollars) behind its own password. `dollars: null` goes back to the default. */
+const ACCOUNTS = {
+  vps: { table: 'kalshirust2_config', hashEnv: 'KALSHIRUST_STAKE_PASSWORD_HASH' },
+  main: { table: 'kalshirust_config', hashEnv: 'KALSHIRUST_STAKE_MAIN_PASSWORD_HASH' },
+} as const;
+
+/** Sets a bot's flat real bet size (real_flat_dollars on its config table) behind that account's own password. `account` is "vps" (the default) or "main". `dollars: null` goes back to the default. */
 export async function POST(req: NextRequest) {
   const mine = rateLimit(`stake:${clientIp(req)}`, 5, WINDOW_MS);
   const all = rateLimit('stake:all', 40, WINDOW_MS);
@@ -18,14 +23,16 @@ export async function POST(req: NextRequest) {
       Math.max(mine.retryAfterS, all.retryAfterS),
     );
   }
-  const stored = process.env.KALSHIRUST_STAKE_PASSWORD_HASH;
-  if (!stored) {
-    return NextResponse.json({ error: 'The bet size password is not set up' }, { status: 503 });
-  }
   const body = (await req.json().catch(() => null)) as {
+    account?: unknown;
     password?: unknown;
     dollars?: unknown;
   } | null;
+  const account = ACCOUNTS[body?.account === 'main' ? 'main' : 'vps'];
+  const stored = process.env[account.hashEnv];
+  if (!stored) {
+    return NextResponse.json({ error: 'The bet size password is not set up' }, { status: 503 });
+  }
   const password = typeof body?.password === 'string' ? body.password.slice(0, 200) : '';
   if (!password || !passwordMatches(password, stored)) {
     await new Promise((resolve) => setTimeout(resolve, 600));
@@ -42,7 +49,7 @@ export async function POST(req: NextRequest) {
   if (!db) return NextResponse.json({ error: 'Supabase is not configured' }, { status: 503 });
   const rounded = dollars === null ? null : Math.round((dollars as number) * 100) / 100;
   const { error } = await db
-    .from('kalshirust2_config')
+    .from(account.table)
     .upsert(
       { id: 1, real_flat_dollars: rounded, updated_at: new Date().toISOString() },
       { onConflict: 'id' },

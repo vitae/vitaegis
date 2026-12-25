@@ -273,6 +273,17 @@ export default function Hud() {
           <Controls config={config} onChanged={onChanged} />
         </header>
 
+        {data && (
+          <div className="mt-4">
+            <StakeControl
+              account="main"
+              current={config.realFlatDollars ?? null}
+              inForce={MAIN_STAKE_IN_FORCE}
+              onChanged={() => onChanged({})}
+            />
+          </div>
+        )}
+
         <nav
           aria-label="Sections"
           className="sticky top-0 z-20 -mx-4 mt-5 flex gap-1 overflow-x-auto border-y border-white/10 bg-black/85 px-4 py-2 text-[11px] uppercase tracking-[0.2em] backdrop-blur sm:-mx-6 sm:px-6"
@@ -673,7 +684,14 @@ function KalshiVps({ now }: { now: number }) {
         </div>
         {data && <Controls host="kalshi" config={data.config} onChanged={onChanged} />}
       </div>
-      {data && <StakeControl current={data.realFlatDollars ?? null} onChanged={() => load(true)} />}
+      {data && (
+        <StakeControl
+          account="vps"
+          current={data.realFlatDollars ?? null}
+          inForce
+          onChanged={() => load(true)}
+        />
+      )}
       <AccountRow
         name="Your Account"
         accent="orange"
@@ -702,8 +720,42 @@ function KalshiVps({ now }: { now: number }) {
 
 const STAKE_PRESETS = [1, 10, 20, 50, 100, 500, 1000];
 
-/** Sets the Kalshi VPS bot's flat real bet size with one tap, behind its own password; the bot picks it up within a couple of seconds. */
-function StakeControl({ current, onChanged }: { current: number | null; onChanged: () => void }) {
+const MAIN_STAKE_IN_FORCE = false;
+
+const STAKE_TONES = {
+  vps: {
+    label: 'Your Account bet size',
+    fallback: 'default (30% of exchange 2)',
+    box: 'border-vitae-orange/30 bg-vitae-orange/[0.05]',
+    text: 'text-vitae-orange',
+    focus: 'focus:border-vitae-orange',
+    on: 'border-vitae-orange bg-vitae-orange text-black',
+    off: 'border-vitae-orange/50 text-vitae-orange hover:bg-vitae-orange/10',
+  },
+  main: {
+    label: 'Live account bet size',
+    fallback: 'default (30% of exchange 2)',
+    box: 'border-vitae-green/30 bg-vitae-green/[0.05]',
+    text: 'text-vitae-green',
+    focus: 'focus:border-vitae-green',
+    on: 'border-vitae-green bg-vitae-green text-black',
+    off: 'border-vitae-green/50 text-vitae-green hover:bg-vitae-green/10',
+  },
+} as const;
+
+/** Sets a bot's flat real bet size with one tap, behind its own password; a bot that reads it picks it up within a couple of seconds. */
+function StakeControl({
+  account,
+  current,
+  inForce,
+  onChanged,
+}: {
+  account: 'vps' | 'main';
+  current: number | null;
+  inForce: boolean;
+  onChanged: () => void;
+}) {
+  const tone = STAKE_TONES[account];
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
@@ -714,7 +766,7 @@ function StakeControl({ current, onChanged }: { current: number | null; onChange
       const res = await fetch('/api/kalshirust/stake', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password, dollars: value }),
+        body: JSON.stringify({ account, password, dollars: value }),
       });
       const body = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
@@ -730,10 +782,10 @@ function StakeControl({ current, onChanged }: { current: number | null; onChange
     }
   };
   return (
-    <div className="space-y-2 rounded-xl border border-vitae-orange/30 bg-vitae-orange/[0.05] p-3 text-sm">
+    <div className={`space-y-2 rounded-xl border p-3 text-sm ${tone.box}`}>
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-vitae-orange">
-          Bet size {current != null ? `$${current}` : 'default (30% of exchange 2)'}
+        <span className={tone.text}>
+          {tone.label} {current != null ? `$${current}` : tone.fallback}
         </span>
         <input
           type="password"
@@ -741,8 +793,8 @@ function StakeControl({ current, onChanged }: { current: number | null; onChange
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           placeholder="password"
-          aria-label="Bet size password"
-          className="w-32 rounded-lg border border-white/20 bg-black px-3 py-1.5 text-white outline-none focus:border-vitae-orange"
+          aria-label={`${tone.label} password`}
+          className={`w-32 rounded-lg border border-white/20 bg-black px-3 py-1.5 text-white outline-none ${tone.focus}`}
         />
         {note && (
           <span className={note.ok ? 'text-vitae-green' : 'text-vitae-red'}>{note.text}</span>
@@ -756,11 +808,7 @@ function StakeControl({ current, onChanged }: { current: number | null; onChange
             disabled={busy || !password}
             aria-pressed={current === d}
             onClick={() => void send(d)}
-            className={`rounded-lg border px-3 py-1.5 font-semibold disabled:opacity-40 ${
-              current === d
-                ? 'border-vitae-orange bg-vitae-orange text-black'
-                : 'border-vitae-orange/50 text-vitae-orange hover:bg-vitae-orange/10'
-            }`}
+            className={`rounded-lg border px-3 py-1.5 font-semibold disabled:opacity-40 ${current === d ? tone.on : tone.off}`}
           >
             ${d}
           </button>
@@ -780,8 +828,10 @@ function StakeControl({ current, onChanged }: { current: number | null; onChange
         </button>
       </div>
       <p className="text-xs text-white/60">
-        Each real bet on the Kalshi VPS is this many dollars, capped at 94% of the cash on exchange
-        2. The bot reads it every 2 seconds.
+        Each real bet is this many dollars, capped at 94% of the cash on exchange 2.
+        {inForce
+          ? ' The bot reads it every 2 seconds.'
+          : ' Not in force yet: the size is saved, but the bot only follows it after its next restart.'}
       </p>
     </div>
   );

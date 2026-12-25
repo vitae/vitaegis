@@ -20,6 +20,7 @@ export interface KalshirustConfig {
   bot_started_at?: string | null;
   /** Rows recorded before this are archived from the HUD: set at each fresh start. */
   shown_since?: string | null;
+  real_flat_dollars?: number | string | null;
   /** The bot's newest status, overwritten every second: the same fields as a status event. */
   live_status?: (Partial<KalshirustEvent> & { created_at?: string }) | null;
 }

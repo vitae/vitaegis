@@ -78,6 +78,7 @@ export type Config = HostConfig & {
   hostName: string | null;
   botStartedAt: string | null;
   shownSince?: string | null;
+  realFlatDollars?: number | null;
 };
 
 export type Payload = Summary & {

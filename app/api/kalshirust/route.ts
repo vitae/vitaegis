@@ -140,6 +140,7 @@ async function read(): Promise<Answer> {
       hostSeenAt: cfg?.host_seen_at ?? null,
       botStartedAt: cfg?.bot_started_at ?? null,
       shownSince: since,
+      realFlatDollars: Number(cfg?.real_flat_dollars) || null,
     },
     ...summarize(onRecord([...live.values()])),
     backtest: summarizeBacktest(
