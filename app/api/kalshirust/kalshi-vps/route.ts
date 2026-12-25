@@ -60,6 +60,8 @@ export async function GET(req: NextRequest) {
       botStartedAt: cfg?.bot_started_at ?? null,
       shownSince: cfg?.shown_since ?? null,
     },
+    realFlatDollars:
+      Number((cfg as { real_flat_dollars?: unknown } | null)?.real_flat_dollars) || null,
     trades: summary.trades.filter((t) => t.source !== 'manual'),
     liveStop: summary.liveStop ?? null,
   };

@@ -615,6 +615,7 @@ function Score({
 
 interface KalshiVpsPayload {
   config: Config;
+  realFlatDollars?: number | null;
   trades: Trade[];
   liveStop: string | null;
 }
@@ -666,6 +667,7 @@ function KalshiVps({ now }: { now: number }) {
         </div>
         {data && <Controls host="kalshi" config={data.config} onChanged={onChanged} />}
       </div>
+      {data && <StakeControl current={data.realFlatDollars ?? null} onChanged={() => load(true)} />}
       <AccountRow
         name="Your Account"
         accent="orange"
@@ -688,6 +690,93 @@ function KalshiVps({ now }: { now: number }) {
           </div>
         }
       />
+    </div>
+  );
+}
+
+const STAKE_PRESETS = [1, 10, 20, 50, 100, 500, 1000];
+
+/** Sets the Kalshi VPS bot's flat real bet size with one tap, behind its own password; the bot picks it up within a couple of seconds. */
+function StakeControl({ current, onChanged }: { current: number | null; onChanged: () => void }) {
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  const send = async (value: number | null) => {
+    setBusy(true);
+    setNote(null);
+    try {
+      const res = await fetch('/api/kalshirust/stake', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password, dollars: value }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+      setNote({
+        ok: true,
+        text: value == null ? 'Back to the default size.' : `Bet size set to $${value}.`,
+      });
+      onChanged();
+    } catch (e) {
+      setNote({ ok: false, text: e instanceof Error ? e.message : 'Request failed.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="space-y-2 rounded-xl border border-vitae-orange/30 bg-vitae-orange/[0.05] p-3 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-vitae-orange">
+          Bet size {current != null ? `$${current}` : 'default (30% of exchange 2)'}
+        </span>
+        <input
+          type="password"
+          autoComplete="off"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          placeholder="password"
+          aria-label="Bet size password"
+          className="w-32 rounded-lg border border-white/20 bg-black px-3 py-1.5 text-white outline-none focus:border-vitae-orange"
+        />
+        {note && (
+          <span className={note.ok ? 'text-vitae-green' : 'text-vitae-red'}>{note.text}</span>
+        )}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {STAKE_PRESETS.map((d) => (
+          <button
+            key={d}
+            type="button"
+            disabled={busy || !password}
+            aria-pressed={current === d}
+            onClick={() => void send(d)}
+            className={`rounded-lg border px-3 py-1.5 font-semibold disabled:opacity-40 ${
+              current === d
+                ? 'border-vitae-orange bg-vitae-orange text-black'
+                : 'border-vitae-orange/50 text-vitae-orange hover:bg-vitae-orange/10'
+            }`}
+          >
+            ${d}
+          </button>
+        ))}
+        <button
+          type="button"
+          disabled={busy || !password}
+          aria-pressed={current == null}
+          onClick={() => void send(null)}
+          className={`rounded-lg border px-3 py-1.5 font-semibold disabled:opacity-40 ${
+            current == null
+              ? 'border-white bg-white text-black'
+              : 'border-white/30 text-white/80 hover:bg-white/10'
+          }`}
+        >
+          Default
+        </button>
+      </div>
+      <p className="text-xs text-white/60">
+        Each real bet on the Kalshi VPS is this many dollars, capped at 94% of the cash on exchange
+        2. The bot reads it every 2 seconds.
+      </p>
     </div>
   );
 }
