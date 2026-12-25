@@ -1876,11 +1876,15 @@ const LATE_LIVE: bool = false;
 const LIVE_STAKE_DOLLARS: f64 = f64::INFINITY;
 const LIVE_FEE_ROOM: f64 = 0.94;
 
+/// Cents the owner set from the HUD for the second host's bets (0 = none). It wins over REAL_FLAT_DOLLARS.
+static HUD_FLAT_CENTS: AtomicI64 = AtomicI64::new(0);
+
 /// REAL_FLAT_DOLLARS, set in one server's environment, makes each real bet that many dollars, or LIVE_FEE_ROOM of the
 /// balance when that is less (Dec 25 20:09 UTC, the owner: "on the second bot, set bets at 100 every time"). Unset, the
 /// 30% share above applies, so a deploy from main never changes the other server.
 fn live_flat_stake(balance: f64) -> f64 {
-    let flat = env::var("REAL_FLAT_DOLLARS").ok().and_then(|v| v.parse::<f64>().ok()).filter(|d| *d > 0.0);
+    let hud = HUD_FLAT_CENTS.load(Ordering::Relaxed);
+    let flat = if hud > 0 { Some(hud as f64 / 100.0) } else { env::var("REAL_FLAT_DOLLARS").ok().and_then(|v| v.parse::<f64>().ok()).filter(|d| *d > 0.0) };
     let share = REAL_MAX_SHARE.min(LIVE_FEE_ROOM);
     flat_or_share(flat, balance, share).min(LIVE_STAKE_DOLLARS)
 }
@@ -3484,6 +3488,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if *cur != m {
                         println!("[MODE] {} -> {} (from HUD)", *cur, m);
                         *cur = m;
+                    }
+                }
+                if let Some(set) = s.flat_dollars().await {
+                    let cents = set.map_or(0, |d| (d * 100.0).round() as i64);
+                    if HUD_FLAT_CENTS.swap(cents, Ordering::Relaxed) != cents {
+                        println!("[STAKE] real bet size {} (from HUD)", if cents > 0 { format!("${:.2} flat", cents as f64 / 100.0) } else { "back to the default".to_string() });
                     }
                 }
                 // Heartbeat for the HUD's RUN / STOP control: this host, this bot, alive now.
