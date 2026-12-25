@@ -720,7 +720,7 @@ function KalshiVps({ now }: { now: number }) {
 
 const STAKE_PRESETS = [1, 10, 20, 50, 100, 500, 1000];
 
-const MAIN_STAKE_IN_FORCE = false;
+const MAIN_STAKE_IN_FORCE = true;
 
 const STAKE_TONES = {
   vps: {
@@ -828,10 +828,10 @@ function StakeControl({
         </button>
       </div>
       <p className="text-xs text-white/60">
-        Each real bet is this many dollars, capped at 94% of the cash on exchange 2.
-        {inForce
-          ? ' The bot reads it every 2 seconds.'
-          : ' Not in force yet: the size is saved, but the bot only follows it after its next restart.'}
+        Each real bet is this many dollars, capped at 94% of the cash on exchange 2. The bot checks
+        for a new size every 2 seconds with one tiny database read; it reads the Kalshi cash only
+        once per 15-minute window.
+        {inForce ? '' : ' Not in force yet: the size is saved, but the bot only follows it after its next restart.'}
       </p>
     </div>
   );
