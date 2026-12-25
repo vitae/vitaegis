@@ -5,8 +5,12 @@ use std::collections::{HashSet, VecDeque};
 use std::time::SystemTime;
 
 pub const MAX_POINTS: usize = 15_000;
-pub const K: usize = 25;
-pub const MAX_AVG_DIST: f64 = 1.15;
+/// Dec 25, owner: "fix analogs bug and keep optimizing analog because it studies similar past moments". Walk-forward replay of the
+/// matcher on the 1 s ticks of Dec 10-22 (1,055 windows, scored at 12, 10, 8, 6, 4 and 2 minutes left on the last 805): 25 neighbours
+/// missed by 0.1547 (Brier), 50 by 0.1515, 100 by 0.1504, 200 by 0.1526; Kalshi's mid by 0.1469. 100 is the closest but still behind
+/// the price. The average distance to 100 neighbours runs about 1.4 times that to 25, so the cap moves with it (was 25 and 1.15).
+pub const K: usize = 100;
+pub const MAX_AVG_DIST: f64 = 1.6;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct AnalogPoint {
@@ -140,15 +144,15 @@ mod tests {
     fn predict_takes_one_neighbour_per_past_window() {
         let mut b = AnalogBook::default();
         let zero = [0.0; 7];
-        // One window with 100 identical points counts once, so 24 windows are one short.
+        // One window with 100 identical points counts once, so K - 1 windows are one short.
         b.record_window("A", &vec![zero; 100], true);
-        for i in 0..23 {
+        for i in 0..K - 2 {
             b.record_window(&format!("W{}", i), &[zero], false);
         }
         assert!(b.predict("NOW", zero).is_none());
         b.record_window("Z", &[zero], false);
         let (p, d) = b.predict("NOW", zero).unwrap();
-        assert!((p - 1.0 / 25.0).abs() < 1e-9 && d == 0.0, "{} {}", p, d);
+        assert!((p - 1.0 / K as f64).abs() < 1e-9 && d == 0.0, "{} {}", p, d);
         assert!(b.predict("Z", zero).is_none(), "the current window is never its own analog");
         assert!(b.predict("NOW", [2.0; 7]).is_none(), "too far");
     }
