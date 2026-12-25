@@ -85,6 +85,14 @@ pub fn reserve_plan(reserve: f64, main: f64, combo: f64, btc: f64) -> (f64, f64)
     (from_main, if from_btc >= MIN_TRANSFER { from_btc } else { 0.0 })
 }
 
+/// Seconds at the start of a 15 minute window that the deposit watcher leaves to the window-start check.
+pub const WATCH_SKIP_SECS: i64 = 15;
+
+/// Whether the deposit watcher may read the balance at this Unix time.
+pub fn watch_ok(now: i64) -> bool {
+    now.rem_euclid(900) >= WATCH_SKIP_SECS
+}
+
 /// The dollars on one exchange from a GET /portfolio/balance response, if the breakdown lists it.
 pub fn exchange_balance(v: &Value, index: i64) -> Option<f64> {
     let b = v["balance_breakdown"].as_array()?.iter().find(|b| b["exchange_index"].as_i64() == Some(index))?;
@@ -183,6 +191,14 @@ mod tests {
     fn combo_moves_do_not_count_toward_the_daily_cap() {
         let ledger = "{\"ts\":\"2026-12-15T00:00:00+00:00\",\"dollars\":20.0,\"to\":2}\n{\"ts\":\"2026-12-15T00:01:00+00:00\",\"dollars\":25.0,\"to\":1}\n";
         assert_eq!(moved_on(ledger, "2026-12-15"), 20.0);
+    }
+
+    #[test]
+    fn the_deposit_watcher_skips_the_first_seconds_of_each_window() {
+        assert!(!watch_ok(900 * 5));
+        assert!(!watch_ok(900 * 5 + 14));
+        assert!(watch_ok(900 * 5 + 15));
+        assert!(watch_ok(900 * 5 + 899));
     }
 
     #[test]

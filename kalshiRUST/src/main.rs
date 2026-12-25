@@ -2938,18 +2938,30 @@ async fn kalshi_post(client: &reqwest::Client, rest_base: &str, api_key_id: &str
 /// With AUTO_TOPUP on, moves cash from the main exchange to the BTC exchange once it falls under the floor (see topup.rs).
 /// Kalshi settles the transfer asynchronously, so it waits a few seconds before the caller reads the balance again.
 async fn auto_topup(ctx: &Ctx) {
+    auto_topup_run(ctx, false).await
+}
+
+/// The deposit watcher's check: sweeps whenever there is cash on exchange 0, whatever TOPUP_EVERY_SECS says.
+async fn auto_topup_deposit(ctx: &Ctx) {
+    auto_topup_run(ctx, true).await
+}
+
+async fn auto_topup_run(ctx: &Ctx, deposit: bool) {
+    // The window-start call and the deposit watcher share this lock, so the same cash is never sent twice.
+    static TOPUP_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _guard = TOPUP_LOCK.lock().await;
     let reserve: f64 = env::var("COMBO_RESERVE_DOLLARS").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
     if ctx.topup.is_none() && reserve <= 0.0 {
         return;
     }
     // A window's start is when Kalshi refuses reads for a few seconds, so the balance is asked for up to three times.
-    let mut read = kalshi_get(&ctx.client, ctx.rest_base, &ctx.api_key_id, &ctx.pem_path, "/portfolio/balance").await;
+    let mut read = kalshi_get(&ctx.client, ctx.rest_base, &ctx.api_key_id, &ctx.pem_path, "/portfolio/balance").await.map_err(|e| e.to_string());
     for wait in [2u64, 4] {
         if read.is_ok() {
             break;
         }
         sleep(Duration::from_secs(wait)).await;
-        read = kalshi_get(&ctx.client, ctx.rest_base, &ctx.api_key_id, &ctx.pem_path, "/portfolio/balance").await;
+        read = kalshi_get(&ctx.client, ctx.rest_base, &ctx.api_key_id, &ctx.pem_path, "/portfolio/balance").await.map_err(|e| e.to_string());
     }
     let v = match read {
         Ok(v) => v,
@@ -2975,7 +2987,7 @@ async fn auto_topup(ctx: &Ctx) {
     static LAST_SWEEP: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
     let every: i64 = env::var("TOPUP_EVERY_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
     let now = chrono::Utc::now().timestamp();
-    let sweep_due = now - LAST_SWEEP.load(Ordering::Relaxed) >= every;
+    let sweep_due = deposit || now - LAST_SWEEP.load(Ordering::Relaxed) >= every;
     let Some(dollars) = cfg.plan(main, btc, moved, sweep_due) else {
         if !cfg.sweep && btc < cfg.floor {
             println!("[TOPUP] Exchange {} holds ${:.2}, under the ${:.2} floor, but nothing can move: ${:.2} on exchange {}, ${:.2} moved today, {}", BTC_EXCHANGE_INDEX, btc, cfg.floor, main, topup::MAIN_EXCHANGE_INDEX, moved, cfg.cap_label());
@@ -2992,7 +3004,7 @@ async fn auto_topup(ctx: &Ctx) {
 async fn exchange_transfer(ctx: &Ctx, dollars: f64, from: i64, to: i64, note: &str) -> bool {
     let id = topup::uuid_v4();
     let body = topup::body(dollars, from, to, &id);
-    match kalshi_post(&ctx.client, ctx.rest_base, &ctx.api_key_id, &ctx.pem_path, topup::PATH, &body).await {
+    match kalshi_post(&ctx.client, ctx.rest_base, &ctx.api_key_id, &ctx.pem_path, topup::PATH, &body).await.map_err(|e| e.to_string()) {
         Ok(r) => {
             let transfer_id = r["transfer_id"].as_str().unwrap_or("unknown");
             topup::record(topup::LEDGER, dollars, from, to, transfer_id, &id);
@@ -3204,6 +3216,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if let Some(r) = env::var("COMBO_RESERVE_DOLLARS").ok().and_then(|v| v.parse::<f64>().ok()).filter(|r| *r > 0.0) {
         println!("[TOPUP] Combo reserve: keep exchange {} at ${:.2}, from exchange {} first, then exchange {} down to ${:.2}", topup::COMBO_EXCHANGE_INDEX, r, topup::MAIN_EXCHANGE_INDEX, BTC_EXCHANGE_INDEX, topup::BTC_KEEP);
+    }
+    // TOPUP_WATCH_SECS (0 = off) checks exchange 0 that often while live, so a deposit is swept within about that long
+    // instead of waiting for the hourly check (Dec 25, the owner: "whenever i deposit money and it goes to exchange 0,
+    // automatically send it to exchange 2"). The first WATCH_SKIP_SECS of each 15 minute window are left to the
+    // window-start check, since Kalshi refuses balance reads then (429).
+    let watch: u64 = env::var("TOPUP_WATCH_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+    if watch > 0 && ctx.topup.as_ref().map_or(false, |t| t.sweep) {
+        println!("[TOPUP] Deposit watch: exchange {} is checked every {} s while live, outside the first {} s of a window", topup::MAIN_EXCHANGE_INDEX, watch, topup::WATCH_SKIP_SECS);
+        let c = ctx.clone();
+        tokio::spawn(async move {
+            loop {
+                sleep(Duration::from_secs(watch)).await;
+                if c.is_live() && topup::watch_ok(chrono::Utc::now().timestamp()) {
+                    auto_topup_deposit(&c).await;
+                }
+            }
+        });
     }
 
     {
