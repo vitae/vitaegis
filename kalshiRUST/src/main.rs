@@ -211,6 +211,30 @@ const FORECAST_MAX_CROSSES: u32 = 3;
 /// $100 a bet, fees in: 238-41 +$2,612 against 208-39 +$2,017; the 32 second bets won 30 (+$210 / +$313 / +$79 by period). Small sample.
 const FORECAST_MAX_BUYS: u32 = 2;
 const FORECAST_REBUY_GAP_SECS: i64 = 120;
+/// Dec 25 03:02 UTC, owner: "fix it and send it live" after the 2:21 PM HST real Forecast loss (NO at 76c, 9 minutes left, BTC $74 under
+/// the strike a minute after a $60 drop, then back over). The first Forecast buy of a window waits until the same side has kept signalling
+/// for FORECAST_HOLD_SECS in a row; a gap of 5 s or a side change restarts the count, and the window is not dropped, it can still buy later.
+/// Replay of 73 paper Forecast bets Dec 21-25 (decided only on data from entry+60 s): kept 32, won 31, against 12 losses of 73 taken at once.
+const FORECAST_HOLD_SECS: i64 = 60;
+fn forecast_hold_ok(cand: &mut Option<(Side, i64, i64)>, side: Option<Side>, now: i64, buys: u32) -> bool {
+    let Some(s) = side else {
+        *cand = None;
+        return false;
+    };
+    if buys > 0 {
+        return true;
+    }
+    match *cand {
+        Some((cs, since, seen)) if cs == s && now - seen <= 5 => {
+            *cand = Some((cs, since, now));
+            now - since >= FORECAST_HOLD_SECS
+        }
+        _ => {
+            *cand = Some((s, now, now));
+            false
+        }
+    }
+}
 fn forecast_buy_due(buys: u32, first_side: Option<Side>, side: Side, secs_since_last: i64, sigmas_ahead: Option<f64>) -> bool {
     match buys {
         0 => true,
@@ -4016,6 +4040,7 @@ async fn run_window(
     let mut wait_done = false;
     let mut forecast_buys = 0u32;
     let mut forecast_last = 0i64;
+    let mut forecast_cand: Option<(Side, i64, i64)> = None;
     let mut forecast_side: Option<Side> = None;
     let mut no_loss_done = false;
     let mut rebuy_low: Option<f64> = None;
@@ -4775,7 +4800,9 @@ async fn run_window(
                         let (s5, s60) = { let v = ctx.vol.lock().unwrap(); (v.sigma_per_sec_over(now, 5, 3), v.sigma_per_sec(now)) };
                         if let (Some(s5), Some(s60)) = (s5, s60) {
                             if let Some(pf) = forecast_p_up(spot, strike, rem, s5, s60) {
-                                if let Some(edge) = learn_entry(pf, bid, ask).filter(|e| forecast_buy_due(forecast_buys, forecast_side, e.side, now - forecast_last, side_sigmas_ahead(spot, strike, rem, s5, s60, e.side))) {
+                                let forecast_cand_edge = learn_entry(pf, bid, ask).filter(|e| forecast_buy_due(forecast_buys, forecast_side, e.side, now - forecast_last, side_sigmas_ahead(spot, strike, rem, s5, s60, e.side)));
+                                let forecast_held = forecast_hold_ok(&mut forecast_cand, forecast_cand_edge.as_ref().map(|e| e.side), now, forecast_buys);
+                                if let Some(edge) = forecast_cand_edge.filter(|_| forecast_held) {
                                     let (balance, allowed) = sim_state(ctx).await;
                                     let note = format!("forecast | {:.0}s left | BTC {:+.0} from the strike, close forecast {:.0}% up against an ask of {:.0}c | volatility {:.2}/{:.2} per sqrt-second x {:.1} | sim balance ${:.2}",
                                         rem, spot - strike, pf * 100.0, edge.price * 100.0, s5 * spot, s60 * spot, FORECAST_VOL_SCALE, balance);
@@ -7122,6 +7149,19 @@ mod tests {
             let d = real_stake(&trades, "forecast", 100.0, 0.9, 0.79);
             assert!((d - live_flat_stake(100.0)).abs() < 1e-9 && (d - 94.0).abs() < 1e-9, "{}", d);
         }
+    }
+
+    #[test]
+    fn forecast_first_buy_waits_a_minute_for_the_same_side() {
+        let mut c = None;
+        let ok: Vec<bool> = (100..=160).map(|t| forecast_hold_ok(&mut c, Some(Side::No), t, 0)).collect();
+        assert!(ok[..60].iter().all(|b| !b) && ok[60], "buys only once 60 s have passed");
+        let mut c = None;
+        assert!(!forecast_hold_ok(&mut c, Some(Side::No), 100, 0));
+        assert!(!forecast_hold_ok(&mut c, Some(Side::Yes), 101, 0));
+        assert!(!forecast_hold_ok(&mut c, Some(Side::Yes), 170, 0), "a gap over 5 s restarts the count");
+        assert!(forecast_hold_ok(&mut c, Some(Side::Yes), 171, 1), "the second buy is not delayed");
+        assert!(!forecast_hold_ok(&mut c, None, 200, 0) && c.is_none());
     }
 
     #[test]
