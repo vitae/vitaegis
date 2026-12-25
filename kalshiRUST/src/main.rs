@@ -2959,6 +2959,16 @@ async fn auto_topup_run(ctx: &Ctx, deposit: bool) {
     if ctx.topup.is_none() && reserve <= 0.0 {
         return;
     }
+    // TOPUP_DAILY_UTC_HOUR sweeps once a day, at the first window start from that UTC hour on (Dec 25, the owner: "check it
+    // once a day at 6am", Hawaii, so 16). It reads the balance only then, and counts the day done once the balance was read.
+    static LAST_DAILY_CHECK: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(-1);
+    let daily: Option<i64> = env::var("TOPUP_DAILY_UTC_HOUR").ok().and_then(|v| v.parse().ok()).filter(|h| (0..24).contains(h));
+    let today = chrono::Utc::now().timestamp().div_euclid(86_400);
+    if let (Some(h), true) = (daily, reserve <= 0.0 && !deposit) {
+        if !topup::daily_due(chrono::Utc::now().timestamp(), h, LAST_DAILY_CHECK.load(Ordering::Relaxed)) {
+            return;
+        }
+    }
     // A window's start is when Kalshi refuses reads for a few seconds, so the balance is asked for up to three times.
     let mut read = kalshi_get(&ctx.client, ctx.rest_base, &ctx.api_key_id, &ctx.pem_path, "/portfolio/balance").await.map_err(|e| e.to_string());
     for wait in [2u64, 4] {
@@ -2975,6 +2985,9 @@ async fn auto_topup_run(ctx: &Ctx, deposit: bool) {
     let (Some(mut main), Some(mut btc)) = (topup::exchange_balance(&v, topup::MAIN_EXCHANGE_INDEX), topup::exchange_balance(&v, BTC_EXCHANGE_INDEX)) else {
         return println!("[TOPUP] The balance has no per-exchange breakdown; no transfer");
     };
+    if daily.is_some() && !deposit {
+        LAST_DAILY_CHECK.store(today, Ordering::Relaxed);
+    }
     let combo = topup::exchange_balance(&v, topup::COMBO_EXCHANGE_INDEX).unwrap_or(0.0);
     let (from_main, from_btc) = topup::reserve_plan(reserve, main, combo, btc);
     for (dollars, from) in [(from_main, topup::MAIN_EXCHANGE_INDEX), (from_btc, BTC_EXCHANGE_INDEX)] {
@@ -2992,7 +3005,7 @@ async fn auto_topup_run(ctx: &Ctx, deposit: bool) {
     static LAST_SWEEP: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
     let every: i64 = env::var("TOPUP_EVERY_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
     let now = chrono::Utc::now().timestamp();
-    let sweep_due = deposit || now - LAST_SWEEP.load(Ordering::Relaxed) >= every;
+    let sweep_due = deposit || daily.is_some() || now - LAST_SWEEP.load(Ordering::Relaxed) >= every;
     let Some(dollars) = cfg.plan(main, btc, moved, sweep_due) else {
         if !cfg.sweep && btc < cfg.floor {
             println!("[TOPUP] Exchange {} holds ${:.2}, under the ${:.2} floor, but nothing can move: ${:.2} on exchange {}, ${:.2} moved today, {}", BTC_EXCHANGE_INDEX, btc, cfg.floor, main, topup::MAIN_EXCHANGE_INDEX, moved, cfg.cap_label());
@@ -3221,6 +3234,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if let Some(r) = env::var("COMBO_RESERVE_DOLLARS").ok().and_then(|v| v.parse::<f64>().ok()).filter(|r| *r > 0.0) {
         println!("[TOPUP] Combo reserve: keep exchange {} at ${:.2}, from exchange {} first, then exchange {} down to ${:.2}", topup::COMBO_EXCHANGE_INDEX, r, topup::MAIN_EXCHANGE_INDEX, BTC_EXCHANGE_INDEX, topup::BTC_KEEP);
+    }
+    if let Some(h) = env::var("TOPUP_DAILY_UTC_HOUR").ok().and_then(|v| v.parse::<i64>().ok()).filter(|h| (0..24).contains(h)) {
+        println!("[TOPUP] Daily sweep: everything on exchange {} moves to exchange {} once a day, at the first window start from {:02}:00 UTC", topup::MAIN_EXCHANGE_INDEX, BTC_EXCHANGE_INDEX, h);
     }
     // TOPUP_WATCH_SECS (0 = off) checks exchange 0 that often while live, so a deposit is swept within about that long
     // instead of waiting for the hourly check (Dec 25, the owner: "whenever i deposit money and it goes to exchange 0,

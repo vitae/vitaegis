@@ -85,6 +85,11 @@ pub fn reserve_plan(reserve: f64, main: f64, combo: f64, btc: f64) -> (f64, f64)
     (from_main, if from_btc >= MIN_TRANSFER { from_btc } else { 0.0 })
 }
 
+/// Whether the daily sweep is due: this UTC day has reached `hour` and no balance read was counted for the day yet.
+pub fn daily_due(now: i64, hour: i64, last_checked_day: i64) -> bool {
+    now.div_euclid(86_400) != last_checked_day && now.rem_euclid(86_400) / 3600 >= hour
+}
+
 /// Seconds at the start of a 15 minute window that the deposit watcher leaves to the window-start check.
 pub const WATCH_SKIP_SECS: i64 = 15;
 
@@ -191,6 +196,16 @@ mod tests {
     fn combo_moves_do_not_count_toward_the_daily_cap() {
         let ledger = "{\"ts\":\"2026-12-15T00:00:00+00:00\",\"dollars\":20.0,\"to\":2}\n{\"ts\":\"2026-12-15T00:01:00+00:00\",\"dollars\":25.0,\"to\":1}\n";
         assert_eq!(moved_on(ledger, "2026-12-15"), 20.0);
+    }
+
+    #[test]
+    fn the_daily_sweep_is_due_once_per_utc_day_from_its_hour() {
+        let day = 20_000 * 86_400;
+        assert!(!daily_due(day + 15 * 3600 + 3599, 16, -1));
+        assert!(daily_due(day + 16 * 3600, 16, -1));
+        assert!(daily_due(day + 23 * 3600, 16, 19_999));
+        assert!(!daily_due(day + 16 * 3600, 16, 20_000), "done today");
+        assert!(daily_due(day + 86_400 + 16 * 3600, 16, 20_000), "due again the next day");
     }
 
     #[test]
