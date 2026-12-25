@@ -1315,6 +1315,9 @@ const SIM_STAKE_DOLLARS: f64 = 100.0;
 /// Older sim trades stay in the records but no longer count toward its balance, stop or form.
 /// Analog matcher paper record Dec 21 (42 bets, one day): under 40c 9 of 18 +32%, 40-59c -15%, 60-79c -3%. Only the cheap band is kept; paper only until 100 bets at 70%.
 const ANALOG_MAX_PRICE: f64 = 0.90;
+/// Dec 25 20:03 UTC, owner: "fix analogs bug": a signal the paper account refuses (sigma gate, 60-69c band, news, the window's other side) no longer
+/// ends Analog for the window; it looks again each second until one bet is recorded. Replay Dec 10-22 with the gates as they are: the old
+/// give-up left 9 bets in 805 windows; looking again with 100 neighbours gives 63 (50 won, 75c average, -$43 at $100), so about break-even.
 /// Owner Dec 22 03:36 UTC ("2"): Double Down is off, and the analog matcher buys only with its side 1+ sigma ahead of the strike (ONE_SIGMA_GATE), which prices it near 75-90c, so the old 40c cap is lifted.
 const DOUBLE_DOWN_ON: bool = false;
 /// Double Down (owner Dec 21 23:33 UTC): paper only. After the window's first paper buy, buy the held side again whenever its price is 4c or more
@@ -4736,13 +4739,12 @@ async fn run_window(
                                 let predicted = ctx.analog.lock().unwrap().predict(&ticker, cur);
                                 let edge = predicted.and_then(|(p_yes, _)| best_edge(p_yes, Some(ask), Some(1.0 - bid))).filter(|e| e.cents >= 10.0 && (0.20..=ANALOG_MAX_PRICE).contains(&e.price));
                                 if let Some(edge) = edge {
-                                    analog_done = true;
                                     let (balance, allowed) = sim_state(ctx).await;
                                     let p_side = match edge.side { Side::Yes => edge.p_yes, Side::No => 1.0 - edge.p_yes };
                                     let note = format!("analog matcher | {:.0}s left | {:.0}% of similar past moments against an ask of {:.0}c | BTC {:+.0} from the strike | sim balance ${:.2}", rem, p_side * 100.0, edge.price * 100.0, spot - strike, balance);
                                     if allowed {
-                                        if sim_record(ctx, &ticker, strike, close_ts, spot, edge, LEARN_STAKE_DOLLARS.min(balance), "analog", &note).await
-                                            && REAL_RULES.contains(&"analog") && leg_on(ctx, false) && window_side.map_or(true, |w| w == edge.side.as_str()) && real_gate_ok(ctx, "analog", spot, strike, rem, edge.side) {
+                                        analog_done = sim_record(ctx, &ticker, strike, close_ts, spot, edge, LEARN_STAKE_DOLLARS.min(balance), "analog", &note).await;
+                                        if analog_done && REAL_RULES.contains(&"analog") && leg_on(ctx, false) && window_side.map_or(true, |w| w == edge.side.as_str()) && real_gate_ok(ctx, "analog", spot, strike, rem, edge.side) {
                                             let real_ok = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
                                             let real = live_flat_stake(*ctx.balance.lock().unwrap());
                                             if real_ok && (real / edge.price).floor() >= 1.0 {
