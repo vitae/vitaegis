@@ -89,6 +89,14 @@ impl Trade {
     }
 }
 
+/// Where the daily stop's day starts: 00:00 UTC, or DAILY_STOP_SINCE_TS (unix seconds) when that is later the same day
+/// (Dec 25, the owner: "reset the daily loss stop to zero"). Nothing is deleted; earlier trades just stop counting today.
+pub fn stop_day_start() -> i64 {
+    let midnight = chrono::Utc::now().date_naive().and_hms_opt(0, 0, 0).map(|d| d.and_utc().timestamp()).unwrap_or(0);
+    let since = std::env::var("DAILY_STOP_SINCE_TS").ok().and_then(|v| v.trim().parse::<i64>().ok()).unwrap_or(0);
+    midnight.max(since)
+}
+
 pub struct TradeBook {
     path: PathBuf,
     bot_limit: usize,
@@ -212,7 +220,7 @@ impl TradeBook {
 
     /// Realized P&L of live bot trades placed since 00:00 UTC today.
     pub fn live_pnl_today(&self) -> f64 {
-        let day_start = chrono::Utc::now().date_naive().and_hms_opt(0, 0, 0).map(|d| d.and_utc().timestamp()).unwrap_or(0);
+        let day_start = stop_day_start();
         self.trades.iter().filter(|t| t.source == "bot" && t.live() && t.placed_ts >= day_start).filter_map(|t| t.pnl).sum()
     }
 
@@ -240,7 +248,7 @@ impl TradeBook {
 
     /// How far today's realized bot P&L sits below its best running total since 00:00 UTC (0 at the day's start).
     pub fn live_drawdown_today(&self) -> f64 {
-        let day_start = chrono::Utc::now().date_naive().and_hms_opt(0, 0, 0).map(|d| d.and_utc().timestamp()).unwrap_or(0);
+        let day_start = stop_day_start();
         let mut ts: Vec<(i64, f64)> = self.trades.iter().filter(|t| t.source == "bot" && t.live() && t.placed_ts >= day_start).filter_map(|t| t.pnl.map(|p| (t.placed_ts, p))).collect();
         ts.sort_by_key(|(t, _)| *t);
         let (mut run, mut peak, mut dd) = (0.0f64, 0.0f64, 0.0f64);

@@ -2865,7 +2865,7 @@ async fn reconcile_loop(ctx: Arc<Ctx>) {
             Err(e) => println!("[RECONCILE] Could not read Kalshi's records: {}", e),
             Ok(rec) => {
                 let now = chrono::Utc::now();
-                let day_start = now.date_naive().and_hms_opt(0, 0, 0).map(|d| d.and_utc().timestamp()).unwrap_or(0);
+                let day_start = paper::stop_day_start();
                 let report = {
                     let mut b = ctx.book.lock().await;
                     let r = reconcile::reconcile(&rec.fills, &rec.settlements, &rec.client_ids, &b.trades, since, day_start, now.timestamp());
