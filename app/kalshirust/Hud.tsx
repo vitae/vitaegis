@@ -805,7 +805,7 @@ function AccountRow({
   extra,
   accent,
 }: {
-  name: 'Live' | 'Paper' | "My Account";
+  name: 'Live' | 'Paper' | 'My Account';
   accent?: 'green' | 'cyan' | 'orange';
   trades: Trade[];
   now: number;
