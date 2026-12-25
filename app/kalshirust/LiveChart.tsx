@@ -34,6 +34,7 @@ const GREEN = '#00ff00';
 const ORANGE = '#ff8000';
 const GHOST = '#c084fc';
 import BuyPanel from './BuyPanel';
+import VolumePanel from './VolumePanel';
 import { isVps } from './useVpsTrades';
 import { liveQuote, useLiveQuote } from './liveQuote';
 import { PUSH_STALE_MS, useKalshiBook } from './useKalshiBook';
@@ -1067,12 +1068,15 @@ export default function LiveChart({
             </p>
           )}
           {probe && <p className="mt-1 font-mono text-[10px] text-white/50">{probe}</p>}
-          <p
-            key={shown ?? 'none'}
-            className={`mt-1 text-4xl font-semibold tabular-nums sm:text-5xl ${shownDir === 'up' ? kalshiStyles.up : shownDir === 'down' ? kalshiStyles.down : ''}`}
-          >
-            {usd(shown)}
-          </p>
+          <div className="mt-1 flex flex-wrap items-end gap-4">
+            <p
+              key={shown ?? 'none'}
+              className={`text-4xl font-semibold tabular-nums sm:text-5xl ${shownDir === 'up' ? kalshiStyles.up : shownDir === 'down' ? kalshiStyles.down : ''}`}
+            >
+              {usd(shown)}
+            </p>
+            <VolumePanel />
+          </div>
           <p className="mt-1 text-sm">
             {gap == null || !target ? (
               <span className="text-white/60">Waiting for the window&apos;s strike</span>
