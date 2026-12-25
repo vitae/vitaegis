@@ -77,6 +77,7 @@ export async function GET(req: NextRequest) {
       (t) => !t.live && t.source !== 'manual',
     ),
     liveStop: summary.liveStop ?? null,
+    live: summary.online && summary.status?.live === true,
   };
   cache = { at: Date.now(), body };
   return NextResponse.json(body, { headers });

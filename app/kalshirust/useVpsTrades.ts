@@ -7,8 +7,9 @@ const POLL_MS = 3_000;
 
 export const isVps = (t: Trade) => t.id.startsWith('vps-');
 
-export function useVpsTrades(): Trade[] {
+export function useVpsTrades(): { trades: Trade[]; live: boolean } {
   const [trades, setTrades] = useState<Trade[]>([]);
+  const [live, setLive] = useState(false);
   useEffect(() => {
     let dead = false;
     const load = async () => {
@@ -16,8 +17,13 @@ export function useVpsTrades(): Trade[] {
       try {
         const res = await fetch('/api/kalshirust/kalshi-vps', { cache: 'no-store' });
         if (!res.ok || dead) return;
-        const body = (await res.json()) as { trades?: Trade[]; paperTrades?: Trade[] };
+        const body = (await res.json()) as {
+          trades?: Trade[];
+          paperTrades?: Trade[];
+          live?: boolean;
+        };
         if (dead) return;
+        setLive(body.live === true);
         setTrades(
           [...(body.trades ?? []), ...(body.paperTrades ?? [])]
             .filter((t) => t.source !== 'manual')
@@ -32,5 +38,5 @@ export function useVpsTrades(): Trade[] {
       window.clearInterval(timer);
     };
   }, []);
-  return trades;
+  return { trades, live };
 }

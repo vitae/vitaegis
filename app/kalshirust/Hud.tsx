@@ -215,7 +215,7 @@ export default function Hud() {
     [windowRows, liveTrades, paperTrades],
   );
   const calls = usePredictionWindows();
-  const vpsTrades = useVpsTrades();
+  const { trades: vpsTrades, live: vpsLive } = useVpsTrades();
 
   return (
     <main
@@ -257,6 +257,12 @@ export default function Hud() {
                     <>
                       <span className="text-vitae-green">live</span> +{' '}
                       <span className="text-vitae-cyan">paper</span>
+                      {vpsLive && (
+                        <>
+                          {' '}
+                          + <span className="text-vitae-orange">orange</span>
+                        </>
+                      )}
                     </>
                   ) : (
                     'no real orders'
@@ -831,7 +837,9 @@ function StakeControl({
         Each real bet is this many dollars, capped at 94% of the cash on exchange 2. The bot checks
         for a new size every 2 seconds with one tiny database read; it reads the Kalshi cash only
         once per 15-minute window.
-        {inForce ? '' : ' Not in force yet: the size is saved, but the bot only follows it after its next restart.'}
+        {inForce
+          ? ''
+          : ' Not in force yet: the size is saved, but the bot only follows it after its next restart.'}
       </p>
     </div>
   );
