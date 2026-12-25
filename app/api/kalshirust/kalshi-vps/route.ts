@@ -20,13 +20,15 @@ export async function GET(req: NextRequest) {
   const db = supabaseAdmin();
   if (!db) return NextResponse.json({ error: 'Supabase is not configured' }, { status: 503 });
 
-  const [config, trades, paper, status] = await Promise.all([
-    db.from('kalshirust2_config').select('*').eq('id', 1).maybeSingle(),
+  const config = await db.from('kalshirust2_config').select('*').eq('id', 1).maybeSingle();
+  const since = (config.data as { shown_since?: string | null } | null)?.shown_since ?? null;
+  const [trades, paper, status] = await Promise.all([
     db
       .from('kalshirust2_events')
       .select('*')
       .in('kind', ['signal', 'settle'])
       .eq('live', true)
+      .gte('created_at', since ?? '1970-01-01T00:00:00Z')
       .order('created_at', { ascending: false })
       .limit(TRADE_ROWS),
     db
@@ -34,6 +36,7 @@ export async function GET(req: NextRequest) {
       .select('*')
       .in('kind', ['signal', 'settle'])
       .eq('live', false)
+      .gte('created_at', since ?? '1970-01-01T00:00:00Z')
       .order('created_at', { ascending: false })
       .limit(TRADE_ROWS),
     db
