@@ -1347,7 +1347,7 @@ const DIP_RULE_MIN_SIGMA: f64 = 0.30;
 fn dip_rule_trigger(first_buy: f64, low: f64, price: f64) -> bool {
     first_buy - low >= DIP_RULE_DROP - 1e-9 && price >= low + DIP_RULE_BOUNCE - 1e-9 && price <= DIP_RULE_MAX_PRICE + 1e-9 && price < first_buy
 }
-const SIM_START_TS: i64 = 1798236000;
+const SIM_START_TS: i64 = 1798219800;
 
 fn is_sim(t: &paper::Trade) -> bool {
     t.client_order_id.starts_with("sim-") && t.placed_ts >= SIM_START_TS
