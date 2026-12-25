@@ -31,6 +31,7 @@ import kalshiStyles from '../kalshi/kalshi.module.css';
 
 const CYAN = '#00ffff';
 const GREEN = '#00ff00';
+const ORANGE = '#ff8000';
 const GHOST = '#c084fc';
 import BuyPanel from './BuyPanel';
 import { liveQuote, useLiveQuote } from './liveQuote';
@@ -167,6 +168,41 @@ const History = memo(function History({
   );
 });
 
+const VPS_POLL_MS = 3_000;
+
+function useVpsMarks(): Trade[] {
+  const [marks, setMarks] = useState<Trade[]>([]);
+  useEffect(() => {
+    let dead = false;
+    const load = async () => {
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const res = await fetch('/api/kalshirust/kalshi-vps', { cache: 'no-store' });
+        if (!res.ok || dead) return;
+        const body = (await res.json()) as { trades?: Trade[]; paperTrades?: Trade[] };
+        if (dead) return;
+        setMarks(
+          [...(body.trades ?? []), ...(body.paperTrades ?? [])].map((t) => ({
+            ...t,
+            id: `vps-${t.id}`,
+          })),
+        );
+      } catch {}
+    };
+    void load();
+    const timer = window.setInterval(load, VPS_POLL_MS);
+    return () => {
+      dead = true;
+      window.clearInterval(timer);
+    };
+  }, []);
+  return marks;
+}
+
+const isVps = (t: Trade) => t.id.startsWith('vps-');
+const markTone = (t: Trade) =>
+  t.source === 'manual' ? 'magenta' : t.live ? (isVps(t) ? 'orange' : 'green') : 'cyan';
+
 export default function LiveChart({
   status: polledStatus,
   ledger,
@@ -191,6 +227,7 @@ export default function LiveChart({
 }) {
   const id = useId();
   const pushed = useLiveQuote();
+  const vpsMarks = useVpsMarks();
   const status =
     pushed &&
     now - pushed.at <= QUOTE_MAX_AGE_MS &&
@@ -617,8 +654,9 @@ export default function LiveChart({
     return [
       ...paperTrades.filter((t) => !t.live && inView(t)),
       ...trades.filter((t) => (t.source === 'bot' || t.source === 'manual') && inView(t)),
+      ...vpsMarks.filter((t) => t.source !== 'manual' && inView(t)),
     ];
-  }, [trades, paperTrades, x0, x1]);
+  }, [trades, paperTrades, vpsMarks, x0, x1]);
 
   const bounds = useMemo(() => {
     const strikes = windows
@@ -974,7 +1012,9 @@ export default function LiveChart({
             const tip = upSide ? my - 16 : my + 16;
             const base = upSide ? my - 4 : my + 4;
             const paid = t.priceCents == null ? null : upSide ? t.priceCents : 100 - t.priceCents;
-            const color = t.source === 'manual' ? MAGENTA : t.live ? GREEN : CYAN;
+            const color = { magenta: MAGENTA, orange: ORANGE, green: GREEN, cyan: CYAN }[
+              markTone(t)
+            ];
             return (
               <g key={t.id}>
                 <line
@@ -1388,7 +1428,7 @@ export default function LiveChart({
 
         {view && hover != null && hovered?.sample && (
           <div
-            className={`pointer-events-none absolute top-10 w-52 rounded-lg border bg-black/90 px-3 py-2 text-xs backdrop-blur ${hovered.trade ? (hovered.trade.source === 'manual' ? 'border-vitae-magenta' : hovered.trade.live ? 'border-vitae-green' : 'border-vitae-cyan') : 'border-white/15'}`}
+            className={`pointer-events-none absolute top-10 w-52 rounded-lg border bg-black/90 px-3 py-2 text-xs backdrop-blur ${hovered.trade ? { magenta: 'border-vitae-magenta', orange: 'border-vitae-orange', green: 'border-vitae-green', cyan: 'border-vitae-cyan' }[markTone(hovered.trade)] : 'border-white/15'}`}
             style={{
               left: `min(max(${(view.x(hover) / W) * 100}% + 12px, 0%), calc(100% - 13.5rem))`,
             }}
@@ -1423,12 +1463,14 @@ export default function LiveChart({
             )}
             {hovered.trade && (
               <p
-                className={`mt-1.5 border-t pt-1.5 ${hovered.trade.source === 'manual' ? 'border-vitae-magenta/40 text-vitae-magenta' : hovered.trade.live ? 'border-vitae-green/40 text-vitae-green' : 'border-vitae-cyan/40 text-vitae-cyan'}`}
+                className={`mt-1.5 border-t pt-1.5 ${{ magenta: 'border-vitae-magenta/40 text-vitae-magenta', orange: 'border-vitae-orange/40 text-vitae-orange', green: 'border-vitae-green/40 text-vitae-green', cyan: 'border-vitae-cyan/40 text-vitae-cyan' }[markTone(hovered.trade)]}`}
               >
                 {hovered.trade.source === 'manual'
                   ? 'Manual: bought'
                   : hovered.trade.live
-                    ? 'Real money: bought'
+                    ? isVps(hovered.trade)
+                      ? 'Your Account: bought'
+                      : 'Real money: bought'
                     : 'Paper: bought'}{' '}
                 {sideLabel(hovered.trade.side, hovered.trade.ticker)} at{' '}
                 {cents(hovered.trade.priceCents)} ×{hovered.trade.count ?? '—'} ·{' '}

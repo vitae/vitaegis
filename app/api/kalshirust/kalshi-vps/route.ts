@@ -20,7 +20,7 @@ export async function GET(req: NextRequest) {
   const db = supabaseAdmin();
   if (!db) return NextResponse.json({ error: 'Supabase is not configured' }, { status: 503 });
 
-  const [config, trades, status] = await Promise.all([
+  const [config, trades, paper, status] = await Promise.all([
     db.from('kalshirust2_config').select('*').eq('id', 1).maybeSingle(),
     db
       .from('kalshirust2_events')
@@ -32,11 +32,18 @@ export async function GET(req: NextRequest) {
     db
       .from('kalshirust2_events')
       .select('*')
+      .in('kind', ['signal', 'settle'])
+      .eq('live', false)
+      .order('created_at', { ascending: false })
+      .limit(TRADE_ROWS),
+    db
+      .from('kalshirust2_events')
+      .select('*')
       .eq('kind', 'status')
       .order('created_at', { ascending: false })
       .limit(100),
   ]);
-  const failed = [config, trades, status].find((r) => r.error)?.error;
+  const failed = [config, trades, paper, status].find((r) => r.error)?.error;
   if (failed)
     return NextResponse.json(
       { error: failed.message },
@@ -63,6 +70,9 @@ export async function GET(req: NextRequest) {
     realFlatDollars:
       Number((cfg as { real_flat_dollars?: unknown } | null)?.real_flat_dollars) || null,
     trades: summary.trades.filter((t) => t.source !== 'manual'),
+    paperTrades: summarize((paper.data ?? []) as KalshirustEvent[]).trades.filter(
+      (t) => !t.live && t.source !== 'manual',
+    ),
     liveStop: summary.liveStop ?? null,
   };
   cache = { at: Date.now(), body };
