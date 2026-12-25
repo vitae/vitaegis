@@ -1868,11 +1868,13 @@ const LATE_LIVE: bool = false;
 /// Dec 24 01:14 UTC, owner: "make a 30% bet of our max amount in exchange 2 each time live": each real bet is REAL_MAX_SHARE of the max, not a flat $10.
 /// Dec 24 18:56 UTC, owner: "bet 100 each time": every real bet is $100, or 94% of the balance when that is less.
 /// Dec 25 00:23 UTC, owner: "Change live bets to 102": 100 became 102, same 94% cap.
-const LIVE_STAKE_DOLLARS: f64 = 102.0;
+/// Dec 25 13:45 UTC, owner: "Change bets to 30% of whatever is in exchange 2": no flat dollar size; each real bet is
+/// REAL_MAX_SHARE of the cash on exchange 2, a straight 30% (the 70% left covers the fee, so no fee room comes off first).
+const LIVE_STAKE_DOLLARS: f64 = f64::INFINITY;
 const LIVE_FEE_ROOM: f64 = 0.94;
 
 fn live_flat_stake(balance: f64) -> f64 {
-    LIVE_STAKE_DOLLARS.min(balance.max(0.0) * LIVE_FEE_ROOM) * REAL_MAX_SHARE
+    LIVE_STAKE_DOLLARS.min(balance.max(0.0) * REAL_MAX_SHARE.min(LIVE_FEE_ROOM))
 }
 
 /// Dec 15 audit: whole-balance bets have negative expected log growth even at the learning model's best record
@@ -1896,7 +1898,8 @@ fn min_cushion_z(tag: &str) -> f64 {
 /// Dec 16 02:12 UTC, the owner: "Bet 20% of the maximum each time". 0.5 became 0.2.
 /// 06:48 UTC, the owner: "restart the bot and do max bets". 0.2 became 1.0: the whole max stake (94% of the balance).
 /// Dec 19 21:05 UTC, the owner: "bet 30% of our max". 1.0 became 0.3, applied inside live_flat_stake so every rule uses it.
-const REAL_MAX_SHARE: f64 = 1.0;
+/// Dec 25 13:45 UTC, owner: "30% of whatever is in exchange 2". 1.0 became 0.3, a share of the whole exchange 2 balance.
+const REAL_MAX_SHARE: f64 = 0.3;
 
 /// Dec 24 17:24 UTC, owner: "I don't want the first real loss to drop bets to 10%, keep it at 30%". Real bets are flat
 /// REAL_MAX_SHARE of the balance, before and after losses; this replaces the Dec 24 02:03 UTC switch to quarter Kelly after
@@ -7189,7 +7192,7 @@ mod tests {
         let ts = 1_798_140_000;
         for trades in [vec![], vec![mk(ts, 5.0)], vec![mk(ts, -9.0)], vec![mk(ts, -9.0), mk(ts + 900, -9.0)]] {
             let d = real_stake(&trades, "forecast", 100.0, 0.9, 0.79);
-            assert!((d - live_flat_stake(100.0)).abs() < 1e-9 && (d - 94.0).abs() < 1e-9, "{}", d);
+            assert!((d - live_flat_stake(100.0)).abs() < 1e-9 && (d - 30.0).abs() < 1e-9, "{}", d);
         }
     }
 
@@ -7209,10 +7212,10 @@ mod tests {
     }
 
     #[test]
-    fn every_real_order_is_the_flat_stake_or_the_balance_less_fee_room() {
-        assert!((live_flat_stake(250.0) - 102.0).abs() < 1e-9);
-        assert!((live_flat_stake(118.0) - 102.0).abs() < 1e-9);
-        assert!((live_flat_stake(10.0) - 9.4).abs() < 1e-9);
+    fn every_real_order_is_30_percent_of_the_exchange_2_balance() {
+        assert!((live_flat_stake(250.0) - 75.0).abs() < 1e-9);
+        assert!((live_flat_stake(1000.0) - 300.0).abs() < 1e-9);
+        assert!((live_flat_stake(10.0) - 3.0).abs() < 1e-9);
         assert!(live_flat_stake(-1.0).abs() < 1e-9);
     }
 
