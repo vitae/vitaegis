@@ -107,12 +107,5 @@ pub async fn run_websocket_feed(target_ticker: String) -> Result<(), Box<dyn std
 }
 
 fn sign_message(pem_path: &str, message: &str) -> Result<String, Box<dyn std::error::Error>> {
-    let pem_contents = fs::read_to_string(pem_path)?;
-    let base64_clean = pem_contents.lines().filter(|l| !l.starts_with("-----")).collect::<String>();
-    let der_bytes = general_purpose::STANDARD.decode(base64_clean)?;
-    let priv_key = ring::signature::RsaKeyPair::from_pkcs8(&der_bytes)?;
-    let rng = ring::rand::SystemRandom::new();
-    let mut signature = vec![0; priv_key.public().modulus_len()];
-    priv_key.sign(&ring::signature::RSA_PSS_SHA256, &rng, message.as_bytes(), &mut signature)?;
-    Ok(general_purpose::STANDARD.encode(&signature))
+    Ok(crate::signer::sign(pem_path, message)?)
 }
