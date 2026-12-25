@@ -1389,7 +1389,7 @@ const CHIP: Record<Filter, [string, string]> = {
 };
 const FILTERS: Record<Filter, string> = {
   all: 'All',
-  gap: 'Gap Rule',
+  gap: 'RISK',
   paper: 'Paper',
   live: 'Live',
   vps: 'Your Account',
@@ -1531,8 +1531,8 @@ function TradeList({
                         );
                       })()}
                     </Td>
-                    <Td className={color}>
-                      {hand ? 'Manual' : ruleOf(t)}
+                    <Td className={ruleOf(t) === 'gap' && !hand ? 'text-vitae-yellow' : color}>
+                      {hand ? 'Manual' : ruleOf(t) === 'gap' ? 'RISK' : ruleOf(t)}
                       <span className="ml-2 text-[10px] uppercase tracking-[0.15em] opacity-60">
                         {hand
                           ? ''
