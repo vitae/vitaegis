@@ -1873,8 +1873,21 @@ const LATE_LIVE: bool = false;
 const LIVE_STAKE_DOLLARS: f64 = f64::INFINITY;
 const LIVE_FEE_ROOM: f64 = 0.94;
 
+/// REAL_FLAT_DOLLARS, set in one server's environment, makes each real bet that many dollars, or LIVE_FEE_ROOM of the
+/// balance when that is less (Dec 25 20:09 UTC, the owner: "on the second bot, set bets at 100 every time"). Unset, the
+/// 30% share above applies, so a deploy from main never changes the other server.
 fn live_flat_stake(balance: f64) -> f64 {
-    LIVE_STAKE_DOLLARS.min(balance.max(0.0) * REAL_MAX_SHARE.min(LIVE_FEE_ROOM))
+    let flat = env::var("REAL_FLAT_DOLLARS").ok().and_then(|v| v.parse::<f64>().ok()).filter(|d| *d > 0.0);
+    let share = REAL_MAX_SHARE.min(LIVE_FEE_ROOM);
+    flat_or_share(flat, balance, share).min(LIVE_STAKE_DOLLARS)
+}
+
+fn flat_or_share(flat: Option<f64>, balance: f64, share: f64) -> f64 {
+    let b = balance.max(0.0);
+    match flat {
+        Some(d) => d.min(b * LIVE_FEE_ROOM),
+        None => b * share,
+    }
 }
 
 /// Dec 15 audit: whole-balance bets have negative expected log growth even at the learning model's best record
@@ -6365,6 +6378,14 @@ mod tests {
         assert!((sim_pnl_today(&trades, now) - (1.9 - 8.1)).abs() < 1e-9);
         assert_eq!(sim_results(&trades, "pullback"), vec![true, false]);
         assert!(live_results(&trades, "pullback").is_empty());
+    }
+
+    #[test]
+    fn a_flat_real_bet_is_capped_by_the_balance_and_unset_is_the_share() {
+        assert_eq!(flat_or_share(Some(100.0), 500.0, 0.3), 100.0);
+        assert!((flat_or_share(Some(100.0), 50.0, 0.3) - 47.0).abs() < 1e-9);
+        assert!((flat_or_share(None, 500.0, 0.3) - 150.0).abs() < 1e-9);
+        assert_eq!(flat_or_share(Some(100.0), -5.0, 0.3), 0.0);
     }
 
     #[test]
