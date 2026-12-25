@@ -260,7 +260,7 @@ export default function Hud() {
                       {vpsLive && (
                         <>
                           {' '}
-                          + <span className="text-vitae-orange">orange</span>
+                          <span className="text-vitae-orange">+ yours</span>
                         </>
                       )}
                     </>
