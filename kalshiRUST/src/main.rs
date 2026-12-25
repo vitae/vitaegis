@@ -216,12 +216,14 @@ const FORECAST_REBUY_GAP_SECS: i64 = 120;
 /// for FORECAST_HOLD_SECS in a row; a gap of 5 s or a side change restarts the count, and the window is not dropped, it can still buy later.
 /// Replay of 73 paper Forecast bets Dec 21-25 (decided only on data from entry+60 s): kept 32, won 31, against 12 losses of 73 taken at once.
 const FORECAST_HOLD_SECS: i64 = 60;
+/// Off until the owner decides (Dec 25 03:08 UTC): replay shows fewer losses but about 38% less profit and 41 of 73 bets skipped.
+const FORECAST_HOLD_ON: bool = false;
 fn forecast_hold_ok(cand: &mut Option<(Side, i64, i64)>, side: Option<Side>, now: i64, buys: u32) -> bool {
     let Some(s) = side else {
         *cand = None;
         return false;
     };
-    if buys > 0 {
+    if buys > 0 || !FORECAST_HOLD_ON {
         return true;
     }
     match *cand {
@@ -7154,6 +7156,10 @@ mod tests {
     #[test]
     fn forecast_first_buy_waits_a_minute_for_the_same_side() {
         let mut c = None;
+        if !FORECAST_HOLD_ON {
+            assert!(forecast_hold_ok(&mut c, Some(Side::No), 100, 0), "off: no wait");
+            return;
+        }
         let ok: Vec<bool> = (100..=160).map(|t| forecast_hold_ok(&mut c, Some(Side::No), t, 0)).collect();
         assert!(ok[..60].iter().all(|b| !b) && ok[60], "buys only once 60 s have passed");
         let mut c = None;
