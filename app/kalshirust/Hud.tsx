@@ -660,21 +660,21 @@ function KalshiVps({ now }: { now: number }) {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-2">
           <h2 className="text-sm font-semibold uppercase tracking-[0.2em] text-vitae-orange">
-            Kalshi VPS
+            Rob&apos;s Account · Kalshi VPS
           </h2>
           <HostPill config={data?.config ?? null} now={now} trades={trades} />
         </div>
         {data && <Controls host="kalshi" config={data.config} onChanged={onChanged} />}
       </div>
       <AccountRow
-        name="Kalshi VPS"
+        name="Rob's Account"
         accent="orange"
         trades={trades}
         now={now}
         hero={
           <div className="glass-panel relative overflow-hidden rounded-2xl border border-vitae-orange/40 p-5 shadow-[0_0_40px_rgba(255,128,0,0.12)]">
             <p className="text-[11px] uppercase tracking-[0.2em] text-vitae-orange/90">
-              Live account · real money, separate records
+              Rob&apos;s Account · real money
             </p>
             <p className="mt-2 text-4xl font-semibold text-vitae-orange [text-shadow:0_0_18px_rgba(255,128,0,0.55)] sm:text-5xl">
               {signedDollars(all.pnlCents)}
@@ -805,7 +805,7 @@ function AccountRow({
   extra,
   accent,
 }: {
-  name: 'Live' | 'Paper' | 'Kalshi VPS';
+  name: 'Live' | 'Paper' | "Rob's Account";
   accent?: 'green' | 'cyan' | 'orange';
   trades: Trade[];
   now: number;
