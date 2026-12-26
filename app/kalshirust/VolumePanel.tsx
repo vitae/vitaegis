@@ -75,7 +75,7 @@ export default function VolumePanel() {
   const height = 56;
   const slot = bars.length ? width / bars.length : width;
   return (
-    <div className="ml-auto min-w-0 max-w-[16rem] flex-1 rounded-xl border border-white/10 bg-white/[0.03] p-3 text-xs">
+    <div className="w-full rounded-xl border border-white/10 bg-white/[0.03] p-3 text-xs">
       <div className="flex flex-wrap gap-1" role="group" aria-label="Volume period">
         {RANGES.map((r) => (
           <button

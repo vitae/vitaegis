@@ -4,7 +4,7 @@
 // now as the gap rule sees it, the chart model against the market, and every trade. Polls
 // /api/kalshirust every second and takes the bot's real-time heartbeat push in between.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Calm from './Calm';
 import WinGauge from './WinGauge';
 import { useRiskBets } from './useRisk';
@@ -60,6 +60,7 @@ import {
   type Payload,
 } from './Board';
 import LiveChart from './LiveChart';
+import VolumePanel from './VolumePanel';
 import { isVps, useVpsTrades } from './useVpsTrades';
 import { liveQuote, useLiveChannel, useLiveJoined } from './liveQuote';
 import {
@@ -336,7 +337,7 @@ export default function Hud() {
               note="What the gap rule sees this second: the chart model's chance against Kalshi's price, and whether that clears the bar to bet."
             >
               <NowPanel status={status} trades={[...paperTrades, ...liveTrades]} now={now} />
-              <HandTracker trades={appTrades} />
+              <HandTracker trades={appTrades} aside={<VolumePanel />} />
               <div className="mt-4">
                 <LiveChart
                   status={status}
@@ -899,54 +900,60 @@ function useAppTrades() {
 function HandTracker({
   trades,
   title = 'Your Kalshi app bets · outside the bot',
+  aside,
 }: {
   trades: AppTrade[] | null;
   title?: string;
+  aside?: ReactNode;
 }) {
   const open = (trades ?? []).filter((t) => t.result === 'open');
   const recent = (trades ?? []).filter((t) => t.result !== 'open').slice(0, 6);
   return (
-    <div className="mt-4 rounded-2xl border border-vitae-magenta/40 bg-vitae-magenta/[0.06] p-4 shadow-[0_0_30px_rgba(255,0,255,0.10)]">
-      <p className="text-[11px] uppercase tracking-[0.2em] text-vitae-magenta/90">{title}</p>
-      {trades == null || trades.length === 0 ? (
-        <p className="mt-2 text-sm text-white/60">
-          No app bets recorded yet. Each one shows here, one by one, once the bot starts reporting
-          them.
-        </p>
-      ) : (
-        <ul className="mt-2 space-y-1 text-sm">
-          {[...open, ...recent].map((t) => {
-            const count = Number(t.count);
-            const price = Number(t.price_cents);
-            const stake = Math.round(count * price + Number(t.fee_cents));
-            return (
-              <li
-                key={t.order_id}
-                className="flex flex-wrap items-baseline gap-x-4 gap-y-0.5 text-vitae-magenta"
-              >
-                <span className="text-vitae-magenta/70">{hst(t.placed_at, true)}</span>
-                <span className="font-semibold">
-                  {t.side === 'yes' ? '▲ UP' : '▼ DOWN'} {count}× at {Math.round(price * 10) / 10}¢
-                </span>
-                <span className="text-vitae-magenta/80">{dollars(stake)} bet</span>
-                <span className="text-vitae-magenta/80">
-                  wins {signedDollars(Math.round(count * 100 - stake))}
-                </span>
-                {t.result === 'open' ? (
-                  <span className="text-vitae-magenta/70">open</span>
-                ) : (
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-xs font-semibold ${t.result === 'won' ? 'bg-vitae-green/15 text-vitae-green' : 'bg-vitae-red/15 text-vitae-red'}`}
-                  >
-                    {t.result === 'won' ? 'WON' : 'LOST'}
-                    {t.pnl_cents == null ? '' : ` ${signedDollars(t.pnl_cents)}`}
+    <div className="mt-4 flex flex-wrap items-start gap-4 rounded-2xl border border-vitae-magenta/40 bg-vitae-magenta/[0.06] p-4 shadow-[0_0_30px_rgba(255,0,255,0.10)]">
+      <div className="min-w-0 flex-1 basis-72">
+        <p className="text-[11px] uppercase tracking-[0.2em] text-vitae-magenta/90">{title}</p>
+        {trades == null || trades.length === 0 ? (
+          <p className="mt-2 text-sm text-white/60">
+            No app bets recorded yet. Each one shows here, one by one, once the bot starts reporting
+            them.
+          </p>
+        ) : (
+          <ul className="mt-2 space-y-1 text-sm">
+            {[...open, ...recent].map((t) => {
+              const count = Number(t.count);
+              const price = Number(t.price_cents);
+              const stake = Math.round(count * price + Number(t.fee_cents));
+              return (
+                <li
+                  key={t.order_id}
+                  className="flex flex-wrap items-baseline gap-x-4 gap-y-0.5 text-vitae-magenta"
+                >
+                  <span className="text-vitae-magenta/70">{hst(t.placed_at, true)}</span>
+                  <span className="font-semibold">
+                    {t.side === 'yes' ? '▲ UP' : '▼ DOWN'} {count}× at {Math.round(price * 10) / 10}
+                    ¢
                   </span>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
+                  <span className="text-vitae-magenta/80">{dollars(stake)} bet</span>
+                  <span className="text-vitae-magenta/80">
+                    wins {signedDollars(Math.round(count * 100 - stake))}
+                  </span>
+                  {t.result === 'open' ? (
+                    <span className="text-vitae-magenta/70">open</span>
+                  ) : (
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-xs font-semibold ${t.result === 'won' ? 'bg-vitae-green/15 text-vitae-green' : 'bg-vitae-red/15 text-vitae-red'}`}
+                    >
+                      {t.result === 'won' ? 'WON' : 'LOST'}
+                      {t.pnl_cents == null ? '' : ` ${signedDollars(t.pnl_cents)}`}
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+      {aside && <div className="ml-auto w-full shrink-0 sm:w-64">{aside}</div>}
     </div>
   );
 }
