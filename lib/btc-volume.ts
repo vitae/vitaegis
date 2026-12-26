@@ -1,4 +1,4 @@
-export type VolumeRange = '6h' | '12h' | '24h' | 'week' | 'month' | 'year';
+export type VolumeRange = '1h' | '3h' | '6h' | '12h' | '24h' | 'week' | 'month' | 'year';
 
 export interface VolumeSpec {
   spanSec: number;
@@ -8,6 +8,8 @@ export interface VolumeSpec {
 }
 
 export const VOLUME_RANGES: Record<VolumeRange, VolumeSpec> = {
+  '1h': { spanSec: 3600, granularity: 60, bucketSec: 60, ttlMs: 30_000 },
+  '3h': { spanSec: 3 * 3600, granularity: 60, bucketSec: 180, ttlMs: 30_000 },
   '6h': { spanSec: 6 * 3600, granularity: 300, bucketSec: 300, ttlMs: 60_000 },
   '12h': { spanSec: 12 * 3600, granularity: 900, bucketSec: 900, ttlMs: 60_000 },
   '24h': { spanSec: 24 * 3600, granularity: 900, bucketSec: 1800, ttlMs: 60_000 },

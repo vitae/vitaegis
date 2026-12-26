@@ -1068,10 +1068,10 @@ export default function LiveChart({
             </p>
           )}
           {probe && <p className="mt-1 font-mono text-[10px] text-white/50">{probe}</p>}
-          <div className="mt-1 flex flex-wrap items-end gap-4">
+          <div className="mt-1 flex items-end gap-4">
             <p
               key={shown ?? 'none'}
-              className={`text-4xl font-semibold tabular-nums sm:text-5xl ${shownDir === 'up' ? kalshiStyles.up : shownDir === 'down' ? kalshiStyles.down : ''}`}
+              className={`shrink-0 text-4xl font-semibold tabular-nums sm:text-5xl ${shownDir === 'up' ? kalshiStyles.up : shownDir === 'down' ? kalshiStyles.down : ''}`}
             >
               {usd(shown)}
             </p>
