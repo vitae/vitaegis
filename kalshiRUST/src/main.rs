@@ -210,6 +210,12 @@ const FORECAST_MAX_CROSSES: u32 = 3;
 /// more after the first, Forecast still signals it with BTC 1.0+ sigmas ahead (1.0 in RISK too) at 79c or less. Replay Dec 10-24,
 /// $100 a bet, fees in: 238-41 +$2,612 against 208-39 +$2,017; the 32 second bets won 30 (+$210 / +$313 / +$79 by period). Small sample.
 const FORECAST_MAX_BUYS: u32 = 2;
+/// Dec 26 05:10 UTC, owner: "halve forecast's real bet size and bet only when bitcoin is $90 or more from the strike". Real Forecast bets only
+/// when BTC is FORECAST_REAL_MIN_DIST_USD or more from the strike and at FORECAST_REAL_SIZE_SHARE of the usual real stake; paper Forecast is
+/// unchanged. Paper Forecast Dec 21-26: 85 bets, 70 won, +$707; the $90 line kept 13 (12 won, +$212) and blocks the three real losses of
+/// Dec 24-26 (BTC $74, $54 and $60 from the strike); a lower line or a higher sigma line cut winners as fast as losers.
+const FORECAST_REAL_MIN_DIST_USD: f64 = 90.0;
+const FORECAST_REAL_SIZE_SHARE: f64 = 0.5;
 const FORECAST_REBUY_GAP_SECS: i64 = 120;
 /// Dec 25 03:17 UTC, owner: "change that forecast fix to wait only after a sharp move since that brings the most net profit". Forecast's first buy
 /// of a window (paper and real) waits FORECAST_HOLD_SECS when BTC has moved FORECAST_SHARP_MOVE_USD or more toward the side in the last 60 s, the pattern
@@ -4910,9 +4916,9 @@ async fn run_window(
                                         forecast_buys += 1;
                                         forecast_last = now;
                                         forecast_side = Some(edge.side);
-                                        if leg_on(ctx, false) && window_side.map_or(true, |w| w == edge.side.as_str()) && real_gate_ok(ctx, "forecast", spot, strike, rem, edge.side) {
+                                        if leg_on(ctx, false) && (spot - strike).abs() >= FORECAST_REAL_MIN_DIST_USD && window_side.map_or(true, |w| w == edge.side.as_str()) && real_gate_ok(ctx, "forecast", spot, strike, rem, edge.side) {
                                             let real_ok = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
-                                            let real = live_flat_stake(*ctx.balance.lock().unwrap());
+                                            let real = live_flat_stake(*ctx.balance.lock().unwrap()) * FORECAST_REAL_SIZE_SHARE;
                                             if real_ok && (real / edge.price).floor() >= 1.0 {
                                                 let rnote = format!("{} | real", note.split(" | sim balance").next().unwrap_or(&note));
                                                 if enter(ctx, &ticker, strike, close_ts, spot, pf, pf, 0.0, edge, real, "BTC 15 min (forecast)", "forecast", &rnote).await {
