@@ -129,15 +129,17 @@ export function WindowsSection({
   now,
   config,
   index,
+  yours = [],
 }: {
   data: Payload;
   now: number;
   config: Config;
   index: string;
+  yours?: Trade[];
 }) {
   const ledger = useMemo(
-    () => ledgerRows(data.windows.rows, [...data.trades, ...(data.paper?.trades ?? [])]),
-    [data],
+    () => ledgerRows(data.windows.rows, [...data.trades, ...(data.paper?.trades ?? [])], yours),
+    [data, yours],
   );
   return (
     <Section

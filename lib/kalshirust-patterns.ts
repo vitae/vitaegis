@@ -465,6 +465,8 @@ export interface LedgerRow {
   trades: Trade[];
   /** Paper trades on the window (the bot's shadow ideas), oldest first: scored won or lost, never counted as money. */
   paper: Trade[];
+  /** Your Account's real trades on the window (the second bot), oldest first. */
+  yours?: Trade[];
   /** Settled P&L of the real trades; null with none or while one is pending. */
   pnlCents: number | null;
   open: boolean;
@@ -474,8 +476,17 @@ export interface LedgerRow {
 export const windowCloseMs = (ms: number) => Math.round(ms / QUARTER_MS) * QUARTER_MS;
 
 /** Every 15-minute window, newest first, with the bot's trades and paper trades on it; windows still open come from their trades. */
-export function ledgerRows(windows: WindowRow[], trades: Trade[]): LedgerRow[] {
+export function ledgerRows(
+  windows: WindowRow[],
+  trades: Trade[],
+  yours: Trade[] = [],
+): LedgerRow[] {
   const byTicker = new Map<string, Trade[]>();
+  const yoursByTicker = new Map<string, Trade[]>();
+  for (const t of yours) {
+    if (!t.ticker?.startsWith(BTC_WINDOW)) continue;
+    yoursByTicker.set(t.ticker, [...(yoursByTicker.get(t.ticker) ?? []), t]);
+  }
   const paperByTicker = new Map<string, Trade[]>();
   for (const t of trades) {
     if (!t.ticker?.startsWith(BTC_WINDOW)) continue;
@@ -509,17 +520,19 @@ export function ledgerRows(windows: WindowRow[], trades: Trade[]): LedgerRow[] {
         move: w.settled != null && w.strike ? (w.settled - w.strike) / w.strike : null,
         trades: ts,
         paper: oldestFirst(paperByTicker.get(w.ticker) ?? []),
+        yours: oldestFirst(yoursByTicker.get(w.ticker) ?? []),
         pnlCents: pnl(ts),
         open: false,
       };
     });
   const seen = new Set(closed.map((r) => r.ticker));
-  const open = [...new Set([...byTicker.keys(), ...paperByTicker.keys()])]
+  const open = [...new Set([...byTicker.keys(), ...paperByTicker.keys(), ...yoursByTicker.keys()])]
     .filter((ticker) => !seen.has(ticker))
     .flatMap((ticker): LedgerRow[] => {
       const ts = byTicker.get(ticker) ?? [];
       const ps = paperByTicker.get(ticker) ?? [];
-      const all = [...ts, ...ps];
+      const ys = yoursByTicker.get(ticker) ?? [];
+      const all = [...ts, ...ps, ...ys];
       const closeTime = all.find((t) => t.closeTime)?.closeTime;
       if (!closeTime) return [];
       const closeMs = windowCloseMs(Date.parse(closeTime));
@@ -534,6 +547,7 @@ export function ledgerRows(windows: WindowRow[], trades: Trade[]): LedgerRow[] {
           move: null,
           trades: oldestFirst(ts),
           paper: oldestFirst(ps),
+          yours: oldestFirst(ys),
           pnlCents: pnl(ts),
           open: all.some((t) => t.result == null),
         },

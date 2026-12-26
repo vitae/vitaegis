@@ -216,6 +216,7 @@ export default function Hud() {
   );
   const calls = usePredictionWindows();
   const { trades: vpsTrades, live: vpsLive } = useVpsTrades();
+  const yoursReal = useMemo(() => vpsTrades.filter((t) => t.live), [vpsTrades]);
 
   return (
     <main
@@ -349,7 +350,7 @@ export default function Hud() {
               </div>
             </Section>
 
-            <WindowsSection data={data} now={now} config={config} index="03" />
+            <WindowsSection data={data} now={now} config={config} index="03" yours={yoursReal} />
 
             <Section
               id="gauge"
