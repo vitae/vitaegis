@@ -109,37 +109,43 @@ function TotalBox({
   pnlCents,
   paper,
   risk,
+  yours,
 }: {
   pnlCents: number;
   paper?: boolean;
   risk?: boolean;
+  yours?: boolean;
 }) {
   const won = pnlCents > 0;
   const even = pnlCents === 0;
   const look = risk
     ? 'border-vitae-yellow/60 bg-vitae-yellow/10 text-vitae-yellow'
-    : paper
-      ? 'border-vitae-cyan/60 bg-vitae-cyan/10 text-vitae-cyan'
-      : even
-        ? 'border-white/30 bg-white/5 text-white/70'
-        : won
-          ? 'border-vitae-green/60 bg-vitae-green/10 text-vitae-green'
-          : 'border-vitae-red/60 bg-vitae-red/10 text-vitae-red';
+    : yours
+      ? 'border-vitae-orange/60 bg-vitae-orange/10 text-vitae-orange'
+      : paper
+        ? 'border-vitae-cyan/60 bg-vitae-cyan/10 text-vitae-cyan'
+        : even
+          ? 'border-white/30 bg-white/5 text-white/70'
+          : won
+            ? 'border-vitae-green/60 bg-vitae-green/10 text-vitae-green'
+            : 'border-vitae-red/60 bg-vitae-red/10 text-vitae-red';
   return (
     <span
       className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-semibold ${look}`}
       title={
-        risk
-          ? 'what this window’s paper trades plus the extra paper bets RISK mode would have placed, a projection, not real money'
-          : paper
-            ? 'what this window’s paper trades made together on the $10,000 paper account, not real money'
-            : 'this window’s trades together, after fees'
+        yours
+          ? 'what Your Account’s real bets on this window made together, after fees'
+          : risk
+            ? 'what this window’s paper trades plus the extra paper bets RISK mode would have placed, a projection, not real money'
+            : paper
+              ? 'what this window’s paper trades made together on the $10,000 paper account, not real money'
+              : 'this window’s trades together, after fees'
       }
     >
       {even ? 'Even' : won ? 'Profit' : 'Loss'} {signedDollars(pnlCents)}
-      {(paper || risk) && (
+      {(paper || risk || yours) && (
         <span className="text-[9px] font-normal uppercase tracking-[0.15em] opacity-80">
-          {risk ? 'risk' : 'paper'}
+          {risk ? 'risk' : yours ? 'yours' : 'paper'}
         </span>
       )}
     </span>
@@ -409,6 +415,7 @@ export default function Ledger({
                 const span = Math.max(1, lines.length);
                 const realTotal = windowTotal(r.trades);
                 const paperTotal = windowTotal(r.paper);
+                const yoursTotal = windowTotal(yoursLines);
                 const edge = 'border-t border-white/10';
                 const windowCells = (
                   <>
@@ -439,9 +446,13 @@ export default function Ledger({
                         {clock(r.openMs)} – {clock(r.closeMs)}
                       </span>
                       <span className="ml-1.5 text-[10px] text-white/60">{day(r.closeMs)}</span>
-                      {(realTotal != null || paperTotal != null || riskExtra.has(r.ticker)) && (
+                      {(realTotal != null ||
+                        yoursTotal != null ||
+                        paperTotal != null ||
+                        riskExtra.has(r.ticker)) && (
                         <div className="mt-1.5 flex flex-wrap gap-1.5">
                           {realTotal != null && <TotalBox pnlCents={realTotal} />}
+                          {yoursTotal != null && <TotalBox pnlCents={yoursTotal} yours />}
                           {paperTotal != null && <TotalBox pnlCents={paperTotal} paper />}
                           {(paperTotal != null || riskExtra.has(r.ticker)) && (
                             <TotalBox
