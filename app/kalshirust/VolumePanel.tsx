@@ -5,6 +5,7 @@ import type { VolumeBar, VolumeLevel, VolumeRange } from '@/lib/btc-volume';
 
 const POLL_MS = 60_000;
 const BAR = '#8c9bff';
+const NOW = '#00ff00';
 const RANGES: { key: VolumeRange; label: string }[] = [
   { key: '1h', label: '1h' },
   { key: '3h', label: '3h' },
@@ -71,8 +72,8 @@ export default function VolumePanel() {
   const bars = data?.bars ?? [];
   const max = Math.max(1, ...bars.map((b) => b.volume));
   const gap = bars.length > 60 ? 0.5 : 1;
-  const width = 240;
-  const height = 56;
+  const width = 480;
+  const height = 80;
   const slot = bars.length ? width / bars.length : width;
   return (
     <div className="w-full rounded-xl border border-white/10 bg-white/[0.03] p-3 text-xs">
@@ -91,7 +92,7 @@ export default function VolumePanel() {
       </div>
       <svg
         viewBox={`0 0 ${width} ${height}`}
-        className="mt-2 h-14 w-full"
+        className="mt-2 h-20 w-full"
         role="img"
         aria-label={`Bitcoin volume over the last ${range}`}
       >
@@ -105,8 +106,8 @@ export default function VolumePanel() {
               y={height - h}
               width={Math.max(0.5, slot - gap)}
               height={h}
-              fill={BAR}
-              opacity={partial ? 0.4 : 0.9}
+              fill={partial ? NOW : BAR}
+              opacity={partial ? 1 : 0.9}
             />
           );
         })}
@@ -120,7 +121,7 @@ export default function VolumePanel() {
         )}
       </div>
       <p className="mt-1 text-[10px] leading-snug text-white/40">
-        {problem ? problem : `${data?.source ?? 'Coinbase BTC-USD'} · latest block still filling`}
+        {problem ? problem : `${data?.source ?? 'Coinbase BTC-USD'} · green block is still filling`}
       </p>
     </div>
   );

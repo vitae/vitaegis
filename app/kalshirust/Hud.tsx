@@ -953,7 +953,9 @@ function HandTracker({
           </ul>
         )}
       </div>
-      {aside && <div className="ml-auto w-full shrink-0 sm:w-64">{aside}</div>}
+      {aside && (
+        <div className="ml-auto w-full min-w-0 flex-1 basis-96 sm:max-w-[34rem]">{aside}</div>
+      )}
     </div>
   );
 }
