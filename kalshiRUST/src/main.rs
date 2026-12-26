@@ -465,7 +465,10 @@ const GAP_LIVE: bool = true;
 /// 80-89c, calm market, leading side), at the flat real stake; its old 0.5-sigma cushion is dropped so both books take the same bets.
 /// Dec 24 18:27 UTC, owner: "Don't cap real money at one bet per window. Add no loss to real money". No Loss orders for real when
 /// its paper bet was just recorded, one a window in its own slot, at the flat real stake.
-const REAL_RULES: &[&str] = &["fitted", "forecast", "chart", "noloss"];
+/// Dec 26 03:48 UTC, owner: "add dip rule and analog to green live and orange live real money": Analog and the dip rule (diprule) also trade real
+/// money, each in its own slot, on the same signal and conditions as its paper bet and at the flat real stake. The dip rule keeps its own
+/// DIP_RULE_MIN_SIGMA (0.30) gate; Analog its 1-sigma gate.
+const REAL_RULES: &[&str] = &["fitted", "forecast", "chart", "noloss", "analog", "diprule"];
 /// Dec 16 23:19 UTC, the owner: "Fitted and chart should be live and real money", after a review of the rules since Dec 12
 /// (research: fitted 87 buys 93% +30% of the stake, chart 74 buys 84% +23%). Every chart and fitted paper signal now also
 /// goes to real money: chart's real cap went from 64c to CHART_MAX_PRICE and fitted's 55c-64c real skip is off
@@ -4839,7 +4842,18 @@ async fn run_window(
                                 let note = format!("dip rule | {:.0}s left | {} again at {:.0}c after it fell to {:.0}c from {:.0}c and recovered | BTC {:+.0} from the strike | sim balance ${:.2}", rem, side.to_uppercase(), price * 100.0, low * 100.0, first * 100.0, spot - strike, balance);
                                 if allowed {
                                     let edge = models::Edge { side: s, price, cents: 0.0, p_yes: if s == Side::Yes { price } else { 1.0 - price } };
-                                    sim_record(ctx, &ticker, strike, close_ts, spot, edge, LEARN_STAKE_DOLLARS.min(balance), "diprule", &note).await;
+                                    if sim_record(ctx, &ticker, strike, close_ts, spot, edge, LEARN_STAKE_DOLLARS.min(balance), "diprule", &note).await
+                                        && REAL_RULES.contains(&"diprule") && leg_on(ctx, false) && window_side.map_or(true, |w| w == edge.side.as_str()) && real_gate_ok(ctx, "diprule", spot, strike, rem, edge.side)
+                                    {
+                                        let real_ok = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
+                                        let real = live_flat_stake(*ctx.balance.lock().unwrap());
+                                        if real_ok && (real / edge.price).floor() >= 1.0 {
+                                            let rnote = format!("{} | real", note.split(" | sim balance").next().unwrap_or(&note));
+                                            if enter(ctx, &ticker, strike, close_ts, spot, edge.p_yes, edge.p_yes, 0.0, edge, real, "BTC 15 min (dip rule)", "diprule", &rnote).await {
+                                                window_side = Some(edge.side.as_str());
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -7363,7 +7377,7 @@ mod tests {
 
     #[test]
     fn only_the_learning_model_trades_real_money() {
-        assert_eq!(REAL_RULES, &["fitted", "forecast", "chart", "noloss"]);
+        assert_eq!(REAL_RULES, &["fitted", "forecast", "chart", "noloss", "analog", "diprule"]);
         assert_eq!(min_cushion_z("chart"), 0.0);
     }
 
