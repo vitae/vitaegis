@@ -97,6 +97,12 @@ pub fn stop_day_start() -> i64 {
     midnight.max(since)
 }
 
+/// TOTAL_STOP_SINCE_TS (unix seconds) makes the total loss stop count only trades placed from then on, so a server that
+/// started on a new account does not count the old account's history (Dec 26, the owner, for the orange bot). 0 counts all.
+pub fn total_stop_since() -> i64 {
+    std::env::var("TOTAL_STOP_SINCE_TS").ok().and_then(|v| v.trim().parse::<i64>().ok()).unwrap_or(0)
+}
+
 pub struct TradeBook {
     path: PathBuf,
     bot_limit: usize,
@@ -226,7 +232,8 @@ impl TradeBook {
 
     /// Realized P&L of every live bot trade in the book, over all days.
     pub fn live_pnl_total(&self) -> f64 {
-        self.trades.iter().filter(|t| t.source == "bot" && t.live()).filter_map(|t| t.pnl).sum()
+        let since = total_stop_since();
+        self.trades.iter().filter(|t| t.source == "bot" && t.live() && t.placed_ts >= since).filter_map(|t| t.pnl).sum()
     }
 
     /// Today's loss as the daily stop sees it: the worse of the book and Kalshi's records of the bot's orders.
