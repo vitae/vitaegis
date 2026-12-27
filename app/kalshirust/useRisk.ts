@@ -1,23 +1,11 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-
-export interface RiskBet {
-  ticker: string;
-  closeTime: string;
-  side: 'yes' | 'no';
-  sigma: number;
-  secsLeft: number;
-  priceCents: number;
-  count: number;
-  costCents: number;
-  won: boolean;
-  pnlCents: number;
-}
+import type { RiskBet } from '@/lib/kalshirust-risk';
 
 const RISK_MS = 15_000;
 
-/** The extra paper bets RISK mode would have placed, projected from the stored window scores and book. */
+/** The Risk account's extra paper bets: RISK mode's projected Forecast bets, and Analog's and Dip Rule's own. */
 export function useRiskBets(): RiskBet[] | null {
   const [bets, setBets] = useState<RiskBet[] | null>(null);
   useEffect(() => {

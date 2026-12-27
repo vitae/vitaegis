@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Calm from './Calm';
 import WinGauge from './WinGauge';
+import { riskRecord } from '@/lib/kalshirust-risk';
 import { useRiskBets } from './useRisk';
 import type { GaugeNow } from '@/lib/kalshirust-gauge';
 import OtherPaper from './OtherPaper';
@@ -626,11 +627,26 @@ function Score({
                 : `${riskBets.length} extra bet${riskBets.length === 1 ? '' : 's'} (${riskWins} won) ${signedDollars(riskExtra)}`}
           </span>
         </p>
+        {riskBets ? (
+          <ul className="mt-3 flex flex-wrap gap-2 text-xs">
+            {riskRecord(riskBets).map((r) => (
+              <li
+                key={r.name}
+                className="rounded border border-vitae-yellow/30 px-2 py-1 text-white/80"
+              >
+                <span className="text-vitae-yellow">{r.name}</span>{' '}
+                {r.wins + r.losses
+                  ? `${Math.round((r.wins / (r.wins + r.losses)) * 100)}% · ${r.wins}–${r.losses} · ${signedDollars(r.pnlCents)}`
+                  : 'no bets yet'}
+              </li>
+            ))}
+          </ul>
+        ) : null}
         <p className="mt-2 text-xs text-white/60">
-          A projection, not money. RISK lets Forecast buy with BTC 0.9 sigmas ahead instead of 1.0,
-          so each extra bet is a window where the leader peaked between 0.9 and 1.0 while Forecast
-          could buy, at the book price that second and the paper $100 stake. It only covers windows
-          scored since Dec 24 19:15 UTC.
+          Paper, not money, at $100 a bet. Analog and Dip Rule bet only here. The extra Forecast
+          bets are a projection: RISK lets it buy with BTC 0.9 sigmas ahead instead of 1.0, so each
+          is a window where the leader peaked between 0.9 and 1.0 while Forecast could buy, at the
+          book price that second.
         </p>
       </div>
       <KalshiVps now={now} />
