@@ -214,8 +214,10 @@ const FORECAST_MAX_BUYS: u32 = 2;
 /// when BTC is FORECAST_REAL_MIN_DIST_USD or more from the strike and at FORECAST_REAL_SIZE_SHARE of the usual real stake; paper Forecast is
 /// unchanged. Paper Forecast Dec 21-26: 85 bets, 70 won, +$707; the $90 line kept 13 (12 won, +$212) and blocks the three real losses of
 /// Dec 24-26 (BTC $74, $54 and $60 from the strike); a lower line or a higher sigma line cut winners as fast as losers.
-const FORECAST_REAL_MIN_DIST_USD: f64 = 90.0;
-const FORECAST_REAL_SIZE_SHARE: f64 = 0.5;
+/// Dec 27 08:19 UTC, owner: "change forecast live line to $10" and, at 08:15, "fix forecast back to a full size bet": real Forecast needs BTC $10 or
+/// more from the strike (every paper Forecast bet since Dec 21 was $36 or more away, so this blocks none) and bets the full real stake.
+const FORECAST_REAL_MIN_DIST_USD: f64 = 10.0;
+const FORECAST_REAL_SIZE_SHARE: f64 = 1.0;
 const FORECAST_REBUY_GAP_SECS: i64 = 120;
 /// Dec 25 03:17 UTC, owner: "change that forecast fix to wait only after a sharp move since that brings the most net profit". Forecast's first buy
 /// of a window (paper and real) waits FORECAST_HOLD_SECS when BTC has moved FORECAST_SHARP_MOVE_USD or more toward the side in the last 60 s, the pattern
