@@ -25,6 +25,7 @@ describe('risk account', () => {
       ['analog', true, 10_140],
       ['diprule', false, 10_140],
     ]);
+    expect(riskRecord([]).map((r) => r.name)).toEqual(['Forecast', 'Analog']);
     expect(riskRecord(bets)).toEqual([
       { name: 'Forecast', wins: 0, losses: 0, pnlCents: 0 },
       { name: 'Analog', wins: 1, losses: 0, pnlCents: 2_360 },

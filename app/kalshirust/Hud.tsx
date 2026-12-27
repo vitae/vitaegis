@@ -643,10 +643,10 @@ function Score({
           </ul>
         ) : null}
         <p className="mt-2 text-xs text-white/60">
-          Paper, not money, at $100 a bet. Analog and Dip Rule bet only here. The extra Forecast
-          bets are a projection: RISK lets it buy with BTC 0.9 sigmas ahead instead of 1.0, so each
-          is a window where the leader peaked between 0.9 and 1.0 while Forecast could buy, at the
-          book price that second.
+          Paper, not money, at $100 a bet. Analog bets only here. The extra Forecast bets are a
+          projection: RISK lets it buy with BTC 0.9 sigmas ahead instead of 1.0, so each is a window
+          where the leader peaked between 0.9 and 1.0 while Forecast could buy, at the book price
+          that second.
         </p>
       </div>
       <KalshiVps now={now} />

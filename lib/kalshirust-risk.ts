@@ -57,10 +57,11 @@ export function riskRuleBets(rows: RiskSettle[]): RiskBet[] {
   );
 }
 
-/** Each Risk rule's record, in the order the card lists them; a rule with no bets reads 0 won, 0 lost. */
+/** Each Risk rule's record, in the order the card lists them. Dip Rule was removed Dec 26, so it shows only if it has bets. */
 export function riskRecord(bets: Pick<RiskBet, 'rule' | 'won' | 'pnlCents'>[]) {
-  return Object.entries(RULE_NAMES).map(([rule, name]) => {
+  return Object.entries(RULE_NAMES).flatMap(([rule, name]) => {
     const own = bets.filter((b) => b.rule === rule);
+    if (rule === 'diprule' && own.length === 0) return [];
     const wins = own.filter((b) => b.won).length;
     return {
       name,
