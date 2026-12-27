@@ -660,7 +660,7 @@ const COMEBACK8_MAX_SECS_LEFT: f64 = 300.0;
 /// Dec 27 07:44 UTC, owner: "Remove analog and dip rule from paper and add it to risk": these bet only on the HUD's Risk account, on paper at the
 /// same $100 stake and gates. Their ids start "risk-", so the paper account's balance, stops and window side never see them.
 /// The dip rule left the same evening (REMOVED_RULES).
-const RISK_ONLY_RULES: [&str; 1] = ["analog"];
+const RISK_ONLY_RULES: [&str; 3] = ["analog", "doubledown", "comeback"];
 
 /// Dec 27 07:56 UTC, owner: "Remove learn, dip rule, and chart from everything": no real, paper, Risk or $5 research bet from these, nor from
 /// Learn's own variants (learn wait, rebuy). The learning model still scores each window for the HUD; it buys nothing. Records at removal, real
@@ -6116,7 +6116,7 @@ async fn shadow_at(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, spo
             strike,
             placed_ts: now,
             close_ts,
-            client_order_id: format!("shadow-{}-{}-{}", rule, ticker, now),
+            client_order_id: if RISK_ONLY_RULES.contains(&rule) { format!("risk-{}-{}-{}", rule, ticker, now) } else { format!("shadow-{}-{}-{}", rule, ticker, now) },
             order_id: None,
             result: None,
             pnl: None,
@@ -6951,7 +6951,7 @@ mod tests {
 
     #[test]
     fn analog_bets_on_the_risk_account_only() {
-        assert_eq!(["analog", "forecast", "fitted", "noloss"].map(sim_account), ["risk", "sim", "sim", "sim"]);
+        assert_eq!(["analog", "doubledown", "comeback", "forecast", "fitted", "noloss"].map(sim_account), ["risk", "risk", "risk", "sim", "sim", "sim"]);
         assert!(RISK_ONLY_RULES.iter().all(|r| !REAL_RULES.contains(r)));
         let now = chrono::Utc::now().timestamp();
         let mut a = sim_trade("BTC 15 min (risk: analog)", "risk-analog-T-1", 80.0, Some(-80.0), now - 60);
