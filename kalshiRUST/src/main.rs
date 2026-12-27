@@ -571,6 +571,68 @@ fn calm_trend_skip(hist: &ChopHistory, close_ts: i64, trend: Option<f64>, side: 
     calm_hour(hist, close_ts) && (t > 0.0) == (side == Side::Yes)
 }
 
+/// Dec 27 07:33 UTC, owner: "Since we lost 3 bets during choppy, skip making bets during choppy windows", "On live and paper": no paper-account
+/// or real BTC 15-minute bet in a window the HUD's trade list labels Choppy, i.e. the 4 windows before it averaged CHOPPY_HOUR_MIN (2.75, the
+/// HUD's CHOPPY_MIN) or more strike crosses. The three: Fitted, Dip Rule and Forecast, Dec 26 17:00-17:22 HST, hour average 3.25. Paper bets of
+/// the current rules under that label: 35 of 49 won, +$990 Dec 19-24; 10 of 15, -$226 since. So the skip is not proven to pay. Combos, manual
+/// orders and the paper rules' $5 research records keep going. With a window of the hour missing nothing is skipped.
+const CHOPPY_HOUR_MIN: f64 = 2.75;
+
+/// The HUD's settled cross counts, read by `hud_chop_loop`; they win over the bot's own, which restart at zero with the bot.
+static HUD_CHOP: std::sync::Mutex<ChopHistory> = std::sync::Mutex::new(ChopHistory::new());
+/// Close time of the last window a choppy skip was reported for: one for paper, one for real money.
+static CHOPPY_TOLD: [std::sync::atomic::AtomicI64; 2] = [std::sync::atomic::AtomicI64::new(0), std::sync::atomic::AtomicI64::new(0)];
+
+/// Average strike crosses of the 4 windows before the one closing at `close_ts`, or None if one is missing.
+fn hour_crosses(hud: &ChopHistory, own: &ChopHistory, close_ts: i64) -> Option<f64> {
+    let mut sum = 0;
+    for k in 1..=4 {
+        let at = close_ts - k * 900;
+        sum += *hud.get(&at).or_else(|| own.get(&at))?;
+    }
+    Some(sum as f64 / 4.0)
+}
+
+/// True in a window labelled Choppy; the first skip of each window is logged and sent to the HUD.
+fn choppy_window_skip(ctx: &Ctx, ticker: &str, close_ts: i64, rule: &str, sim: bool) -> bool {
+    let avg = { let hud = HUD_CHOP.lock().unwrap(); hour_crosses(&hud, &ctx.chop.lock().unwrap(), close_ts) };
+    let Some(avg) = avg.filter(|a| *a >= CHOPPY_HOUR_MIN) else { return false };
+    if CHOPPY_TOLD[!sim as usize].swap(close_ts, std::sync::atomic::Ordering::Relaxed) != close_ts {
+        println!("[CHOPPY] {} | {} {} skipped, and every other {} bet this window: {:.2} strike crosses a window over the last hour (choppy from {:.2})", ticker, if sim { "paper" } else { "real" }, rule, if sim { "paper" } else { "real" }, avg, CHOPPY_HOUR_MIN);
+        if let Some(s) = &ctx.supa {
+            s.event(json!({ "kind": "skip", "mode": ctx.mode_label(), "live": !sim, "ticker": ticker, "message": format!("{} skipped: choppy window, {:.2} strike crosses a window over the last hour", rule, avg) }));
+        }
+    }
+    true
+}
+
+/// Reads the HUD's cross counts at start and 35 s into each window (a settled window is counted 30 s after its close).
+async fn hud_chop_loop(s: Supa) {
+    loop {
+        let open = chrono::Utc::now().timestamp().div_euclid(900) * 900;
+        let fresh = match s.window_chop(12).await {
+            Ok(rows) => {
+                let fresh = rows.iter().any(|(at, _)| *at == open);
+                let map: ChopHistory = rows.into_iter().collect();
+                if fresh {
+                    if let Some(avg) = hour_crosses(&map, &ChopHistory::new(), open + 900) {
+                        println!("[CHOPPY] window closing {}: {:.2} strike crosses a window over the last hour{}", chrono::DateTime::from_timestamp(open + 900, 0).map(|d| d.format("%H:%M UTC").to_string()).unwrap_or_default(), avg, if avg >= CHOPPY_HOUR_MIN { ", no bets" } else { "" });
+                    }
+                }
+                *HUD_CHOP.lock().unwrap() = map;
+                fresh
+            }
+            Err(e) => {
+                eprintln!("[!] strike crosses not read ({}): using the bot's own count", e);
+                false
+            }
+        };
+        let now = chrono::Utc::now().timestamp();
+        let wait = if fresh { (open + 935 - now).max(5) } else if now < open + 35 { open + 35 - now } else { 30 };
+        tokio::time::sleep(std::time::Duration::from_secs(wait as u64)).await;
+    }
+}
+
 fn count_strike_cross(last: &mut Option<i8>, crosses: &mut u32, spot: f64, strike: f64) {
     if spot <= 0.0 || strike <= 0.0 {
         return;
@@ -1425,6 +1487,9 @@ fn near_strike_skip(spot: f64, strike: f64, secs_left: i64) -> bool {
 #[allow(clippy::too_many_arguments)]
 async fn sim_record(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, spot: f64, edge: models::Edge, _rule_dollars: f64, rule: &str, note: &str) -> bool {
     if SIM_DROPPED_RULES.contains(&rule) {
+        return false;
+    }
+    if choppy_window_skip(ctx, ticker, close_ts, rule, true) {
         return false;
     }
     let dollars = SIM_STAKE_DOLLARS;
@@ -3473,6 +3538,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if let Some(s) = &ctx.supa {
         tokio::spawn(s.watch(ctx.viewers.clone()));
+        tokio::spawn(hud_chop_loop(s.clone()));
     }
 
     if let Some(s) = ctx.supa.clone().filter(|_| SITE_ORDERS_ON || CASHOUT_ORDERS_ON) {
@@ -5456,6 +5522,9 @@ async fn enter(
         println!("[LIVE] {} {} signal skipped: real money trades only {:?}", ticker, tag, REAL_RULES);
         return false;
     }
+    if choppy_window_skip(ctx, ticker, close_ts, tag, false) {
+        return false;
+    }
     if ctx.is_live() {
         let held_ids: Vec<String> = { let b = ctx.book.lock().await; b.trades.iter().filter(|t| t.live() && t.source == "bot" && t.ticker == ticker).map(|t| t.client_order_id.clone()).collect() };
         let held = held_ids.len();
@@ -6843,6 +6912,22 @@ mod tests {
         assert!(!calm_trend_skip(&h, 9_000, Some(-80.0), Side::No));
         h.remove(&(9_000 - 900));
         assert!(!calm_trend_skip(&h, 9_000, Some(-80.0), Side::No));
+    }
+
+    #[test]
+    fn a_window_is_choppy_on_the_hour_before_it() {
+        let (none, mut hud, mut own) = (ChopHistory::new(), ChopHistory::new(), ChopHistory::new());
+        for (k, c) in [(1, 5), (2, 2), (3, 2), (4, 2)] {
+            hud.insert(9_000 - k * 900, c);
+        }
+        assert_eq!(hour_crosses(&hud, &none, 9_000), Some(2.75));
+        assert!(hour_crosses(&hud, &none, 9_000).unwrap() >= CHOPPY_HOUR_MIN);
+        own.insert(8_100, 0);
+        assert_eq!(hour_crosses(&hud, &own, 9_000), Some(2.75), "the HUD's count wins");
+        hud.remove(&8_100);
+        assert_eq!(hour_crosses(&hud, &own, 9_000), Some(1.5), "the bot's own fills a gap");
+        own.remove(&8_100);
+        assert_eq!(hour_crosses(&hud, &own, 9_000), None);
     }
 
     #[test]

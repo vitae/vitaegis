@@ -109,6 +109,23 @@ impl Supa {
         }
     }
 
+    /// The HUD's settled strike crosses per window (close time, crosses), newest first, after filling in the latest windows.
+    pub async fn window_chop(&self, limit: u32) -> Result<Vec<(i64, u32)>, String> {
+        let r = self.req(reqwest::Method::POST, "rpc/kalshirust_chop_refresh").json(&serde_json::json!({ "p_days": 8 })).send().await.map_err(|e| e.to_string())?;
+        if !r.status().is_success() {
+            return Err(format!("refresh {}", r.status()));
+        }
+        let r = self.req(reqwest::Method::GET, &format!("kalshirust_window_chop?select=close_time,crosses&order=close_time.desc&limit={}", limit)).send().await.map_err(|e| e.to_string())?;
+        if !r.status().is_success() {
+            return Err(format!("read {}", r.status()));
+        }
+        let rows: Vec<Value> = r.json().await.map_err(|e| e.to_string())?;
+        Ok(rows.iter().filter_map(|w| {
+            let at = chrono::DateTime::parse_from_rfc3339(w["close_time"].as_str()?).ok()?.timestamp();
+            Some((at, w["crosses"].as_u64()? as u32))
+        }).collect())
+    }
+
     /// Delete rows of `table` older than `ts` (RFC 3339).
     pub async fn delete_before(&self, table: &str, ts: &str) -> Result<(), String> {
         if self.second && !owns(table) {
