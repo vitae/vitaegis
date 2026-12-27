@@ -474,7 +474,8 @@ const GAP_LIVE: bool = true;
 /// Dec 26 03:48 UTC, owner: "add dip rule and analog to green live and orange live real money": Analog and the dip rule (diprule) also trade real
 /// money, each in its own slot, on the same signal and conditions as its paper bet and at the flat real stake. The dip rule keeps its own
 /// DIP_RULE_MIN_SIGMA (0.30) gate; Analog its 1-sigma gate.
-const REAL_RULES: &[&str] = &["fitted", "forecast", "chart", "noloss", "analog", "diprule"];
+/// Dec 27 06:54 UTC, owner: Analog and the dip rule go back to paper only; their paper bets are unchanged.
+const REAL_RULES: &[&str] = &["fitted", "forecast", "chart", "noloss"];
 /// Dec 16 23:19 UTC, the owner: "Fitted and chart should be live and real money", after a review of the rules since Dec 12
 /// (research: fitted 87 buys 93% +30% of the stake, chart 74 buys 84% +23%). Every chart and fitted paper signal now also
 /// goes to real money: chart's real cap went from 64c to CHART_MAX_PRICE and fitted's 55c-64c real skip is off
@@ -7383,7 +7384,7 @@ mod tests {
 
     #[test]
     fn only_the_learning_model_trades_real_money() {
-        assert_eq!(REAL_RULES, &["fitted", "forecast", "chart", "noloss", "analog", "diprule"]);
+        assert_eq!(REAL_RULES, &["fitted", "forecast", "chart", "noloss"]);
         assert_eq!(min_cushion_z("chart"), 0.0);
     }
 
