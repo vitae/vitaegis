@@ -655,6 +655,24 @@ const COMEBACK8_MAX_SECS_LEFT: f64 = 300.0;
 /// Dec 21 20:40 UTC, owner: "remove any rule that isn't profitable". Return per bet on the paper account since Dec 10: sure -5.6% (61 bets),
 /// late -9.6% (15), gap -8.5% (10), pullback -22.8% (15), hermes -18.6% (11), reversal -19% (46), sharp rise -66% (8, 2 won at 63c),
 /// squeeze -104% (1), comeback8 -105% (5). Kept: learn +6%, fitted +14%, analog matcher +17%, forecast +0.6%, final, chart.
+/// Dec 27 07:44 UTC, owner: "Remove analog and dip rule from paper and add it to risk": these bet only on the HUD's Risk account, on paper at the
+/// same $100 stake and gates. Their ids start "risk-", so the paper account's balance, stops and window side never see them.
+const RISK_ONLY_RULES: [&str; 2] = ["analog", "diprule"];
+
+/// The account a simulated bet belongs to: "risk" for the rules above, "sim" (the paper account) for the rest.
+fn sim_account(rule: &str) -> &'static str {
+    if RISK_ONLY_RULES.contains(&rule) { "risk" } else { "sim" }
+}
+
+/// The first bet's side in this window on the Risk account, which holds the paper account's bets plus its own.
+fn risk_window_side(trades: &[paper::Trade], ticker: &str) -> Option<String> {
+    trades.iter().filter(|t| t.ticker == ticker && on_risk_account(t)).min_by_key(|t| t.placed_ts).map(|t| t.side.clone())
+}
+
+fn on_risk_account(t: &paper::Trade) -> bool {
+    t.client_order_id.starts_with("sim-") || t.client_order_id.starts_with("risk-")
+}
+
 const SIM_DROPPED_RULES: [&str; 9] = ["sure", "late", "gap", "pullback", "hermes", "reversal", "sharp", "squeeze", "comeback8"];
 /// The comeback idea on paper: the trailing side asking 10c to 49c with 2 to 10 minutes left, when a random walk at
 /// BTC's realized volatility over the last 15 minutes gives it 10c or more above its ask. Backtested Dec 6 against
@@ -1532,7 +1550,13 @@ async fn sim_record(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, sp
             return false;
         }
     }
-    if let Some(held) = against_window_side(ctx, ticker, true, edge.side).await {
+    let account = sim_account(rule);
+    let against = if account == "risk" {
+        risk_window_side(&ctx.book.lock().await.trades, ticker).filter(|w| *w != edge.side.as_str())
+    } else {
+        against_window_side(ctx, ticker, true, edge.side).await
+    };
+    if let Some(held) = against {
         println!("[SIM] {} | {} {} @ {:.0}c skipped: this window already bet {}", ticker, rule, edge.side.as_str().to_uppercase(), edge.price * 100.0, held.to_uppercase());
         return false;
     }
@@ -1556,7 +1580,7 @@ async fn sim_record(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, sp
             mode: format!("PAPER-{}", ctx.mode().name),
             source: "shadow".into(),
             ticker: ticker.to_string(),
-            title: format!("BTC 15 min (sim: {})", rule),
+            title: format!("BTC 15 min ({}: {})", account, rule),
             side: edge.side.as_str().into(),
             price: edge.price,
             count,
@@ -1570,7 +1594,7 @@ async fn sim_record(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, sp
             strike,
             placed_ts: now.timestamp(),
             close_ts,
-            client_order_id: format!("sim-{}-{}-{}", rule, ticker, now.timestamp_millis()),
+            client_order_id: format!("{}-{}-{}-{}", account, rule, ticker, now.timestamp_millis()),
             order_id: None,
             result: None,
             pnl: None,
@@ -1578,7 +1602,7 @@ async fn sim_record(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, sp
             exit: None,
         },
         ctx.supa.as_ref(),
-        &format!("sim {}", note),
+        &format!("{} {}", account, note),
     );
     true
 }
@@ -4899,8 +4923,8 @@ async fn run_window(
                     if DIP_RULE_ON && !dip_rule_done && rem >= DIP_RULE_MIN_SECS && strike > 0.0 && leg_on(ctx, true) {
                         let held = {
                             let b = ctx.book.lock().await;
-                            b.window_side(&ticker, true).map(str::to_string).map(|side| {
-                                let mine: Vec<&paper::Trade> = b.trades.iter().filter(|t| t.ticker == ticker && t.client_order_id.starts_with("sim-") && !t.client_order_id.starts_with("sim-noloss-")).collect();
+                            risk_window_side(&b.trades, &ticker).map(|side| {
+                                let mine: Vec<&paper::Trade> = b.trades.iter().filter(|t| t.ticker == ticker && on_risk_account(t) && !t.client_order_id.starts_with("sim-noloss-")).collect();
                                 let first = mine.iter().filter(|t| t.side == side).min_by_key(|t| t.placed_ts).map_or(0.0, |t| t.price);
                                 (side, first, mine.len())
                             })
@@ -6912,6 +6936,20 @@ mod tests {
         assert!(!calm_trend_skip(&h, 9_000, Some(-80.0), Side::No));
         h.remove(&(9_000 - 900));
         assert!(!calm_trend_skip(&h, 9_000, Some(-80.0), Side::No));
+    }
+
+    #[test]
+    fn analog_and_dip_rule_bet_on_the_risk_account_only() {
+        assert_eq!(["analog", "diprule", "forecast", "fitted", "chart", "noloss", "learn"].map(sim_account), ["risk", "risk", "sim", "sim", "sim", "sim", "sim"]);
+        assert!(RISK_ONLY_RULES.iter().all(|r| !REAL_RULES.contains(r)));
+        let now = chrono::Utc::now().timestamp();
+        let mut a = sim_trade("BTC 15 min (risk: analog)", "risk-analog-T-1", 80.0, Some(-80.0), now - 60);
+        a.side = "no".into();
+        let mut f = sim_trade("BTC 15 min (sim: forecast)", "sim-forecast-T-2", 8.0, Some(2.0), now);
+        f.side = "yes".into();
+        let t = a.ticker.clone();
+        assert!(!is_sim(&a) && is_sim(&f), "the paper balance leaves the Risk account's bets out");
+        assert_eq!(risk_window_side(&[f, a], &t).as_deref(), Some("no"));
     }
 
     #[test]
