@@ -32,6 +32,8 @@ export interface RiskSettle {
 const RULE_NAMES: Record<string, string> = {
   forecast: 'Forecast',
   analog: 'Analog',
+  doubledown: 'Double Down',
+  comeback: 'Comeback',
   diprule: 'Dip Rule',
 };
 
