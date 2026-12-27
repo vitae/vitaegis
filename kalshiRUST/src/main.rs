@@ -397,7 +397,7 @@ fn learn_bet_secs_ok(rem: f64) -> bool {
 /// and when it never did (53 windows) it won 91%, +7.6c a buy bought 3 minutes later at about 82c (+17.4c Dec 10-13,
 /// +2.1c after). Paper rule "learn wait": note the first signal, drop the window if the ask falls LEARN_WAIT_DIP under the
 /// signal price in the next LEARN_WAIT_SECS, else buy then. Paper only, flat stake; real money needs the owner's OK.
-const LEARN_WAIT_ON: bool = true;
+const LEARN_WAIT_ON: bool = false;
 const LEARN_WAIT_MIN_SECS_LEFT: f64 = 360.0;
 const LEARN_WAIT_MAX_SECS_LEFT: f64 = 660.0;
 const LEARN_WAIT_SECS: i64 = 180;
@@ -475,7 +475,8 @@ const GAP_LIVE: bool = true;
 /// money, each in its own slot, on the same signal and conditions as its paper bet and at the flat real stake. The dip rule keeps its own
 /// DIP_RULE_MIN_SIGMA (0.30) gate; Analog its 1-sigma gate.
 /// Dec 27 06:54 UTC, owner: Analog and the dip rule go back to paper only; their paper bets are unchanged.
-const REAL_RULES: &[&str] = &["fitted", "forecast", "chart", "noloss"];
+/// Dec 27 07:56 UTC, owner: "Remove learn, dip rule, and chart from everything": Chart leaves too (see REMOVED_RULES).
+const REAL_RULES: &[&str] = &["fitted", "forecast", "noloss"];
 /// Dec 16 23:19 UTC, the owner: "Fitted and chart should be live and real money", after a review of the rules since Dec 12
 /// (research: fitted 87 buys 93% +30% of the stake, chart 74 buys 84% +23%). Every chart and fitted paper signal now also
 /// goes to real money: chart's real cap went from 64c to CHART_MAX_PRICE and fitted's 55c-64c real skip is off
@@ -657,7 +658,13 @@ const COMEBACK8_MAX_SECS_LEFT: f64 = 300.0;
 /// squeeze -104% (1), comeback8 -105% (5). Kept: learn +6%, fitted +14%, analog matcher +17%, forecast +0.6%, final, chart.
 /// Dec 27 07:44 UTC, owner: "Remove analog and dip rule from paper and add it to risk": these bet only on the HUD's Risk account, on paper at the
 /// same $100 stake and gates. Their ids start "risk-", so the paper account's balance, stops and window side never see them.
-const RISK_ONLY_RULES: [&str; 2] = ["analog", "diprule"];
+/// The dip rule left the same evening (REMOVED_RULES).
+const RISK_ONLY_RULES: [&str; 1] = ["analog"];
+
+/// Dec 27 07:56 UTC, owner: "Remove learn, dip rule, and chart from everything": no real, paper, Risk or $5 research bet from these, nor from
+/// Learn's own variants (learn wait, rebuy). The learning model still scores each window for the HUD; it buys nothing. Records at removal, real
+/// and paper: Learn 57-17 +$156 (Dec 12-20) and 15-7 -$288, Chart 11-6 -$26 and 0-1 -$102, Dip Rule none and 14-10 -$495.
+const REMOVED_RULES: [&str; 5] = ["learn", "learn wait", "rebuy", "diprule", "chart"];
 
 /// The account a simulated bet belongs to: "risk" for the rules above, "sim" (the paper account) for the rest.
 fn sim_account(rule: &str) -> &'static str {
@@ -1425,7 +1432,7 @@ const DOUBLE_DOWN_FORECAST_MIN: f64 = 0.25;
 /// buy and then recovers DIP_RULE_BOUNCE off its low, buy the side once more at the recovered price, 3 paper bets a window at most with the first.
 /// Replay (BTC quotes Dec 14-22, 557 windows, first buy proxied as the first 72-92c side with 4-14 min left): dip buys won 70% at 68c, +2.0c a contract
 /// before fees, against +1.9c for the proxy's first buys alone, so it adds no edge yet and is a paper trial. Not the older 70-75c rule "dip".
-const DIP_RULE_ON: bool = true;
+const DIP_RULE_ON: bool = false;
 const DIP_RULE_DROP: f64 = 0.10;
 const DIP_RULE_BOUNCE: f64 = 0.05;
 const DIP_RULE_MIN_SECS: f64 = 60.0;
@@ -1504,7 +1511,7 @@ fn near_strike_skip(spot: f64, strike: f64, secs_left: i64) -> bool {
 /// Record a simulated-account trade of `dollars` at the edge's price. True when one was recorded.
 #[allow(clippy::too_many_arguments)]
 async fn sim_record(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, spot: f64, edge: models::Edge, _rule_dollars: f64, rule: &str, note: &str) -> bool {
-    if SIM_DROPPED_RULES.contains(&rule) {
+    if SIM_DROPPED_RULES.contains(&rule) || REMOVED_RULES.contains(&rule) {
         return false;
     }
     if choppy_window_skip(ctx, ticker, close_ts, rule, true) {
@@ -5537,6 +5544,9 @@ async fn enter(
     tag: &str,
     note: &str,
 ) -> bool {
+    if REMOVED_RULES.contains(&tag) {
+        return false;
+    }
     let now = chrono::Utc::now().timestamp();
     if !ctx.funded() {
         println!("[LIVE] {} {} signal skipped: {}", ticker, tag, waiting_message(*ctx.balance.lock().unwrap()));
@@ -6080,7 +6090,7 @@ async fn shadow(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, spot: 
 /// `shadow` with the stake chosen by the rule (the comeback doubles it on a strong turn).
 #[allow(clippy::too_many_arguments)]
 async fn shadow_at(ctx: &Arc<Ctx>, ticker: &str, strike: f64, close_ts: i64, spot: f64, side: Side, price: f64, p_win: Option<f64>, rule: &str, note: &str, dollars: f64) {
-    if !(0.01..=0.99).contains(&price) {
+    if REMOVED_RULES.contains(&rule) || !(0.01..=0.99).contains(&price) {
         return;
     }
     let now = chrono::Utc::now().timestamp();
@@ -6939,8 +6949,8 @@ mod tests {
     }
 
     #[test]
-    fn analog_and_dip_rule_bet_on_the_risk_account_only() {
-        assert_eq!(["analog", "diprule", "forecast", "fitted", "chart", "noloss", "learn"].map(sim_account), ["risk", "risk", "sim", "sim", "sim", "sim", "sim"]);
+    fn analog_bets_on_the_risk_account_only() {
+        assert_eq!(["analog", "forecast", "fitted", "noloss"].map(sim_account), ["risk", "sim", "sim", "sim"]);
         assert!(RISK_ONLY_RULES.iter().all(|r| !REAL_RULES.contains(r)));
         let now = chrono::Utc::now().timestamp();
         let mut a = sim_trade("BTC 15 min (risk: analog)", "risk-analog-T-1", 80.0, Some(-80.0), now - 60);
@@ -7507,7 +7517,8 @@ mod tests {
 
     #[test]
     fn only_the_learning_model_trades_real_money() {
-        assert_eq!(REAL_RULES, &["fitted", "forecast", "chart", "noloss"]);
+        assert_eq!(REAL_RULES, &["fitted", "forecast", "noloss"]);
+        assert!(REMOVED_RULES.iter().all(|r| !REAL_RULES.contains(r) && !RISK_ONLY_RULES.contains(r)));
         assert_eq!(min_cushion_z("chart"), 0.0);
     }
 
