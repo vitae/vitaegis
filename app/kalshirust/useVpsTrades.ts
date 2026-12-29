@@ -25,7 +25,8 @@ export function useVpsTrades(): { trades: Trade[]; live: boolean } {
         if (dead) return;
         setLive(body.live === true);
         setTrades(
-          [...(body.trades ?? []), ...(body.paperTrades ?? [])]
+          // Real bets only: this host's paper bets repeat the Hermes bot's paper bets, which the HUD already lists once.
+          (body.trades ?? [])
             .filter((t) => t.source !== 'manual')
             .map((t) => ({ ...t, id: `vps-${t.id}` })),
         );
