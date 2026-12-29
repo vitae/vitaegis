@@ -63,6 +63,7 @@ import {
 import LiveChart from './LiveChart';
 import VolumePanel from './VolumePanel';
 import { isVps, useVpsTrades } from './useVpsTrades';
+import { isRisk, useRiskTrades } from './useRiskTrades';
 import { liveQuote, useLiveChannel, useLiveJoined } from './liveQuote';
 import {
   clock,
@@ -219,6 +220,7 @@ export default function Hud() {
   const calls = usePredictionWindows();
   const { trades: vpsTrades, live: vpsLive } = useVpsTrades();
   const yoursReal = useMemo(() => vpsTrades.filter((t) => t.live), [vpsTrades]);
+  const riskTrades = useRiskTrades();
 
   return (
     <main
@@ -398,7 +400,7 @@ export default function Hud() {
               }
             >
               <TradeList
-                trades={[...paperTrades, ...liveTrades, ...vpsTrades, ...handTrades]}
+                trades={[...paperTrades, ...riskTrades, ...liveTrades, ...vpsTrades, ...handTrades]}
                 ledger={ledger}
                 status={status}
                 now={now}
@@ -1459,7 +1461,7 @@ function Bar({
 // ---------------------------------------------------------------------------
 
 type Filter = 'all' | 'paper' | 'live' | 'vps' | 'hand' | 'gap';
-/** Each filter's look when on and off: live green, paper cyan, hand bets magenta, gap rule yellow. */
+/** Each filter's look when on and off: live green, paper cyan, your account orange, hand bets magenta, Risk yellow. */
 const CHIP: Record<Filter, [string, string]> = {
   all: ['bg-white/10 text-white', 'text-white/60 hover:text-white'],
   live: ['bg-vitae-green/15 text-vitae-green', 'text-vitae-green/70 hover:text-vitae-green'],
@@ -1530,7 +1532,7 @@ function TradeList({
   const rows = trades
     .filter((t) =>
       filter === 'paper'
-        ? !t.live
+        ? !t.live && !isRisk(t)
         : filter === 'live'
           ? t.live && t.source !== 'manual' && !isVps(t)
           : filter === 'vps'
@@ -1538,7 +1540,7 @@ function TradeList({
             : filter === 'hand'
               ? t.source === 'manual'
               : filter === 'gap'
-                ? ruleOf(t) === 'gap'
+                ? ruleOf(t) === 'gap' || isRisk(t)
                 : true,
     )
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
@@ -1568,6 +1570,7 @@ function TradeList({
           <table className="w-full text-xs [&_td]:!px-1.5 [&_td]:!py-1.5 [&_th]:!px-1.5 [&_th]:!py-2">
             <thead className="text-left text-[9px] uppercase tracking-[0.08em] text-white/50">
               <tr>
+                <Th>Account</Th>
                 <Th>Bought</Th>
                 <Th>Window</Th>
                 <Th>Market</Th>
@@ -1587,18 +1590,33 @@ function TradeList({
               {rows.map((t) => {
                 const won = t.pnlCents != null ? t.pnlCents > 0 : null;
                 const hand = t.source === 'manual';
+                const risk = !hand && (isRisk(t) || ruleOf(t) === 'gap');
                 const color = hand
                   ? 'text-vitae-magenta'
-                  : t.live
-                    ? isVps(t)
-                      ? 'text-vitae-orange'
-                      : 'text-vitae-green'
-                    : CYAN;
+                  : risk
+                    ? 'text-vitae-yellow'
+                    : t.live
+                      ? isVps(t)
+                        ? 'text-vitae-orange'
+                        : 'text-vitae-green'
+                      : CYAN;
+                const account = hand
+                  ? 'Manual'
+                  : risk
+                    ? 'Risk'
+                    : t.live
+                      ? isVps(t)
+                        ? 'Yours live'
+                        : 'Live'
+                      : 'Paper';
                 const left = t.closeTime
                   ? Math.round((Date.parse(t.closeTime) - now) / 1000)
                   : null;
                 return (
                   <tr key={t.id} className="border-t border-white/5">
+                    <Td className={`font-semibold uppercase tracking-[0.12em] ${color}`}>
+                      {account}
+                    </Td>
                     <Td className="text-white/70">{hst(t.at, true)}</Td>
                     <Td>
                       <TickerLink ticker={t.ticker} />
@@ -1615,17 +1633,12 @@ function TradeList({
                         );
                       })()}
                     </Td>
-                    <Td className={ruleOf(t) === 'gap' && !hand ? 'text-vitae-yellow' : color}>
-                      {hand ? 'Manual' : ruleOf(t) === 'gap' ? 'RISK' : ruleOf(t)}
-                      <span className="ml-2 text-[10px] uppercase tracking-[0.15em] opacity-60">
-                        {hand
-                          ? ''
-                          : isVps(t)
-                            ? `your account · ${t.live ? 'live' : 'paper'}`
-                            : t.live
-                              ? 'live'
-                              : 'paper'}
-                      </span>
+                    <Td className={color}>
+                      {hand
+                        ? 'Manual'
+                        : ruleOf(t) === 'gap'
+                          ? 'RISK'
+                          : ruleOf(t).replace(/^risk\s+/, '')}
                     </Td>
                     {(() => {
                       const w = t.ticker ? windowsByTicker.get(t.ticker) : undefined;
@@ -1634,7 +1647,7 @@ function TradeList({
                       const price = w?.settled ?? (current ? (status?.spot ?? null) : null);
                       return (
                         <>
-                          <Td right className="text-vitae-yellow">
+                          <Td right className="text-white/80">
                             {strike != null ? usd(strike) : '—'}
                           </Td>
                           <Td
