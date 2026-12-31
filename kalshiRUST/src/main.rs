@@ -584,6 +584,8 @@ const CHOPPY_HOUR_MIN: f64 = 2.75;
 /// bet", "Paper and live". While the gauge's streak zone is lit and STREAK_ZONE_STAKE_USD is set on the host, no bet is skipped for a choppy
 /// hour and each real bet is that many dollars when the balance covers it with its fee. Paper is SIM_STAKE_DOLLARS a bet already. Unset or 0
 /// leaves both as they were. The zone comes from the gauge once a second; it is off until volatility has been measured after a restart.
+/// Dec 30, owner: "If there's not $100 in the account, bet 45% during a win streak": when the balance does not cover the zone's dollars, the
+/// real bet is STREAK_ZONE_SHARE of the balance (0.45 on the host); unset or 0 keeps the usual stake there.
 static STREAK_ZONE_NOW: AtomicBool = AtomicBool::new(false);
 static STREAK_TOLD: AtomicI64 = AtomicI64::new(0);
 const STREAK_STAKE_HEADROOM: f64 = 1.03;
@@ -596,10 +598,15 @@ fn streak_zone_stake() -> Option<f64> {
     streak_zone_stake_from(env::var("STREAK_ZONE_STAKE_USD").ok().as_deref(), STREAK_ZONE_NOW.load(Ordering::Relaxed))
 }
 
-/// The real stake in the streak zone: the zone's dollars when the balance covers them, else the usual `normal`.
-fn streak_real_stake(zone: Option<f64>, balance: f64, normal: f64) -> f64 {
+fn streak_zone_share_from(raw: Option<&str>) -> f64 {
+    raw.and_then(|v| v.trim().parse::<f64>().ok()).filter(|s| s.is_finite() && *s > 0.0 && *s <= 1.0).unwrap_or(0.0)
+}
+
+/// The real stake in the streak zone: the zone's dollars when the balance covers them, else `share` of the balance, else the usual `normal`.
+fn streak_real_stake(zone: Option<f64>, share: f64, balance: f64, normal: f64) -> f64 {
     match zone {
         Some(z) if balance >= z * STREAK_STAKE_HEADROOM => z,
+        Some(_) if share > 0.0 => balance * share,
         _ => normal,
     }
 }
@@ -5627,12 +5634,13 @@ async fn enter(
         let balance = *ctx.balance.lock().unwrap();
         let normal = real_stake(&b.trades, tag, balance, p_side, edge.price);
         let zone = streak_zone_stake();
-        let mut d = streak_real_stake(zone, balance, normal);
+        let share = streak_zone_share_from(env::var("STREAK_ZONE_SHARE").ok().as_deref());
+        let mut d = streak_real_stake(zone, share, balance, normal);
         if let Some(z) = zone {
             if d == z {
                 println!("[STREAK] {} {} | win streak zone: real stake ${:.0} (usual ${:.2})", ticker, tag, z, normal);
             } else {
-                println!("[STREAK] {} {} | win streak zone, but the balance ${:.2} does not cover ${:.0} and its fee: usual stake ${:.2}", ticker, tag, balance, z, normal);
+                println!("[STREAK] {} {} | win streak zone, but the balance ${:.2} does not cover ${:.0} and its fee: real stake ${:.2} (usual ${:.2})", ticker, tag, balance, z, d, normal);
             }
         }
         let cap = breaker::config_from_env().max_window_loss_usd;
@@ -7011,9 +7019,11 @@ mod tests {
         for off in [None, Some("0"), Some("-5"), Some("abc"), Some("NaN")] {
             assert_eq!(streak_zone_stake_from(off, true), None, "unset or not a positive number leaves it off");
         }
-        assert_eq!(streak_real_stake(Some(100.0), 500.0, 30.0), 100.0);
-        assert_eq!(streak_real_stake(Some(100.0), 102.0, 30.0), 30.0, "the balance must cover the stake and its fee");
-        assert_eq!(streak_real_stake(None, 500.0, 30.0), 30.0);
+        assert_eq!(streak_real_stake(Some(100.0), 0.45, 500.0, 30.0), 100.0);
+        assert_eq!(streak_real_stake(Some(100.0), 0.0, 102.0, 30.0), 30.0, "the balance must cover the stake and its fee");
+        assert_eq!(streak_real_stake(Some(100.0), 0.45, 80.0, 24.0), 36.0, "short of the zone's dollars it is the share of the balance");
+        assert_eq!(streak_real_stake(None, 0.45, 500.0, 30.0), 30.0, "outside the zone the share changes nothing");
+        assert_eq!((streak_zone_share_from(Some("0.45")), streak_zone_share_from(Some("45")), streak_zone_share_from(None)), (0.45, 0.0, 0.0));
     }
 
     #[test]
