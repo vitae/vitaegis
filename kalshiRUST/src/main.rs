@@ -313,6 +313,18 @@ fn real_follows_paper() -> bool {
     real_follows_paper_from(env::var("REAL_FOLLOWS_PAPER").ok().as_deref())
 }
 
+/// Dec 30, owner: "Set a better distance from strike than 55 that allowed 7 wins", then "Remove the outlier" (the day's one Forecast loss,
+/// $89 from the strike). The real Forecast bet needs BTC at least FORECAST_REAL_MIN_DIST_USD and under FORECAST_REAL_MAX_DIST_USD from the
+/// strike when the host sets them (40 and 70). Paper Forecast Dec 21-30, $100 a bet: $40-69 won 89 of 106 (+$798), $70 and over 42 of 54
+/// (-$76), under $40 16 of 21 (+$220); the bands are small. Unset: $55 and no upper line, or no line at all with REAL_FOLLOWS_PAPER.
+fn forecast_real_dist_ok(dist: f64, min: Option<f64>, max: Option<f64>, follows: bool) -> bool {
+    dist >= min.unwrap_or(if follows { 0.0 } else { FORECAST_REAL_MIN_DIST_USD }) && max.map_or(true, |m| dist < m)
+}
+
+fn env_dollars(name: &str) -> Option<f64> {
+    env::var(name).ok().and_then(|v| v.trim().parse::<f64>().ok()).filter(|d| d.is_finite() && *d > 0.0)
+}
+
 fn real_gate_ok(ctx: &Ctx, rule: &str, spot: f64, strike: f64, secs_left: f64, side: Side) -> bool {
     let now_ts = chrono::Utc::now().timestamp();
     let risk = ctx.mode().name == "RISK";
@@ -5068,7 +5080,7 @@ async fn run_window(
                                         forecast_buys += 1;
                                         forecast_last = now;
                                         forecast_side = Some(edge.side);
-                                        if leg_on(ctx, false) && (real_follows_paper() || (spot - strike).abs() >= FORECAST_REAL_MIN_DIST_USD) && window_side.map_or(true, |w| w == edge.side.as_str()) && (real_follows_paper() || real_gate_ok(ctx, "forecast", spot, strike, rem, edge.side)) {
+                                        if leg_on(ctx, false) && forecast_real_dist_ok((spot - strike).abs(), env_dollars("FORECAST_REAL_MIN_DIST_USD"), env_dollars("FORECAST_REAL_MAX_DIST_USD"), real_follows_paper()) && window_side.map_or(true, |w| w == edge.side.as_str()) && (real_follows_paper() || real_gate_ok(ctx, "forecast", spot, strike, rem, edge.side)) {
                                             let real_ok = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
                                             let real = live_flat_stake(*ctx.balance.lock().unwrap()) * FORECAST_REAL_SIZE_SHARE;
                                             if real_ok && (real / edge.price).floor() >= 1.0 {
@@ -7025,6 +7037,16 @@ mod tests {
         let t = a.ticker.clone();
         assert!(!is_sim(&a) && is_sim(&f), "the paper balance leaves the Risk account's bets out");
         assert_eq!(risk_window_side(&[f, a], &t).as_deref(), Some("no"));
+    }
+
+    #[test]
+    fn the_real_forecast_distance_band_comes_from_the_host() {
+        assert!(forecast_real_dist_ok(55.0, None, None, false) && !forecast_real_dist_ok(54.0, None, None, false) && forecast_real_dist_ok(500.0, None, None, false));
+        assert!(forecast_real_dist_ok(10.0, None, None, true), "following paper with no line set");
+        for follows in [false, true] {
+            assert!(forecast_real_dist_ok(41.0, Some(40.0), Some(70.0), follows) && forecast_real_dist_ok(69.0, Some(40.0), Some(70.0), follows));
+            assert!(!forecast_real_dist_ok(39.0, Some(40.0), Some(70.0), follows) && !forecast_real_dist_ok(70.0, Some(40.0), Some(70.0), follows) && !forecast_real_dist_ok(89.0, Some(40.0), Some(70.0), follows));
+        }
     }
 
     #[test]
