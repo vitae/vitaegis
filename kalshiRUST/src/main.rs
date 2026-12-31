@@ -2989,12 +2989,27 @@ async fn ufc_loop(ctx: Arc<Ctx>) {
 /// reconcile_loop keeps filling in their final counts and results.
 const APP_FILLS_SECS: u64 = 4;
 const APP_FILLS_LOOKBACK_SECS: i64 = 1800;
+/// Dec 31 19:58 UTC, owner: "it needs to be in real time not every 4 seconds". Kalshi's fill feed wakes this check the
+/// moment any order of the account fills, and the check runs APP_FILLS_BURST more times APP_FILLS_BURST_MS apart in case
+/// Kalshi's records trail its feed. The APP_FILLS_SECS timer stays as the fallback while the feed is reconnecting.
+const APP_FILLS_BURST: u8 = 2;
+const APP_FILLS_BURST_MS: u64 = 1_000;
+static APP_FILLS_WAKE: std::sync::OnceLock<tokio::sync::Notify> = std::sync::OnceLock::new();
+
+fn app_fills_wake() -> &'static tokio::sync::Notify {
+    APP_FILLS_WAKE.get_or_init(tokio::sync::Notify::new)
+}
 
 async fn app_fills_loop(ctx: Arc<Ctx>) {
     let Some(supa) = ctx.supa.clone() else { return };
     let mut seen = std::collections::HashSet::new();
+    let mut burst = 0u8;
     loop {
-        sleep(Duration::from_secs(APP_FILLS_SECS)).await;
+        let wait = if burst > 0 { Duration::from_millis(APP_FILLS_BURST_MS) } else { Duration::from_secs(APP_FILLS_SECS) };
+        tokio::select! {
+            _ = sleep(wait) => burst = burst.saturating_sub(1),
+            _ = app_fills_wake().notified() => burst = APP_FILLS_BURST,
+        }
         let now = chrono::Utc::now().timestamp();
         let Ok(rec) = reconcile::fetch_recent(&ctx.client, ctx.rest_base, &ctx.api_key_id, &ctx.pem_path, now - APP_FILLS_LOOKBACK_SECS).await else { continue };
         let fresh = {
@@ -4385,6 +4400,9 @@ async fn run_window(
                     Some(Ok(Message::Text(txt))) => {
                         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&txt) {
                             let is_ticker = v["type"].as_str() == Some("ticker");
+                            if v["type"].as_str() == Some("fill") {
+                                app_fills_wake().notify_one();
+                            }
                             let was_live = book.live;
                             if is_ticker || book.apply(&v) {
                                 book_updated = Instant::now();
