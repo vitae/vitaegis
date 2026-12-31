@@ -580,6 +580,30 @@ fn calm_trend_skip(hist: &ChopHistory, close_ts: i64, trend: Option<f64>, side: 
 /// orders and the paper rules' $5 research records keep going. With a window of the hour missing nothing is skipped.
 const CHOPPY_HOUR_MIN: f64 = 2.75;
 
+/// Dec 30, owner: "Remove the choppy skip and set bets to 100 when we are in the win streak zone", then "Only in win streak zone", "$100 per
+/// bet", "Paper and live". While the gauge's streak zone is lit and STREAK_ZONE_STAKE_USD is set on the host, no bet is skipped for a choppy
+/// hour and each real bet is that many dollars when the balance covers it with its fee. Paper is SIM_STAKE_DOLLARS a bet already. Unset or 0
+/// leaves both as they were. The zone comes from the gauge once a second; it is off until volatility has been measured after a restart.
+static STREAK_ZONE_NOW: AtomicBool = AtomicBool::new(false);
+static STREAK_TOLD: AtomicI64 = AtomicI64::new(0);
+const STREAK_STAKE_HEADROOM: f64 = 1.03;
+
+fn streak_zone_stake_from(raw: Option<&str>, in_zone: bool) -> Option<f64> {
+    raw.and_then(|v| v.trim().parse::<f64>().ok()).filter(|d| in_zone && d.is_finite() && *d > 0.0)
+}
+
+fn streak_zone_stake() -> Option<f64> {
+    streak_zone_stake_from(env::var("STREAK_ZONE_STAKE_USD").ok().as_deref(), STREAK_ZONE_NOW.load(Ordering::Relaxed))
+}
+
+/// The real stake in the streak zone: the zone's dollars when the balance covers them, else the usual `normal`.
+fn streak_real_stake(zone: Option<f64>, balance: f64, normal: f64) -> f64 {
+    match zone {
+        Some(z) if balance >= z * STREAK_STAKE_HEADROOM => z,
+        _ => normal,
+    }
+}
+
 /// The HUD's settled cross counts, read by `hud_chop_loop`; they win over the bot's own, which restart at zero with the bot.
 static HUD_CHOP: std::sync::Mutex<ChopHistory> = std::sync::Mutex::new(ChopHistory::new());
 /// Close time of the last window a choppy skip was reported for: one for paper, one for real money.
@@ -599,6 +623,12 @@ fn hour_crosses(hud: &ChopHistory, own: &ChopHistory, close_ts: i64) -> Option<f
 fn choppy_window_skip(ctx: &Ctx, ticker: &str, close_ts: i64, rule: &str, sim: bool) -> bool {
     let avg = { let hud = HUD_CHOP.lock().unwrap(); hour_crosses(&hud, &ctx.chop.lock().unwrap(), close_ts) };
     let Some(avg) = avg.filter(|a| *a >= CHOPPY_HOUR_MIN) else { return false };
+    if streak_zone_stake().is_some() {
+        if STREAK_TOLD.swap(close_ts, Ordering::Relaxed) != close_ts {
+            println!("[STREAK] {} | win streak zone: the choppy skip is lifted ({:.2} strike crosses a window over the last hour)", ticker, avg);
+        }
+        return false;
+    }
     if CHOPPY_TOLD[!sim as usize].swap(close_ts, std::sync::atomic::Ordering::Relaxed) != close_ts {
         println!("[CHOPPY] {} | {} {} skipped, and every other {} bet this window: {:.2} strike crosses a window over the last hour (choppy from {:.2})", ticker, if sim { "paper" } else { "real" }, rule, if sim { "paper" } else { "real" }, avg, CHOPPY_HOUR_MIN);
         if let Some(s) = &ctx.supa {
@@ -4457,13 +4487,14 @@ async fn run_window(
         // The HUD's win gauge, once a second: sigma score, volatility state, measured win chance, streak zone. Display only.
         if now != gauge_at && rem > 0.0 && spot > 0.0 && strike > 0.0 {
             gauge_at = now;
-            if now - gauge_streak_at >= 60 {
+            if now - gauge_streak_at >= 10 {
                 if let Ok(b) = ctx.book.try_lock() {
                     gauge_streak = gauge::trailing_wins(&sim_results(&b.trades, "forecast"));
                     gauge_streak_at = now;
                 }
             }
             let (s5, s60) = { let v = ctx.vol.lock().unwrap(); (v.sigma_per_sec_over(now, 5, 3), v.sigma_per_sec(now)) };
+            STREAK_ZONE_NOW.store(s5.zip(s60).is_some_and(|(a, b)| gauge::streak_zone(gauge_streak, if b > 0.0 { a / b } else { 1.0 })), Ordering::Relaxed);
             if let Some((s5, s60)) = s5.zip(s60) {
                 if let Some(up) = side_sigmas_ahead(spot, strike, rem, s5, s60, Side::Yes) {
                     let g = gauge::snapshot(&ticker, up, rem, s5, s60, spot, strike_crosses, gauge_streak, sigma_gate("forecast", ctx.mode().name == "RISK"));
@@ -5593,7 +5624,17 @@ async fn enter(
             return false;
         }
         let p_side = match edge.side { Side::Yes => p_yes, Side::No => 1.0 - p_yes };
-        let mut d = real_stake(&b.trades, tag, *ctx.balance.lock().unwrap(), p_side, edge.price);
+        let balance = *ctx.balance.lock().unwrap();
+        let normal = real_stake(&b.trades, tag, balance, p_side, edge.price);
+        let zone = streak_zone_stake();
+        let mut d = streak_real_stake(zone, balance, normal);
+        if let Some(z) = zone {
+            if d == z {
+                println!("[STREAK] {} {} | win streak zone: real stake ${:.0} (usual ${:.2})", ticker, tag, z, normal);
+            } else {
+                println!("[STREAK] {} {} | win streak zone, but the balance ${:.2} does not cover ${:.0} and its fee: usual stake ${:.2}", ticker, tag, balance, z, normal);
+            }
+        }
         let cap = breaker::config_from_env().max_window_loss_usd;
         if cap > 0.0 {
             let at_risk: f64 = b.trades.iter().filter(|t| t.live() && t.ticker == ticker).map(|t| t.cost + t.fee).sum();
@@ -6961,6 +7002,18 @@ mod tests {
         let t = a.ticker.clone();
         assert!(!is_sim(&a) && is_sim(&f), "the paper balance leaves the Risk account's bets out");
         assert_eq!(risk_window_side(&[f, a], &t).as_deref(), Some("no"));
+    }
+
+    #[test]
+    fn the_streak_zone_stake_needs_the_zone_the_setting_and_the_balance() {
+        assert_eq!(streak_zone_stake_from(Some("100"), true), Some(100.0));
+        assert_eq!(streak_zone_stake_from(Some(" 100 "), false), None, "outside the zone nothing changes");
+        for off in [None, Some("0"), Some("-5"), Some("abc"), Some("NaN")] {
+            assert_eq!(streak_zone_stake_from(off, true), None, "unset or not a positive number leaves it off");
+        }
+        assert_eq!(streak_real_stake(Some(100.0), 500.0, 30.0), 100.0);
+        assert_eq!(streak_real_stake(Some(100.0), 102.0, 30.0), 30.0, "the balance must cover the stake and its fee");
+        assert_eq!(streak_real_stake(None, 500.0, 30.0), 30.0);
     }
 
     #[test]
