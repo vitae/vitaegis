@@ -301,6 +301,18 @@ fn side_sigmas_ahead(spot: f64, strike: f64, secs_left: f64, sigma_short: f64, s
         match side { Side::Yes => z, Side::No => -z }
     })
 }
+/// Dec 30, owner: "Orange should be 15 and 1 as well", then "Keep the rules that allowed 15 wins and 1 loss and apply those rules to green
+/// and orange". With REAL_FOLLOWS_PAPER=1 on the host, a real Fitted, Forecast or No Loss bet goes in whenever the paper account took the same
+/// bet: the real-only $55 Forecast distance, second sigma reading, cushion and order-flow checks are skipped. The loss stops, the feed and
+/// stale-data checks, the news skip, the last-minute guard, the one-side lock and the per-window slots stay. Unset leaves real money as it was.
+fn real_follows_paper_from(raw: Option<&str>) -> bool {
+    raw.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+}
+
+fn real_follows_paper() -> bool {
+    real_follows_paper_from(env::var("REAL_FOLLOWS_PAPER").ok().as_deref())
+}
+
 fn real_gate_ok(ctx: &Ctx, rule: &str, spot: f64, strike: f64, secs_left: f64, side: Side) -> bool {
     let now_ts = chrono::Utc::now().timestamp();
     let risk = ctx.mode().name == "RISK";
@@ -2225,11 +2237,13 @@ fn real_entry_problem(ctx: &Ctx, ticker: &str, tag: &str, strike: f64, close_ts:
     let Some(sigma) = sigma else { return Some("no one-minute volatility yet".into()) };
     let rem = (close_ts - now) as f64;
     let yes = side == Side::Yes;
+    let follows = real_follows_paper() && REAL_RULES.contains(&tag);
     match guard::cushion_z(spot, strike, yes, rem, sigma, BASIS_ALLOW_DOLLARS) {
+        _ if follows => {}
         Some(z) if z >= min_cushion_z(tag) => {}
         z => return Some(format!("cushion {} sigmas, needs {:.2}", z.map_or("n/a".into(), |z| format!("{:.2}", z)), min_cushion_z(tag))),
     }
-    if tag != "settle" {
+    if tag != "settle" && !follows {
         let f = market_features(&ctx.vol.lock().unwrap(), None, now);
         if let Some(why) = microstructure_hostile(&f, side) {
             return Some(format!("microstructure: {}", why));
@@ -4774,12 +4788,13 @@ async fn run_window(
                         fitted_side = Some(side);
                         let p_side = match side { Side::Yes => p_fit, Side::No => 1.0 - p_fit };
                         shadow(ctx, &ticker, strike, close_ts, spot, side, price, Some(p_side), "fitted", &format!("paper fitted | {:.0}s left | bought at {:.0}c | fitted chance {:.0}% | edge {:+.1}c after 1c and the fee | BTC {:+.3}% from the strike | entry {} this window", rem, price * 100.0, p_side * 100.0, edge, (spot / strike - 1.0) * 100.0, st.2)).await;
+                        let mut fitted_papered = false;
                         if leg_on(ctx, true) {
                             let sim_edge = models::Edge { side, price, cents: edge, p_yes: p_fit };
                             let sim_note = format!("fitted | {:.0}s left | bought at {:.0}c | fitted chance {:.0}% | edge {:+.1}c after 1c and the fee | BTC {:+.3}% from the strike | entry {} this window", rem, price * 100.0, p_side * 100.0, edge, (spot / strike - 1.0) * 100.0, st.2);
-                            sim_record(ctx, &ticker, strike, close_ts, spot, sim_edge, SIM_STAKE_DOLLARS, "fitted", &sim_note).await;
+                            fitted_papered = sim_record(ctx, &ticker, strike, close_ts, spot, sim_edge, SIM_STAKE_DOLLARS, "fitted", &sim_note).await;
                         }
-                        if !fitted_mid_skip(price) && leg_on(ctx, false) && window_side.map_or(true, |w| w == side.as_str()) && real_gate_ok(ctx, "fitted", spot, strike, rem, side) {
+                        if !fitted_mid_skip(price) && leg_on(ctx, false) && window_side.map_or(true, |w| w == side.as_str()) && if real_follows_paper() { fitted_papered } else { real_gate_ok(ctx, "fitted", spot, strike, rem, side) } {
                             let real_ok = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
                             let real = live_flat_stake(*ctx.balance.lock().unwrap());
                             if real_ok && (real / price).floor() >= 1.0 {
@@ -5053,7 +5068,7 @@ async fn run_window(
                                         forecast_buys += 1;
                                         forecast_last = now;
                                         forecast_side = Some(edge.side);
-                                        if leg_on(ctx, false) && (spot - strike).abs() >= FORECAST_REAL_MIN_DIST_USD && window_side.map_or(true, |w| w == edge.side.as_str()) && real_gate_ok(ctx, "forecast", spot, strike, rem, edge.side) {
+                                        if leg_on(ctx, false) && (real_follows_paper() || (spot - strike).abs() >= FORECAST_REAL_MIN_DIST_USD) && window_side.map_or(true, |w| w == edge.side.as_str()) && (real_follows_paper() || real_gate_ok(ctx, "forecast", spot, strike, rem, edge.side)) {
                                             let real_ok = { let b = ctx.book.lock().await; b.can_record("bot") && !b.daily_stopped(ctx.daily_loss_limit) };
                                             let real = live_flat_stake(*ctx.balance.lock().unwrap()) * FORECAST_REAL_SIZE_SHARE;
                                             if real_ok && (real / edge.price).floor() >= 1.0 {
@@ -7010,6 +7025,12 @@ mod tests {
         let t = a.ticker.clone();
         assert!(!is_sim(&a) && is_sim(&f), "the paper balance leaves the Risk account's bets out");
         assert_eq!(risk_window_side(&[f, a], &t).as_deref(), Some("no"));
+    }
+
+    #[test]
+    fn real_money_follows_paper_only_when_the_host_says_so() {
+        assert!(real_follows_paper_from(Some("1")) && real_follows_paper_from(Some(" TRUE ")) && real_follows_paper_from(Some("on")));
+        assert!(!real_follows_paper_from(None) && !real_follows_paper_from(Some("0")) && !real_follows_paper_from(Some("")) && !real_follows_paper_from(Some("off")));
     }
 
     #[test]
