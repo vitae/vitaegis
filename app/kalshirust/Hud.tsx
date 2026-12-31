@@ -744,7 +744,10 @@ function KalshiVps({ now }: { now: number }) {
   );
 }
 
-const STAKE_PRESETS = [1, 10, 20, 50, 100, 500, 1000];
+const STAKE_PRESETS = {
+  vps: [1, 5, 10, 20, 50, 100, 500, 1000],
+  main: [1, 10, 20, 50, 100, 500, 1000],
+};
 
 const MAIN_STAKE_IN_FORCE = true;
 
@@ -827,7 +830,7 @@ function StakeControl({
         )}
       </div>
       <div className="flex flex-wrap gap-2">
-        {STAKE_PRESETS.map((d) => (
+        {STAKE_PRESETS[account].map((d) => (
           <button
             key={d}
             type="button"

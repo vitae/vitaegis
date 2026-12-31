@@ -6,7 +6,10 @@ import { supabaseAdmin } from '@/lib/supabase';
 export const dynamic = 'force-dynamic';
 
 const WINDOW_MS = 15 * 60_000;
-const SIZES = [1, 10, 20, 50, 100, 500, 1000];
+const SIZES = {
+  vps: [1, 5, 10, 20, 50, 100, 500, 1000],
+  main: [1, 10, 20, 50, 100, 500, 1000],
+};
 
 const ACCOUNTS = {
   vps: { table: 'kalshirust2_config', hashEnv: 'KALSHIRUST_STAKE_PASSWORD_HASH' },
@@ -28,7 +31,9 @@ export async function POST(req: NextRequest) {
     password?: unknown;
     dollars?: unknown;
   } | null;
-  const account = ACCOUNTS[body?.account === 'main' ? 'main' : 'vps'];
+  const which = body?.account === 'main' ? 'main' : 'vps';
+  const account = ACCOUNTS[which];
+  const sizes = SIZES[which];
   const stored = process.env[account.hashEnv];
   if (!stored) {
     return NextResponse.json({ error: 'The bet size password is not set up' }, { status: 503 });
@@ -39,9 +44,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Wrong password' }, { status: 403 });
   }
   const dollars = body?.dollars;
-  if (dollars !== null && !(typeof dollars === 'number' && SIZES.includes(dollars))) {
+  if (dollars !== null && !(typeof dollars === 'number' && sizes.includes(dollars))) {
     return NextResponse.json(
-      { error: `Bet size must be one of ${SIZES.map((d) => `$${d}`).join(', ')}` },
+      { error: `Bet size must be one of ${sizes.map((d) => `$${d}`).join(', ')}` },
       { status: 400 },
     );
   }
