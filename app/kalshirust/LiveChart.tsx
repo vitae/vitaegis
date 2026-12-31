@@ -195,6 +195,10 @@ export default function LiveChart({
     price_cents: number | string;
     fee_cents: number | string;
     result: 'open' | 'won' | 'lost';
+    order_id?: string;
+    placed_at?: string;
+    settles_at?: string | null;
+    pnl_cents?: number | null;
   }[];
   now: number;
 }) {
@@ -618,6 +622,51 @@ export default function LiveChart({
     downAskCents: downCents,
   });
 
+  // Bets placed by hand in the Kalshi app (the bot lists them every few seconds), as marks at the moment each was
+  // bought: magenta, like the HUD's own manual bets. One the HUD already lists as a trade is not drawn twice.
+  const appMarks = useMemo<Trade[]>(() => {
+    const known = new Set(trades.map((t) => t.orderId).filter(Boolean));
+    return appBets.flatMap((b) => {
+      if (!b.placed_at || !b.ticker || (b.order_id && known.has(b.order_id))) return [];
+      const count = Number(b.count);
+      const price = Number(b.price_cents);
+      const mark: Trade = {
+        id: `app-${b.order_id ?? b.placed_at}`,
+        slot: 'other',
+        at: b.placed_at,
+        ticker: b.ticker,
+        source: 'manual',
+        mode: null,
+        live: true,
+        closeTime: b.settles_at ?? null,
+        secondsToClose: null,
+        enteredAfterOpenSecs: null,
+        result:
+          b.result === 'open' ? null : (b.result === 'won') === (b.side === 'yes') ? 'yes' : 'no',
+        pnlCents: b.pnl_cents ?? null,
+        settledAt: b.result === 'open' ? null : (b.settles_at ?? null),
+        spot: null,
+        strike: null,
+        yesBidCents: null,
+        yesAskCents: null,
+        note: 'Kalshi app bet',
+        orderId: b.order_id ?? null,
+        side: b.side,
+        priceCents: Math.round(price * 10) / 10,
+        count: Math.round(count * 100) / 100,
+        costCents: Math.round(count * price),
+        feeCents: Math.round(Number(b.fee_cents)),
+        modelProb: null,
+        edgeCents: null,
+        pWin: null,
+        marketPWin: null,
+        evCents: null,
+        maxWinCents: null,
+      };
+      return [mark];
+    });
+  }, [appBets, trades]);
+
   const marks = useMemo(() => {
     const inView = (t: Trade) => {
       const at = Date.parse(t.at);
@@ -627,8 +676,9 @@ export default function LiveChart({
       ...paperTrades.filter((t) => !t.live && inView(t)),
       ...trades.filter((t) => (t.source === 'bot' || t.source === 'manual') && inView(t)),
       ...vpsTrades.filter(inView),
+      ...appMarks.filter(inView),
     ].sort((x, y) => markRank(x) - markRank(y));
-  }, [trades, paperTrades, vpsTrades, x0, x1]);
+  }, [trades, paperTrades, vpsTrades, appMarks, x0, x1]);
 
   const bounds = useMemo(() => {
     const strikes = windows
