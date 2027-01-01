@@ -608,10 +608,10 @@ const CHOPPY_HOUR_MIN: f64 = 2.75;
 /// bet", "Paper and live". While the gauge's streak zone is lit and STREAK_ZONE_STAKE_USD is set on the host, no bet is skipped for a choppy
 /// hour and each real bet is that many dollars when the balance covers it with its fee. Paper is SIM_STAKE_DOLLARS a bet already. Unset or 0
 /// leaves both as they were. The zone comes from the gauge once a second; it is off until volatility has been measured after a restart.
+/// Dec 31, owner: "Add choppy skips back in": the zone no longer lifts the choppy skip; it only sets the stake.
 /// Dec 30, owner: "If there's not $100 in the account, bet 45% during a win streak": when the balance does not cover the zone's dollars, the
 /// real bet is STREAK_ZONE_SHARE of the balance (0.45 on the host); unset or 0 keeps the usual stake there.
 static STREAK_ZONE_NOW: AtomicBool = AtomicBool::new(false);
-static STREAK_TOLD: AtomicI64 = AtomicI64::new(0);
 const STREAK_STAKE_HEADROOM: f64 = 1.03;
 
 fn streak_zone_stake_from(raw: Option<&str>, in_zone: bool) -> Option<f64> {
@@ -654,12 +654,6 @@ fn hour_crosses(hud: &ChopHistory, own: &ChopHistory, close_ts: i64) -> Option<f
 fn choppy_window_skip(ctx: &Ctx, ticker: &str, close_ts: i64, rule: &str, sim: bool) -> bool {
     let avg = { let hud = HUD_CHOP.lock().unwrap(); hour_crosses(&hud, &ctx.chop.lock().unwrap(), close_ts) };
     let Some(avg) = avg.filter(|a| *a >= CHOPPY_HOUR_MIN) else { return false };
-    if streak_zone_stake().is_some() {
-        if STREAK_TOLD.swap(close_ts, Ordering::Relaxed) != close_ts {
-            println!("[STREAK] {} | win streak zone: the choppy skip is lifted ({:.2} strike crosses a window over the last hour)", ticker, avg);
-        }
-        return false;
-    }
     if CHOPPY_TOLD[!sim as usize].swap(close_ts, std::sync::atomic::Ordering::Relaxed) != close_ts {
         println!("[CHOPPY] {} | {} {} skipped, and every other {} bet this window: {:.2} strike crosses a window over the last hour (choppy from {:.2})", ticker, if sim { "paper" } else { "real" }, rule, if sim { "paper" } else { "real" }, avg, CHOPPY_HOUR_MIN);
         if let Some(s) = &ctx.supa {
